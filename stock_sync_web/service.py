@@ -9,6 +9,7 @@ import re
 import shutil
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from functools import cached_property
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -35,6 +36,7 @@ DOCUMENT_TEMPLATE_PATHS = {
 }
 DOCUMENT_STORAGE_DIR = ROOT_DIR / "storage" / "documents"
 CRM_LOCAL_ONLY_POLICY_MESSAGE = "CRM не отправляет клиентов или изменения в 1С; создание выполняется в разделе «Клиенты»."
+ONEC_DISABLED_MESSAGE = "В выбранной компании обмен с 1С не подключён."
 
 
 class CommercialOfferCleanupError(OSError):
@@ -62,8 +64,10 @@ class WebStockSyncService:
         commercial_offer_storage_dir: Path | str = COMMERCIAL_OFFER_STORAGE_DIR,
         document_template_paths: dict[str, Path | str] | None = None,
         document_storage_dir: Path | str = DOCUMENT_STORAGE_DIR,
+        onec_enabled: bool = True,
     ) -> None:
         self.db = db or WebDatabase()
+        self.onec_enabled = onec_enabled
         self.commercial_offer_template_path = Path(commercial_offer_template_path)
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
@@ -83,6 +87,12 @@ class WebStockSyncService:
 
     def bootstrap(self) -> bool:
         return self.db.ensure_default_admin()
+
+    @cached_property
+    def company_registry(self):
+        from stock_sync_web.company_context import CompanyRegistry
+
+        return CompanyRegistry(self)
 
     def runtime_readiness(self) -> dict[str, str]:
         """Check only local startup dependencies; 1C availability is not readiness."""
@@ -161,6 +171,8 @@ class WebStockSyncService:
         onec_username: str = "",
         onec_password: str = "",
     ) -> OneCClient:
+        if not self.onec_enabled:
+            raise ValueError(ONEC_DISABLED_MESSAGE)
         settings = self.get_system_settings()
         base_url = settings["base_url"].strip()
         if not base_url:
@@ -989,6 +1001,14 @@ class WebStockSyncService:
         }
         card = self._normalize_client_card_payload(raw_payload)
         self._ensure_no_client_inn_duplicate(card)
+
+        if not self.onec_enabled:
+            row = self.db.create_crm_client_card(card)
+            if on_local_created is not None:
+                on_local_created(int(row["id"]))
+            return self._format_local_client(row), {
+                "status": "local", "message": "", "onecRefKey": "", "outcome": "not_sent",
+            }
 
         onec_client: OneCClient | None = None
         remote_check_error = ""

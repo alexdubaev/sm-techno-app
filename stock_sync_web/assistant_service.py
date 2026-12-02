@@ -163,18 +163,20 @@ class DocumentAssistantService:
         if client_id is not None: self.repository.get_client_display(client_id)
         return [self.get_extraction(actor,row['id']) for row in self.repository.list_jobs(int(actor['id']),client_id)]
 
-    def run_extraction(self,job_id):
+    def run_extraction(self,job_id,resolve_actor=None):
         if not _extraction_slots.acquire(blocking=False): return
-        try: self._run_extraction(job_id)
+        try: self._run_extraction(job_id,resolve_actor)
         finally: _extraction_slots.release()
 
-    def _run_extraction(self,job_id):
+    def _run_extraction(self,job_id,resolve_actor=None):
         from stock_sync_web.assistant_extraction import ExtractionError, ExtractionRequest
         row=self.repository.get_job(job_id)
         try: row=self.repository.transition_job(job_id,row['version'],'running')
         except DocumentConflict: return  # another request/worker already claimed this persisted job
         try:
-            actor={'id':row['actor_user_id'],'role':'manager','is_active':True}
+            actor = resolve_actor(row['actor_user_id']) if resolve_actor is not None else {
+                'id': row['actor_user_id'], 'role': 'manager', 'is_active': True,
+            }
             with tempfile.TemporaryDirectory(prefix='sm-techno-inputs-') as directory:
                 workspace=Path(directory); texts=[]; images=[]
                 for aid in row['input_asset_ids']:
@@ -385,7 +387,7 @@ class DocumentAssistantService:
         except Exception:
             self.repository.mark_operation_unknown(key)
             raise
-        state='completed' if sync['status']=='synced' else 'failed' if sync.get('outcome')=='not_sent' else 'unknown'
+        state='completed' if sync['status'] in {'synced','local'} else 'failed' if sync.get('outcome')=='not_sent' else 'unknown'
         self.repository.record_identity_outcome(key,int(client['crm_client_id']),state)
         return int(client['crm_client_id']),sync
 

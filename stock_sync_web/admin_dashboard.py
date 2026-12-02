@@ -90,7 +90,7 @@ def sales_entries(db, kind, anchor, query='', page=1, unassigned=False):
         return list_company_sales(conn, start.isoformat(), end.isoformat(), query, page, unassigned)
 
 
-def create_admin_dashboard_router(get_admin, get_db):
+def create_admin_dashboard_router(get_admin, get_db, require_provider_balance=None):
     router = APIRouter(prefix='/api/admin/dashboard')
     @router.get('/sales')
     def sales(response: Response, period: str = 'month', date: str | None = None, actor=Depends(get_admin)):
@@ -118,6 +118,8 @@ def create_admin_dashboard_router(get_admin, get_db):
             raise HTTPException(400, str(exc)) from exc
     @router.get('/deepseek/balance')
     def balance(response: Response, actor=Depends(get_admin)):
+        if require_provider_balance is not None:
+            require_provider_balance()
         from stock_sync_web.deepseek_balance import balance as get_balance
         response.headers['Cache-Control'] = 'no-store'
         return get_balance()

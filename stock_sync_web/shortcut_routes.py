@@ -98,7 +98,8 @@ def create_shortcut_router(current_user, get_service):
 
     @router.post('/api/shortcuts/stock/intake')
     async def intake(request: Request):
-        devices.authenticate(get_service().db, request.headers.get('authorization'), 'intake')
+        service = get_service(request)
+        devices.authenticate(service.db, request.headers.get('authorization'), 'intake')
         if not request.headers.get('content-type', '').lower().startswith('multipart/form-data;'):
             raise HTTPException(400, 'Нужен файл.')
         raw = await bounded_body(request, 25*1024*1024 + 65536)
@@ -114,7 +115,7 @@ def create_shortcut_router(current_user, get_service):
                 file = form.get('file')
                 if len(form) != 1 or not isinstance(file, UploadFile): raise HTTPException(400, 'Нужен один файл.')
                 from stock_sync_web.deepseek_usage import sink_for
-                result = await extract_valuation_upload(file, usage_sink=sink_for(get_service().db))
+                result = await extract_valuation_upload(file, usage_sink=sink_for(service.db))
             result['warnings'] = [str(w)[:1000] for w in result['warnings'][:20]]
             preview = '\n'.join(f"{r['sourceRow']}. {r['article']}" + (f" — {r['requestedQty']}" if r['requestedQty'] else '') for r in result['rows'])
             if len(preview) > 100_000: raise HTTPException(413, 'Список слишком велик для просмотра на телефоне.')
@@ -124,13 +125,14 @@ def create_shortcut_router(current_user, get_service):
 
     @router.post('/api/shortcuts/stock/resolve')
     async def resolve(request: Request):
-        devices.authenticate(get_service().db, request.headers.get('authorization'), 'resolve')
+        service = get_service(request)
+        devices.authenticate(service.db, request.headers.get('authorization'), 'resolve')
         if not request.headers.get('content-type', '').lower().startswith('application/json'):
             raise HTTPException(400, 'Нужен JSON.')
         raw = await bounded_body(request, 1024*1024)
         try: body = Resolve.model_validate_json(raw)
         except (ValidationError, ValueError): raise HTTPException(422, 'Проверьте данные запроса.') from None
-        try: result = build_valuation_result(get_service(), body.rows)
+        try: result = build_valuation_result(service, body.rows)
         except ValueError: raise HTTPException(400, 'Проверьте артикулы и количество.') from None
         workbook = result['workbook'] if body.format == 'valuation' else result['offerWorkbook']
         if workbook is None: raise HTTPException(422, 'Нет позиций с остатком и положительной ценой.')
