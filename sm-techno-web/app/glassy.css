@@ -386,6 +386,10 @@ html[data-ui-theme='glassy'] .app-feature-heading p {
     width: min(305px, 134%);
   }
 
+  html[data-ui-theme='glassy'] .app-shell-sidebar-logo .app-shell-company-wordmark {
+    color: #fff;
+  }
+
   html[data-ui-theme='glassy'] .app-shell-user {
     background: #edf4ffa6;
     border-color: #ffffff72;

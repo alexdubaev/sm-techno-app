@@ -165,7 +165,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
   const canManageReminders = requestedCanManageReminders && !primaryArchiveMode;
   const canResolveSyncConflicts = requestedCanResolveSyncConflicts && !primaryArchiveMode && !localCompany;
   const [currentClient, setCurrentClient] = useState(client);
-  const [contacts, setContacts] = useState<CrmContact[]>([]);
+  const [contacts, setContacts] = useState<CrmContact[]>(() => client.contacts ?? []);
   const [events, setEvents] = useState<CrmEvent[]>([]);
   const [clientNote, setClientNote] = useState<CrmClientNote | null>(null);
   const [reminders, setReminders] = useState<CrmReminder[]>([]);

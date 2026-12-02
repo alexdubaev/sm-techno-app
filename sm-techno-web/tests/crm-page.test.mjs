@@ -488,7 +488,6 @@ test("CRM keeps browser-style tabs, selectable contacts with positions, and deci
 
   assert.match(workspace, /crm-tab-strip/);
   assert.match(workspace, /Контактное лицо/);
-  assert.match(workspace, /getCrmDisplayContacts\(client\)/);
   assert.match(workspace, /Должность/);
   assert.match(workspace, /bg-red-600/);
   assert.match(workspace, /bg-emerald-600/);

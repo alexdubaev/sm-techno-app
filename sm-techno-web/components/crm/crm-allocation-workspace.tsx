@@ -1,11 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { ApiRequestError, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
-import { withCompanyContext } from "@/lib/company-context";
-import type { CrmImportPreview } from "@/lib/types";
+import { ApiRequestError, fetchPrimaryCrmClients, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
+import type { CrmImportPreview, CrmWorkspaceClient } from "@/lib/types";
 
 type Manager = { id: number; name: string };
 type Client = { id: number; name: string; city: string | null; region: string | null; managerId: number | null; released: number };
@@ -31,26 +29,46 @@ function allocationRequest<T>(path: string, method: "POST" | "PUT", payload: obj
     "Не удалось распределить клиентов.");
 }
 
-export function CrmAllocationWorkspace({ companyId }: { companyId: string }) {
-  const [queue, setQueue] = useState<Queue>();
+type AllocationListProps = {
+  clients: CrmWorkspaceClient[];
+  renderAllocation: (client: CrmWorkspaceClient) => ReactNode;
+  ownership: (client: CrmWorkspaceClient) => string | undefined;
+};
+
+export function CrmAllocationWorkspace({ ownerId, renderClients }: {
+  ownerId: number;
+  renderClients: (props: AllocationListProps) => ReactNode;
+}) {
+  const [workspace, setWorkspace] = useState<{ queue: Queue; clients: CrmWorkspaceClient[] }>();
+  const queue = workspace?.queue;
+  const clientsById = useMemo(() => new Map(workspace?.clients.map((client) => [client.id, client])), [workspace]);
   const [search, setSearch] = useState("");
   const [showAssigned, setShowAssigned] = useState(false);
   const [limit, setLimit] = useState(50);
   const [error, setError] = useState("");
   const loadQueue = useCallback(async () => {
     try {
-      setQueue(await requestJsonWithInit<Queue>("/api/crm/queue", {}, "Не удалось загрузить общую базу."));
+      const [queue, clients] = await Promise.all([
+        requestJsonWithInit<Queue>("/api/crm/queue", {}, "Не удалось загрузить общую базу."),
+        fetchPrimaryCrmClients(ownerId, { bypassCache: true }),
+      ]);
+      setWorkspace({ queue, clients: clients.items });
       setError("");
     } catch (cause) {
       setError(message(cause));
     }
-  }, []);
+  }, [ownerId]);
   useEffect(() => { void Promise.resolve().then(loadQueue); }, [loadQueue]);
   const query = search.trim().toLocaleLowerCase("ru");
-  const items = queue?.items.filter((client) =>
-    (showAssigned || client.managerId === null)
-    && [client.name, client.city, client.region].some((value) => value?.toLocaleLowerCase("ru").includes(query)),
-  ) ?? [];
+  const items = queue?.items.filter((client) => {
+    const card = clientsById.get(client.id);
+    return card && (showAssigned || client.managerId === null) && [
+      client.name, client.city, client.region, card.documentName, card.phone, card.email,
+      ...(card.contacts ?? []).flatMap((contact) => [contact.name, contact.phone, contact.email]),
+    ].some((value) => value?.toLocaleLowerCase("ru").includes(query));
+  }) ?? [];
+  const page = items.slice(0, limit);
+  const queueById = new Map(page.map((client) => [client.id, client]));
   const free = queue?.items.filter((client) => client.managerId === null && !client.released).length ?? 0;
   return (
     <section className="mx-auto grid max-w-[1300px] gap-4">
@@ -69,7 +87,7 @@ export function CrmAllocationWorkspace({ companyId }: { companyId: string }) {
         <div className="flex flex-wrap items-end gap-3">
           <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">
             Поиск по базе
-            <input className={field} type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(50); }} placeholder="Компания, город или регион" />
+            <input className={field} type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(50); }} placeholder="Компания, город, телефон или почта" />
           </label>
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={showAssigned} onChange={(event) => { setShowAssigned(event.target.checked); setLimit(50); }} />
@@ -77,11 +95,22 @@ export function CrmAllocationWorkspace({ companyId }: { companyId: string }) {
           </label>
         </div>
         <output className="block text-sm text-[var(--text-secondary)]">{queue ? `Найдено: ${items.length}` : "Загружаем общую базу…"}</output>
-        <ul className="grid divide-y divide-[var(--border-color)]">
-          {items.slice(0, limit).map((client) => (
-            <li key={client.id}><QueueClient key={`${client.id}:${client.managerId}`} client={client} companyId={companyId} managers={queue?.managers ?? []} onChanged={loadQueue} /></li>
-          ))}
-        </ul>
+        {page.length > 0 ? renderClients({
+          clients: page.flatMap(({ id }) => {
+            const client = clientsById.get(id);
+            return client ? [client] : [];
+          }),
+          ownership: ({ id }) => {
+            const client = queueById.get(id);
+            if (!client) return undefined;
+            if (client.managerId === null) return client.released ? "Откреплён" : "Свободен";
+            return queue?.managers.find((manager) => manager.id === client.managerId)?.name ?? `Сотрудник №${client.managerId}`;
+          },
+          renderAllocation: ({ id }) => {
+            const client = queueById.get(id);
+            return client ? <QueueClient key={`${client.id}:${client.managerId}`} client={client} managers={queue?.managers ?? []} onChanged={loadQueue} /> : null;
+          },
+        }) : null}
         {queue && !items.length ? <p className="py-3 text-sm text-[var(--text-secondary)]">В этой выборке нет клиентов.</p> : null}
         {items.length > limit ? <button className={secondary} type="button" onClick={() => setLimit(limit + 50)}>Показать ещё</button> : null}
       </section>
@@ -234,7 +263,7 @@ function QueueImport({ onImported }: { onImported: () => Promise<void> }) {
   );
 }
 
-function QueueClient({ client, companyId, managers, onChanged }: { client: Client; companyId: string; managers: Manager[]; onChanged: () => Promise<void> }) {
+function QueueClient({ client, managers, onChanged }: { client: Client; managers: Manager[]; onChanged: () => Promise<void> }) {
   const [selected, setSelected] = useState(String(client.managerId ?? ""));
   const [history, setHistory] = useState<History[]>();
   const [busy, setBusy] = useState(false);
@@ -260,15 +289,12 @@ function QueueClient({ client, companyId, managers, onChanged }: { client: Clien
       if (cause instanceof ApiRequestError && cause.status === 409) await onChanged();
     } finally { setBusy(false); }
   }
-  return <div className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,auto)]">
-    <div className="min-w-0">
-      <Link href={withCompanyContext(`/crm?client=${client.id}`, companyId)} className="break-words text-sm font-semibold hover:underline">{client.name}</Link>
-      <p className="text-xs text-[var(--text-secondary)]">{[client.city, client.region].filter(Boolean).join(" · ") || "Местоположение не указано"}</p>
-      <p className="mt-1 text-xs">{client.managerId ? managerName(client.managerId) : client.released ? "Откреплён" : "Свободен"}</p>
-    </div>
+  return <details className="min-w-0 text-xs">
+    <summary className="w-fit cursor-pointer break-words py-2 font-semibold">Закрепление</summary>
     <div className="grid min-w-0 gap-1">
+      {client.region ? <span className="break-words text-xs text-[var(--text-secondary)]">{client.region}</span> : null}
       <div className="flex flex-wrap gap-2">
-        <select aria-label={`Ответственный за «${client.name}»`} className={`${field} flex-1`} disabled={busy} value={selected} onChange={(event) => setSelected(event.target.value)}>
+        <select aria-label={`Ответственный за «${client.name}»`} className={`${field} w-full`} disabled={busy} value={selected} onChange={(event) => setSelected(event.target.value)}>
           <option value="">Без ответственного</option>
           {client.managerId && !managers.some((manager) => manager.id === client.managerId) ? <option value={client.managerId}>{managerName(client.managerId)}</option> : null}
           {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
@@ -285,5 +311,5 @@ function QueueClient({ client, companyId, managers, onChanged }: { client: Clien
       </details>
       {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     </div>
-  </div>;
+  </details>;
 }

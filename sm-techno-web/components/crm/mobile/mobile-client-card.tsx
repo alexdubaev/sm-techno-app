@@ -13,6 +13,9 @@ import { getSafeMailtoHref } from '@/components/crm/mobile/mobile-crm-utils';
 import { ROW_COLORS } from '@/components/crm/mobile/mobile-row-colors';
 import { MobileSheet } from '@/components/crm/mobile/mobile-sheets';
 import { MessengerLinks } from '@/components/crm/messenger-links';
+import { CrmClientPhoneActions } from '@/components/crm/crm-client-phone-actions';
+import { getCrmClientEmail, getCrmClientPhones } from '@/components/crm/crm-client-phones';
+import type { ReactNode } from 'react';
 import { WorkOwnersStatus } from '@/components/crm/work-owners-status';
 import type { CrmReminder, CrmTab, CrmWorkspaceClient } from '@/lib/types';
 
@@ -39,6 +42,7 @@ type MobileClientCardProps = {
   canEditWorkspace: boolean;
   usesAllocation?: boolean;
   client: CrmWorkspaceClient;
+  children?: ReactNode;
   color: string | null;
   dragControls?: MobileDragControls;
   nearestReminder?: CrmReminder;
@@ -55,6 +59,7 @@ export function MobileClientCard({
   canEditWorkspace,
   usesAllocation,
   client,
+  children,
   color,
   dragControls,
   nearestReminder,
@@ -71,13 +76,14 @@ export function MobileClientCard({
     key: string;
   } | null>(null);
   const [isContactSheetOpen, setIsContactSheetOpen] = useState(false);
-  const contactOptions = getCrmDisplayContacts(client);
+  const contactOptions = getCrmDisplayContacts(client, usesAllocation);
   const contactRevision = getCrmContactSelectionRevision(contactOptions);
   const selectedContactKey =
     contactSelection?.revision === contactRevision ? contactSelection.key : null;
   const selectedContact = resolveCrmDisplayContact(contactOptions, selectedContactKey);
-  const selectedPhone = selectedContact?.phone ?? '';
-  const selectedEmail = selectedContact?.email ?? '';
+  const phones = usesAllocation ? getCrmClientPhones(client, selectedContact) : [];
+  const selectedPhone = usesAllocation ? phones[0]?.number ?? '' : selectedContact?.phone ?? '';
+  const selectedEmail = usesAllocation ? getCrmClientEmail(client, selectedContact?.email) : selectedContact?.email ?? '';
   const mailtoHref = getSafeMailtoHref(selectedEmail);
 
   return (
@@ -178,8 +184,12 @@ export function MobileClientCard({
         !client.telegram &&
         !client.maxLink &&
         !canEditWorkspace) ? null : (
-        <div className="mt-3 flex items-center gap-2 border-t border-[var(--border-color)] pt-3">
-          {selectedPhone ? (
+        <div className={`mt-3 flex items-center gap-2 border-t border-[var(--border-color)] pt-3 ${usesAllocation ? 'flex-wrap' : ''}`}>
+          {usesAllocation ? <CrmClientPhoneActions
+            clientId={client.id}
+            phones={phones}
+            className="flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--app-control-radius)] bg-[#15803D] px-3 text-xs font-bold text-white outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
+          /> : selectedPhone ? (
             <a
               href={`tel:${selectedPhone}`}
               aria-label="Позвонить"
@@ -221,6 +231,7 @@ export function MobileClientCard({
           ) : null}
         </div>
       )}
+      {children}
       {isContactSheetOpen ? (
         <MobileSheet
           title={`Контактные лица ${companyName}`}

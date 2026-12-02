@@ -53,6 +53,28 @@ function client(): CrmWorkspaceClient {
 }
 
 describe('MobileClientCard contact selector', () => {
+  test('shows the local company phone and email when the client has no contact person', () => {
+    render(
+      <MobileClientCard
+        activeActionsClientId={null}
+        activeTab="primary"
+        canEditWorkspace={false}
+        usesAllocation
+        client={{ ...client(), syncStatus: 'local', contactPerson: '', contacts: [] }}
+        color={null}
+        tabs={[]}
+        onColor={vi.fn()}
+        onActionsOpenChange={vi.fn()}
+        onMove={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Контакты компании')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Позвонить' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Написать' })).toHaveAttribute('href', 'mailto:onec@example.test');
+  });
+
   test('shows the primary contact and temporarily switches call and mail actions from a bottom sheet', async () => {
     const user = userEvent.setup();
     render(
