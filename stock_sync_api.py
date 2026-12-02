@@ -1613,22 +1613,39 @@ def list_crm_clients(
             )
             if bool(card.get("is_buyer"))
         ]
+        client_ids = [int(card["id"]) for card in cards]
         work_owners_by_client_id = (
-            repo.list_active_work_owners_for_client_ids([int(card["id"]) for card in cards]) if primary_only and not repo.db.crm_allocation_enabled else {}
+            repo.list_active_work_owners_for_client_ids(client_ids) if primary_only and not repo.db.crm_allocation_enabled else {}
         )
         contacts_by_client_id = repo.list_contacts_for_client_ids_for_actor(
             actor_id=actor_id,
             owner_id=resolved_owner_id,
-            client_ids=[int(card["id"]) for card in cards],
+            client_ids=client_ids,
         )
+        company_metadata = None
+        if repo.db.crm_allocation_enabled:
+            company_metadata = repo.list_company_workspace_metadata(
+                actor_id=actor_id, owner_id=resolved_owner_id, client_ids=client_ids,
+            )
         items = []
         primary_order_version = 0
         for card in cards:
-            assignment = repo.get_assignment_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"]))
-            tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
-            version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"]))
-            preference = repo.get_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"]), client_id=int(card["id"])) if assignment else None
-            primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"])) if primary_only and not repo.db.crm_allocation_enabled else None
+            client_id = int(card["id"])
+            if company_metadata is not None:
+                metadata = company_metadata.get(client_id)
+                if metadata is None:
+                    continue
+                assignment = {"id": metadata["assignment_id"], "tab_id": metadata["tab_id"]} if metadata["assignment_id"] is not None else None
+                tab = {"name": metadata["tab_name"]} if assignment else None
+                version = metadata["version"]
+                preference = metadata if metadata["crm_client_id"] is not None else None
+                primary_preference = None
+            else:
+                assignment = repo.get_assignment_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
+                tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
+                version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
+                preference = repo.get_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"]), client_id=client_id) if assignment else None
+                primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id) if primary_only else None
             if primary_preference:
                 primary_order_version = max(primary_order_version, int(primary_preference.get("order_version") or 0))
             items.append(_serialize_crm_client(
