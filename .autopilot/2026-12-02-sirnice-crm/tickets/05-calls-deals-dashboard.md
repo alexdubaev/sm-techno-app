@@ -1,7 +1,7 @@
 # 05 — Звонки, сделки и вечерняя сводка
 
 **Требования:** R04, G04, G11, G12, G13, G14, G15, G16, G21, G27, G28, G32, G33, G34, G35, G36, G37
-**Зависит от:** 02, 03, 04
+**Зависит от:** 02, 03
 **Зона:** `stock_sync_web/crm_pipeline.py` · `sm-techno-web/components/crm/mobile/mobile-client-detail.tsx` · `sm-techno-web/components/admin-dashboard/` · отчётные и сквозные проверки
 **Волна:** 4
 **Ревью:** нет
