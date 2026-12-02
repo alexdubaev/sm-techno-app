@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Check, ChevronDown, GripVertical, Mail, Phone } from 'lucide-react';
 
 import { MobileClientActions } from '@/components/crm/mobile/mobile-client-actions';
+import { getCrmClientLocation } from '@/components/crm/crm-client-list-controls';
 import {
   getCrmContactSelectionRevision,
   getCrmDisplayContacts,
@@ -70,6 +71,9 @@ export function MobileClientCard({
   onOpen,
 }: MobileClientCardProps) {
   const companyName = client.documentName || client.fullName || client.name;
+  const location = usesAllocation
+    ? getCrmClientLocation(client) || 'Местоположение не указано'
+    : client.city || 'Город не указан';
   const accent = ROW_COLORS.find(([key]) => key === color)?.[2];
   const [contactSelection, setContactSelection] = useState<{
     revision: string;
@@ -130,9 +134,9 @@ export function MobileClientCard({
               </h2>
               <StatusBadge status={client.syncStatus} />
             </div>
-            <p className="mt-1 text-[11px] leading-4 text-[var(--text-secondary)]">
+            <p className="mt-1 break-words text-[11px] leading-4 text-[var(--text-secondary)] [overflow-wrap:anywhere]">
               {[
-                client.city || 'Город не указан',
+                location,
                 client.inn ? `ИНН ${client.inn}` : 'ИНН не указан',
               ].join(' · ')}
             </p>

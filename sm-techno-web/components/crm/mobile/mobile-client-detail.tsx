@@ -21,6 +21,7 @@ import {
   type DetailController,
 } from '@/components/crm/use-crm-client-detail';
 import { ClientDocumentsPanel } from '@/components/crm/client-documents-panel';
+import { getCrmClientLocation } from '@/components/crm/crm-client-list-controls';
 import { MobileClientOverview } from '@/components/crm/mobile/mobile-client-overview';
 import { ClientSalesPanel } from '@/components/crm/client-sales-panel';
 import { ClientDealsPanel } from '@/components/crm/client-deals-panel';
@@ -318,6 +319,9 @@ function MobileClientDetailContent({
     error,
     notice,
   } = controller;
+  const location = pipelineCompanyId
+    ? getCrmClientLocation(client) || 'Местоположение не указано'
+    : client.city || 'Город не указан';
   const [section, setSection] = useState<MobileDetailSection>(initialSection);
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const callResultAfterReturn = useRef(false);
@@ -387,8 +391,8 @@ function MobileClientDetailContent({
               <MoreHorizontal aria-hidden="true" className="size-5" />
             </button>
           </div>
-          <SheetDescription className="break-words text-xs text-[var(--text-secondary)]">
-            {client.city || 'Город не указан'} · ИНН {client.inn || 'не указан'}
+          <SheetDescription className="break-words text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+            {location} · ИНН {client.inn || 'не указан'}
           </SheetDescription>
           <p className="mt-2 inline-block app-crm-client-inset rounded-md bg-[#EEF2F7] px-2 py-1 text-xs font-medium text-[#334155]">
             {statusLabels[client.syncStatus]}
@@ -525,7 +529,7 @@ function MobileClientDetailContent({
             tabIndex={0}
           >
             {section === 'documents' ? <ClientDocumentsPanel key={client.id} clientId={client.id} isAdmin={options.isAdmin} /> : null}
-            {section === 'note' ? <MobileClientNote controller={controller} /> : null}
+            {section === 'note' ? <MobileClientNote controller={controller} sharedNotes={pipelineCompanyId ? client.notes : undefined} /> : null}
             {section === 'overview' ? (<>
               <MobileClientOverview
                 controller={controller}

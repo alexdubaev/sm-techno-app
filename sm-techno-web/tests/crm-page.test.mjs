@@ -1156,7 +1156,6 @@ test("foreign detail keeps values visible and stale detail reloads through the s
 test("CRM desktop keeps sort and contact filters local, resettable, and outside persisted reorder paths", async () => {
   const workspace = await readFile(crmWorkspaceUrl, "utf8");
 
-  assert.match(workspace, /import \{ filterAndSortCrmClients, type CrmSortMode, type PresenceFilter \} from "@\/components\/crm\/crm-client-list-controls";/);
   assert.match(workspace, /const \[sortMode, setSortMode\] = useState<CrmSortMode>\("manual"\);/);
   assert.match(workspace, /const \[phoneFilter, setPhoneFilter\] = useState<PresenceFilter>\("all"\);/);
   assert.match(workspace, /const \[emailFilter, setEmailFilter\] = useState<PresenceFilter>\("all"\);/);

@@ -1509,6 +1509,7 @@ class WebDatabase(Database):
                 telegram,
                 max_link,
                 city,
+                region,
                 website,
                 email,
                 email_note,

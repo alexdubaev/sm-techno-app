@@ -192,6 +192,7 @@ export type CrmWorkspaceClient = {
   inn: string;
   kpp: string;
   city: string;
+  region?: string;
   website: string;
   contactPerson: string;
   email: string;

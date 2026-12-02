@@ -322,6 +322,21 @@ describe('mobile detail daily actions', () => {
     );
   });
 
+  it('shows the shared Excel information alongside a personal note in a company card', async () => {
+    await openDetail({
+      client: { ...client, city: '', region: 'Новосибирская область', notes: 'Что предложить: оборудование из Excel.' },
+      initialSection: 'note',
+      pipelineCompanyId: 'local-company',
+    });
+
+    expect(screen.getByText(/Новосибирская область/)).toBeVisible();
+    expect(screen.getByText('Что предложить: оборудование из Excel.')).toBeVisible();
+    expect(screen.getByText('Покупает под проекты; согласовывать сроки заранее.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Редактировать заметку' }));
+    expect(screen.getByLabelText('Заметка о клиенте')).toHaveValue('Покупает под проекты; согласовывать сроки заранее.');
+    expect(screen.getByText('Что предложить: оборудование из Excel.')).toBeVisible();
+  });
+
   it('keeps the global client note in one dedicated mobile section and saves its edited text', async () => {
     await openDetail({ initialSection: 'note' });
 
