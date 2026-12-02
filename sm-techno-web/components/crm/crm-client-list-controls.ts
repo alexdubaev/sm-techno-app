@@ -11,12 +11,39 @@ export type CrmSortMode =
 
 export type PresenceFilter = 'all' | 'present' | 'missing';
 
+export type CrmOwnershipFilters = {
+  assignment: 'free' | 'assigned' | 'all';
+  managerId: string;
+  location: string;
+};
+
+export const defaultCrmOwnershipFilters: CrmOwnershipFilters = { assignment: 'all', managerId: '', location: '' };
+
+export function countCrmOwnershipFilters(values: CrmOwnershipFilters, defaults = defaultCrmOwnershipFilters) {
+  return Number(values.assignment !== defaults.assignment) + Number(Boolean(values.managerId)) + Number(Boolean(values.location));
+}
+
+export function crmLocationKey(value?: string | null) {
+  return value?.trim().toLocaleLowerCase('ru-RU') ?? '';
+}
+
+export function getCrmLocationOptions(names: Iterable<string | null | undefined>) {
+  const locations = new Map<string, string>();
+  for (const name of names) {
+    const key = crmLocationKey(name);
+    if (name && key && !locations.has(key)) locations.set(key, name.trim());
+  }
+  return locations;
+}
+
 export type CrmClientListOptions = {
   search?: string;
   syncFilter?: CrmWorkspaceClient['syncStatus'] | 'all';
   phoneFilter?: PresenceFilter;
   emailFilter?: PresenceFilter;
   sortMode?: CrmSortMode;
+  ownership?: CrmOwnershipFilters;
+  getManagerIds?: (client: CrmWorkspaceClient) => readonly number[];
 };
 
 export function getCrmClientLocation({ city, region }: Pick<CrmWorkspaceClient, 'city' | 'region'>): string {
@@ -61,10 +88,21 @@ export function filterAndSortCrmClients(
     phoneFilter = 'all',
     emailFilter = 'all',
     sortMode = 'manual',
+    ownership = defaultCrmOwnershipFilters,
+    getManagerIds = (client) => client.workOwners.map((owner) => owner.userId),
   }: CrmClientListOptions = {},
 ): CrmWorkspaceClient[] {
   const needle = search.trim().toLocaleLowerCase('ru-RU');
+  const { assignment, location } = ownership;
+  const managerId = ownership.managerId ? Number(ownership.managerId) : null;
   const filtered = clients.filter((client) => {
+    if (assignment !== 'all' || managerId !== null) {
+      const managers = getManagerIds(client);
+      if (assignment === 'free' && managers.length > 0) return false;
+      if (assignment === 'assigned' && managers.length === 0) return false;
+      if (managerId !== null && !managers.includes(managerId)) return false;
+    }
+    if (location && location !== crmLocationKey(client.city) && location !== crmLocationKey(client.region)) return false;
     if (syncFilter !== 'all' && client.syncStatus !== syncFilter) return false;
     if (!matchesPresenceFilter(contactValues(client, 'phone'), phoneFilter)) return false;
     if (!matchesPresenceFilter(contactValues(client, 'email'), emailFilter)) return false;
@@ -75,6 +113,8 @@ export function filterAndSortCrmClients(
       client.fullName,
       client.contactPerson,
       client.inn,
+      client.city,
+      client.region,
       client.email,
       client.phone,
       ...(client.contacts ?? []).flatMap((contact) => [
@@ -114,8 +154,8 @@ export function filterAndSortCrmClients(
         return left.client.id - right.client.id || left.index - right.index;
       }
 
-      const leftIsBusy = left.client.workOwners.length > 0;
-      const rightIsBusy = right.client.workOwners.length > 0;
+      const leftIsBusy = getManagerIds(left.client).length > 0;
+      const rightIsBusy = getManagerIds(right.client).length > 0;
       if (leftIsBusy === rightIsBusy) return left.index - right.index;
       if (sortMode === 'free_first') return leftIsBusy ? 1 : -1;
       return leftIsBusy ? -1 : 1;

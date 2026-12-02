@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { AppUser, CrmTab } from '@/lib/types';
 
@@ -86,23 +87,13 @@ export function MobileCrmHeader({
   onToggleReorder,
 }: MobileCrmHeaderProps) {
   return (
-    <header className="app-surface app-crm-list-header sticky top-0 z-30 -mx-3 border-b border-[var(--border-color)] bg-white/95 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-[0_8px_24px_rgba(7,22,46,0.05)] backdrop-blur">
-      <div className="flex min-h-11 items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[20px] font-bold tracking-[-0.035em] text-[var(--text-primary)]">
-            {archiveMode
-              ? 'CRM · Архив'
-              : canEditWorkspace
-                ? 'CRM'
-                : `CRM: ${ownerName}`}
-          </h1>
-          {syncStatusText ? (
-            <p className="truncate text-[10px] text-[var(--text-secondary)]">
-              {syncStatusText}
-            </p>
-          ) : null}
-        </div>
-
+    <MobileCrmListHeader
+      title={archiveMode ? 'CRM · Архив' : canEditWorkspace ? 'CRM' : `CRM: ${ownerName}`}
+      statusText={syncStatusText}
+      activeControlCount={activeControlCount}
+      onOpenFilters={archiveMode ? undefined : onOpenFilters}
+      filtersDisabled={reorderMode}
+    >
         {reorderMode ? (
           <button
             type="button"
@@ -114,22 +105,7 @@ export function MobileCrmHeader({
         ) : (
           <>
             {!archiveMode ? (
-              <button data-app-action="secondary"
-                type="button"
-                onClick={onRefresh}
-                disabled={isRefreshing}
-                aria-label={
-                  isRefreshing
-                    ? 'CRM обновляется'
-                    : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'
-                }
-                className="app-icon-button size-11 rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
-              >
-                <RefreshCw
-                  aria-hidden="true"
-                  className={`size-5 ${isRefreshing ? 'animate-spin' : ''}`}
-                />
-              </button>
+              <MobileCrmRefresh usesAllocation={usesAllocation} isRefreshing={isRefreshing} onRefresh={onRefresh} />
             ) : null}
             {canEditWorkspace && !usesAllocation ? (
               <button data-app-action="primary"
@@ -141,14 +117,7 @@ export function MobileCrmHeader({
                 <Plus aria-hidden="true" className="size-5" strokeWidth={2.5} />
               </button>
             ) : null}
-            <details className="group relative">
-              <summary data-app-action="secondary"
-                className="app-icon-button size-11 cursor-pointer rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
-                aria-label="Ещё действия CRM"
-              >
-                <MoreHorizontal aria-hidden="true" className="size-5" />
-              </summary>
-              <div className="app-dense-surface absolute right-0 z-40 mt-2 max-h-[min(70dvh,34rem)] w-[min(calc(100vw-2.75rem),22rem)] overflow-y-auto overscroll-contain rounded-[18px] border border-[var(--border-color)] bg-white p-3 shadow-[0_20px_48px_rgba(7,22,46,0.2)]">
+            <MobileCrmActionsMenu>
                 {isAdmin ? (
                   <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>CRM сотрудника</span>
@@ -245,13 +214,9 @@ export function MobileCrmHeader({
 
                 {canEditWorkspace && !usesAllocation ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
-                    <button data-app-action="primary"
-                      type="button"
-                      onClick={onImport}
-                      className="h-11 w-full rounded-[11px] bg-[var(--brand-yellow)] px-3 text-left text-[13px] font-bold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
-                    >
+                    <MobileCrmMenuAction onClick={onImport}>
                       Загрузить клиентов
-                    </button>
+                    </MobileCrmMenuAction>
                   </div>
                 ) : null}
 
@@ -306,16 +271,47 @@ export function MobileCrmHeader({
                     </div>
                   </div>
                 ) : null}
-              </div>
-            </details>
+            </MobileCrmActionsMenu>
           </>
         )}
+    </MobileCrmListHeader>
+  );
+}
+
+export function MobileCrmListHeader({
+  title,
+  statusText,
+  children,
+  activeControlCount,
+  onOpenFilters,
+  filtersDisabled,
+  filterTrigger,
+}: {
+  title: string;
+  statusText?: string | null;
+  children: ReactNode;
+  activeControlCount: number;
+  onOpenFilters?: () => void;
+  filtersDisabled?: boolean;
+  filterTrigger?: RefObject<HTMLButtonElement | null>;
+}) {
+  return (
+    <header className="app-surface app-crm-list-header sticky top-0 z-30 -mx-3 border-b border-[var(--border-color)] bg-white/95 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-[0_8px_24px_rgba(7,22,46,0.05)] backdrop-blur">
+      <div className="flex min-h-11 items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[20px] font-bold tracking-[-0.035em] text-[var(--text-primary)]">{title}</h1>
+          {statusText ? (
+            <p className="truncate text-[10px] text-[var(--text-secondary)]">{statusText}</p>
+          ) : null}
+        </div>
+        {children}
       </div>
-      {!archiveMode ? (
+      {onOpenFilters ? (
         <button data-app-action="secondary"
           type="button"
+          ref={filterTrigger}
           onClick={onOpenFilters}
-          disabled={reorderMode}
+          disabled={filtersDisabled}
           aria-label={
             activeControlCount
               ? `Фильтры и сортировка: ${activeControlCount}`
@@ -337,5 +333,61 @@ export function MobileCrmHeader({
         </button>
       ) : null}
     </header>
+  );
+}
+
+export function MobileCrmRefresh({ isRefreshing, usesAllocation, onRefresh }: {
+  isRefreshing: boolean;
+  usesAllocation: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <button data-app-action="secondary"
+      type="button"
+      onClick={onRefresh}
+      disabled={isRefreshing}
+      aria-label={isRefreshing ? 'CRM обновляется' : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'}
+      className="app-icon-button size-11 rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
+    >
+      <RefreshCw aria-hidden="true" className={`size-5 ${isRefreshing ? 'animate-spin' : ''}`} />
+    </button>
+  );
+}
+
+export function MobileCrmActionsMenu({ children, menuRef, triggerRef }: {
+  children: ReactNode;
+  menuRef?: RefObject<HTMLDetailsElement | null>;
+  triggerRef?: RefObject<HTMLElement | null>;
+}) {
+  return (
+    <details className="group relative" ref={menuRef}>
+      <summary data-app-action="secondary"
+        ref={triggerRef}
+        className="app-icon-button size-11 cursor-pointer rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
+        aria-label="Ещё действия CRM"
+      >
+        <MoreHorizontal aria-hidden="true" className="size-5" />
+      </summary>
+      <div className="app-dense-surface absolute right-0 z-40 mt-2 max-h-[min(70dvh,34rem)] w-[min(calc(100vw-2.75rem),22rem)] overflow-y-auto overscroll-contain rounded-[18px] border border-[var(--border-color)] bg-white p-3 shadow-[0_20px_48px_rgba(7,22,46,0.2)]">
+        {children}
+      </div>
+    </details>
+  );
+}
+
+export function MobileCrmMenuAction({ children, onClick, disabled }: {
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button data-app-action="primary"
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="min-h-11 w-full rounded-[11px] bg-[var(--brand-yellow)] px-3 text-left text-[13px] font-bold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)] disabled:opacity-50"
+    >
+      {children}
+    </button>
   );
 }

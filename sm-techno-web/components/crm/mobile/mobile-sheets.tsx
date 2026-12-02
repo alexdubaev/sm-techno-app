@@ -1,6 +1,6 @@
 'use client';
 
-import type { InputHTMLAttributes, ReactNode, SubmitEvent } from 'react';
+import type { InputHTMLAttributes, ReactNode, RefObject, SubmitEvent } from 'react';
 import { X } from 'lucide-react';
 import {
   Sheet,
@@ -27,19 +27,25 @@ export function MobileSheet({
   error,
   busy,
   fullScreen = false,
+  open = true,
+  keepMounted,
+  finalFocus,
   onClose,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
   error?: string | null;
   busy?: boolean;
   fullScreen?: boolean;
+  open?: boolean;
+  keepMounted?: boolean;
+  finalFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   return (
     <Sheet
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -47,6 +53,8 @@ export function MobileSheet({
       <SheetContent
         side="bottom"
         showCloseButton={false}
+        keepMounted={keepMounted}
+        finalFocus={finalFocus}
         className={cn(
           'gap-0 overflow-y-auto overscroll-contain bg-[#F7F9FC] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] text-[var(--text-primary)]',
           fullScreen
@@ -59,9 +67,11 @@ export function MobileSheet({
             <SheetTitle className="text-lg font-bold text-[var(--text-primary)]">
               {title}
             </SheetTitle>
-            <SheetDescription className="mt-1 text-sm text-[var(--text-secondary)]">
-              {description}
-            </SheetDescription>
+            {description ? (
+              <SheetDescription className="mt-1 text-sm text-[var(--text-secondary)]">
+                {description}
+              </SheetDescription>
+            ) : null}
           </div>
           <SheetClose
             aria-label="Закрыть форму"

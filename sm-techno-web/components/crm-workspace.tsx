@@ -42,7 +42,8 @@ import { CallResultForm } from "@/components/crm/call-result-form";
 import { MobileCrmWorkspace } from "@/components/crm/mobile/mobile-crm-workspace";
 import { MobileClientDetail } from "@/components/crm/mobile/mobile-client-detail";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { filterAndSortCrmClients, getCrmClientLocation, type CrmSortMode, type PresenceFilter } from "@/components/crm/crm-client-list-controls";
+import { countCrmOwnershipFilters, defaultCrmOwnershipFilters, filterAndSortCrmClients, getCrmClientLocation, getCrmLocationOptions, type CrmSortMode, type PresenceFilter } from "@/components/crm/crm-client-list-controls";
+import { CrmOwnershipFilterFields } from "@/components/crm/crm-ownership-filter-fields";
 import { getCrmContactSelectionRevision, getCrmDisplayContacts, resolveCrmDisplayContact, type CrmDisplayContact } from "@/components/crm/crm-contact-selection";
 import { MessengerLinks } from "@/components/crm/messenger-links";
 import { DesktopCrmImportDialog } from "@/components/crm/import/desktop-crm-import-dialog";
@@ -150,7 +151,7 @@ function AllocationCrmWorkspace({ companyId, ownerId }: { companyId: string; own
   const onOpenClient = (client: CrmWorkspaceClient) => router.push(withCompanyNavigation(`/crm?client=${client.id}`, companyId));
   const ignoreListAction = () => {};
 
-  return <CrmAllocationWorkspace ownerId={ownerId} renderClients={({ clients, renderAllocation, ownership }) =>
+  return <CrmAllocationWorkspace ownerId={ownerId} isMobile={isMobile} renderClients={({ clients, renderAllocation, ownership }) =>
     isMobile ? <ul className="grid gap-2">
       {clients.map((client) => (
         <li key={client.id}>
@@ -224,6 +225,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const [sortMode, setSortMode] = useState<CrmSortMode>("manual");
   const [phoneFilter, setPhoneFilter] = useState<PresenceFilter>("all");
   const [emailFilter, setEmailFilter] = useState<PresenceFilter>("all");
+  const [ownershipFilters, setOwnershipFilters] = useState(defaultCrmOwnershipFilters);
   const [primaryOrderVersion, setPrimaryOrderVersion] = useState(() => initialWorkspaceCache?.primaryOrderVersion ?? 0);
   const [isLoading, setIsLoading] = useState(() => initialWorkspaceCache === null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -542,9 +544,20 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     };
   }, [activeTab, checkWorkspaceFreshness, usesAllocation]);
 
+  const canFilterOwnership = isAdmin && !usesAllocation && activeTab === "primary";
+  const activeOwnershipFilters = canFilterOwnership ? ownershipFilters : undefined;
+  const ownershipFilterOptions = useMemo(() => {
+    if (!canFilterOwnership) return undefined;
+    return {
+      managers: new Map(clients.flatMap((client) => client.workOwners.map((owner) =>
+        [owner.userId, owner.fullName || `Сотрудник №${owner.userId}`] as const
+      ))),
+      locations: getCrmLocationOptions(clients.flatMap(({ city, region }) => [city, region])),
+    };
+  }, [canFilterOwnership, clients]);
   const visibleClients = useMemo(
-    () => filterAndSortCrmClients(clients, { search, syncFilter, phoneFilter, emailFilter, sortMode }),
-    [clients, emailFilter, phoneFilter, search, sortMode, syncFilter],
+    () => filterAndSortCrmClients(clients, { search, syncFilter, phoneFilter, emailFilter, sortMode, ownership: activeOwnershipFilters }),
+    [activeOwnershipFilters, clients, emailFilter, phoneFilter, search, sortMode, syncFilter],
   );
 
   const ownerReminders = useMemo(() => getOwnerReminders(reminderState, ownerId), [ownerId, reminderState]);
@@ -552,7 +565,8 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const nearestReminderByClient = useMemo(() => getNearestActiveReminderByClient(ownerReminders), [ownerReminders]);
 
   const personalOrderVersion = clients.reduce((version, client) => Math.max(version, client.rowPreference?.orderVersion ?? 0), 0);
-  const isManualOrderAvailable = canEditWorkspace && (!usesAllocation || activeTab !== "primary") && sortMode === "manual" && !search.trim() && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all";
+  const isManualOrderAvailable = canEditWorkspace && (!usesAllocation || activeTab !== "primary") && sortMode === "manual" && !search.trim() && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all"
+    && (!activeOwnershipFilters || countCrmOwnershipFilters(activeOwnershipFilters) === 0);
 
   const activateTab = (tab: ActiveTab) => {
     currentView.current = { activeTab: tab, ownerId };
@@ -610,6 +624,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setSelectedClient(null); setIsAdding(false); setForm(emptyClientForm()); setTabEditor(null);
     setSelectedArchivedClient(null);
     setPrimaryArchiveMode("active");
+    setOwnershipFilters(defaultCrmOwnershipFilters);
     setMobileDetail(null);
     setTabPendingDelete(null);
     setIsSavingTab(false);
@@ -880,6 +895,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setSortMode("manual");
     setPhoneFilter("all");
     setEmailFilter("all");
+    setOwnershipFilters(defaultCrmOwnershipFilters);
   };
 
   const exportCrm = async (scope: "all" | "tab") => {
@@ -1000,6 +1016,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           ownerName={ownerName}
           owners={owners}
           listControls={{ sortMode, phoneFilter, emailFilter }}
+          ownershipFilterConfig={ownershipFilterOptions ? { values: ownershipFilters, options: ownershipFilterOptions, onApply: setOwnershipFilters } : undefined}
           allClients={clients}
           reminderError={reminderError?.ownerId === ownerId ? reminderError.message : null}
           search={search}
@@ -1101,6 +1118,11 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Телефон</span><select value={phoneFilter} onChange={(event) => setPhoneFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Почта</span><select value={emailFilter} onChange={(event) => setEmailFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
             </div>
+            {ownershipFilterOptions ? (
+              <div className="mt-3 grid grid-cols-3 gap-3">
+                <CrmOwnershipFilterFields values={ownershipFilters} options={ownershipFilterOptions} onChange={setOwnershipFilters} disabled={isLoading} />
+              </div>
+            ) : null}
             {!isManualOrderAvailable ? <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-[#F6F8FB] px-3 py-2 text-[11px] text-[var(--text-secondary)]"><span>Перемещение доступно только без поиска и фильтров в режиме «Ручной порядок».</span>{sortMode !== "manual" ? <button type="button" onClick={resetListControls} className="font-semibold text-[var(--brand-dark)] underline underline-offset-2">Вернуться к «Ручному порядку»</button> : null}</div> : null}
             {error ? <><Message tone="error">{error}</Message>{error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
             {notice ? <Message tone="success">{notice}</Message> : null}

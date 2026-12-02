@@ -6,7 +6,6 @@ import {
   type PointerEvent,
   type SubmitEvent,
 } from 'react';
-import { Search, X } from 'lucide-react';
 
 import {
   MobileClientCard,
@@ -18,9 +17,13 @@ import {
 } from '@/components/crm/mobile/mobile-crm-header';
 import { MobileCrmImportSheet } from '@/components/crm/mobile/mobile-crm-import-sheet';
 import {
+  type CrmOwnershipFilterConfig,
+  countCrmListControls,
   MobileCrmFilterSheet,
   type CrmListControlValues,
 } from '@/components/crm/mobile/mobile-crm-filter-sheet';
+import { countCrmOwnershipFilters } from '@/components/crm/crm-client-list-controls';
+import { MobileCrmSearch } from '@/components/crm/mobile/mobile-crm-search';
 import { MobileCrmTabs } from '@/components/crm/mobile/mobile-crm-tabs';
 import {
   MobileClientDetail,
@@ -69,6 +72,7 @@ export type MobileCrmWorkspaceProps = {
   ownerName: string;
   owners: AppUser[];
   listControls: CrmListControlValues;
+  ownershipFilterConfig?: CrmOwnershipFilterConfig;
   allClients: CrmWorkspaceClient[];
   reminderError: string | null;
   search: string;
@@ -141,6 +145,7 @@ export function MobileCrmWorkspace({
   ownerName,
   owners,
   listControls,
+  ownershipFilterConfig,
   allClients,
   reminderError,
   search,
@@ -189,10 +194,8 @@ export function MobileCrmWorkspace({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isFiltering, setIsFiltering] = useState(false);
-  const activeControlCount =
-    Number(listControls.sortMode !== 'manual') +
-    Number(listControls.phoneFilter !== 'all') +
-    Number(listControls.emailFilter !== 'all');
+  const activeControlCount = countCrmListControls(listControls)
+    + (ownershipFilterConfig ? countCrmOwnershipFilters(ownershipFilterConfig.values, ownershipFilterConfig.defaults) : 0);
   const reorderMode = requestedReorderMode && manualOrderAvailable;
   const hasFilters =
     search.trim().length > 0 ||
@@ -494,31 +497,7 @@ export function MobileCrmWorkspace({
                 onOpenReminder={onOpenReminder}
               />
 
-              <label className="relative mt-3 block">
-            <span className="sr-only">Поиск клиента</span>
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-[#64748B]"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => onSearchChange(event.target.value)}
-              disabled={reorderMode}
-              placeholder="Поиск клиента"
-              className="h-12 w-full rounded-[14px] border border-[var(--border-color)] bg-white pl-10 pr-12 text-[16px] outline-none placeholder:text-[#64748B] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.14)] disabled:opacity-60"
-            />
-            {search ? (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                aria-label="Очистить поиск"
-                className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-[10px] text-[#526174] outline-offset-2 hover:bg-[#F1F5F9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </button>
-            ) : null}
-              </label>
+              <MobileCrmSearch search={search} onSearchChange={onSearchChange} disabled={reorderMode} />
 
               {reorderMode ? (
             <p
@@ -592,6 +571,7 @@ export function MobileCrmWorkspace({
       {isFiltering && !isPrimaryArchiveView ? (
         <MobileCrmFilterSheet
           values={listControls}
+          ownership={ownershipFilterConfig}
           clients={allClients}
           search={search}
           syncFilter={syncFilter}
