@@ -42,6 +42,7 @@ from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
+from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
 from stock_sync_web.crm_pipeline import ActivityKind
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
@@ -2050,6 +2051,34 @@ def _crm_pipeline(method, current_user, *args, **kwargs):
 @app.post("/api/crm/clients/{client_id}/calls", status_code=201)
 def save_crm_call(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
     return _crm_pipeline("save_call", current_user, client_id, payload)
+
+
+def _phone_status_db(context: CompanyContext):
+    if not context.service.db.crm_allocation_enabled:
+        raise HTTPException(404, "Отметки телефонов недоступны для этой компании.")
+    return context.service.db
+
+
+@app.get("/api/crm/clients/{client_id}/phone-statuses")
+def get_crm_phone_statuses(client_id: int, context: CompanyContext = Depends(_get_company_context)):
+    try:
+        statuses = list_phone_statuses(_phone_status_db(context), int(context.actor["id"]), client_id)
+    except PermissionError as exc:
+        _crm_error(exc)
+    return {"statuses": statuses}
+
+
+@app.put("/api/crm/clients/{client_id}/phone-statuses")
+def update_crm_phone_status(
+    client_id: int, payload: dict[str, Any], context: CompanyContext = Depends(_get_company_context),
+):
+    try:
+        statuses = set_phone_status(
+            _phone_status_db(context), int(context.actor["id"]), client_id, payload.get("phone"), payload.get("status"),
+        )
+    except (PermissionError, ValueError) as exc:
+        _crm_error(exc)
+    return {"statuses": statuses}
 
 
 @app.get("/api/crm/clients/{client_id}/deals")

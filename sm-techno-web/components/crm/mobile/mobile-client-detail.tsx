@@ -40,6 +40,8 @@ import {
 } from '@/components/crm/mobile/mobile-sheets';
 import { getSafeMailtoHref } from '@/components/crm/mobile/mobile-crm-utils';
 import { MessengerLinks } from '@/components/crm/messenger-links';
+import { CrmClientPhoneActions } from '@/components/crm/crm-client-phone-actions';
+import { getCrmClientEmail, getCrmClientPhones } from '@/components/crm/crm-client-phones';
 import type { MobileDetailSection } from '@/components/crm/mobile/types';
 import type {
   CrmPrimaryArchiveClient,
@@ -324,7 +326,8 @@ function MobileClientDetailContent({
     (contact) => contact.isPrimary,
   );
   const phone = primaryContact?.phone || client.phone;
-  const email = primaryContact?.email || client.email;
+  const contactClient = { ...client, contacts: controller.contacts };
+  const email = pipelineCompanyId ? getCrmClientEmail(contactClient, primaryContact?.email) : primaryContact?.email || client.email;
   const mailtoHref = getSafeMailtoHref(email);
   const busy = isLoading || isSaving !== null;
   const openEvent = () => {
@@ -396,7 +399,12 @@ function MobileClientDetailContent({
             </p>
           ) : null}
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {phone ? (
+            {pipelineCompanyId ? <CrmClientPhoneActions
+              clientId={client.id}
+              phones={getCrmClientPhones(contactClient, primaryContact)}
+              className={`${mobileButton} flex items-center justify-center gap-2`}
+              onCall={() => { callResultAfterReturn.current = true; }}
+            /> : phone ? (
               <a
                 href={`tel:${phone}`}
                 onClick={() => { callResultAfterReturn.current = true; }}

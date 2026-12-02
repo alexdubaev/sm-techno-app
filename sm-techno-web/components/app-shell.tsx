@@ -152,6 +152,11 @@ export function AppShell({ children }: ShellProps) {
     : routeGroupLabel;
   const displayName = user.fullName.trim() || user.username;
   const roleLabel = isAdmin ? 'Администратор' : 'Пользователь';
+  const companyWordmark = company && !company.isLegacy ? (
+    <span className="app-shell-company-wordmark max-w-full truncate text-center font-bold" title={company.name}>
+      {company.name}
+    </span>
+  ) : null;
   const mobilePrimaryItems = visibleNavGroups.flatMap((group) =>
     group.items.filter(
       (item) =>
@@ -188,15 +193,17 @@ export function AppShell({ children }: ShellProps) {
         <div className="app-shell-frame mx-auto min-h-screen max-w-[1680px] 2xl:flex">
           <aside className="app-shell-sidebar hidden w-[246px] shrink-0 border-r border-[var(--border-color)] bg-white/92 px-3 py-3 backdrop-blur-sm 2xl:flex 2xl:flex-col">
             <div className="app-shell-sidebar-brand mb-4 px-1.5">
-              <div className="app-shell-sidebar-logo relative h-[76px] w-[198px] overflow-hidden 2xl:h-[82px] 2xl:w-[226px]">
-                <Image
-                  src="/logo.png"
-                  alt="СМ Техно"
-                  width={310}
-                  height={120}
-                  className="absolute left-1/2 top-[56%] h-auto w-[270px] max-w-none -translate-x-1/2 -translate-y-1/2 2xl:w-[310px]"
-                  priority
-                />
+              <div className="app-shell-sidebar-logo relative grid h-[76px] w-[198px] place-items-center overflow-hidden px-2 text-[26px] 2xl:h-[82px] 2xl:w-[226px]">
+                {companyWordmark ?? (
+                  <Image
+                    src="/logo.png"
+                    alt="СМ Техно"
+                    width={310}
+                    height={120}
+                    className="absolute left-1/2 top-[56%] h-auto w-[270px] max-w-none -translate-x-1/2 -translate-y-1/2 2xl:w-[310px]"
+                    priority
+                  />
+                )}
               </div>
             </div>
 
@@ -207,7 +214,7 @@ export function AppShell({ children }: ShellProps) {
               <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
                 {roleLabel}
               </div>
-              {company && <div className="mt-1 break-words text-[11px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
+              {company?.isLegacy && <div className="mt-1 break-words text-[11px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
             </div>
 
             <nav className="space-y-1.5" aria-label="Главное меню">
@@ -290,15 +297,17 @@ export function AppShell({ children }: ShellProps) {
               className="app-shell-mobile-header border-b border-[var(--border-color)] bg-white/92 px-2 py-2 backdrop-blur-sm 2xl:hidden"
             >
               <div className="flex items-center justify-between gap-3">
-                <div className="app-shell-mobile-logo relative h-[50px] w-[146px] overflow-hidden">
-                  <Image
-                    src="/logo.png"
-                    alt="СМ Техно"
-                    width={240}
-                    height={92}
-                    className="absolute left-1/2 top-[56%] h-auto w-[192px] max-w-none -translate-x-1/2 -translate-y-1/2"
-                    priority
-                  />
+                <div className="app-shell-mobile-logo relative grid h-[50px] w-[146px] min-w-0 place-items-center overflow-hidden px-1 text-[20px]">
+                  {companyWordmark ?? (
+                    <Image
+                      src="/logo.png"
+                      alt="СМ Техно"
+                      width={240}
+                      height={92}
+                      className="absolute left-1/2 top-[56%] h-auto w-[192px] max-w-none -translate-x-1/2 -translate-y-1/2"
+                      priority
+                    />
+                  )}
                 </div>
                 <div className="min-w-0 text-right">
                   <div className="truncate text-[11px] font-semibold text-[var(--text-primary)]">
@@ -307,7 +316,7 @@ export function AppShell({ children }: ShellProps) {
                   <div className="text-[9px] text-[var(--text-secondary)]">
                     {roleLabel}
                   </div>
-                  {company && <div className="truncate text-[10px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
+                  {company?.isLegacy && <div className="truncate text-[10px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
                 </div>
                 <Link href={withCompanyNavigation('/settings')} prefetch={false} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
                   <Settings size={20} aria-hidden="true" />
