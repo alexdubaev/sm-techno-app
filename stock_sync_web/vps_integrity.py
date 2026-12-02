@@ -20,9 +20,62 @@ COMPANIES_DIRECTORY = "companies"
 LEGACY_BACKUP_MANIFEST_VERSION = 1
 COMPANY_BACKUP_MANIFEST_VERSION = 2
 
+COMPANY_DATABASE_IDENTITY_SCHEMA = """CREATE TABLE company_database_identity (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    company_id TEXT NOT NULL
+)"""
+
+# Require the core schema that exists before a company can be registered.
+_COMPANY_SCHEMA_COLUMNS = {
+    "web_schema_migrations": {"version", "applied_at"},
+    "users": {"id", "username", "password_hash", "role", "is_active"},
+    "app_settings": {"key", "value"},
+    "organizations": {"id", "onec_key", "name"},
+    "items": {"id", "sku", "print_name"},
+    "crm_clients": {"id", "document_name"},
+    "crm_assignments": {"id", "crm_client_id"},
+    "commercial_offers": {"id", "created_by_user_id", "output_path"},
+    "documents": {"id", "crm_client_id", "output_path"},
+    "client_document_assets": {"id", "crm_client_id", "storage_key"},
+    "bank_uploads": {"id", "storage_key", "byte_size", "sha256"},
+    "bank_operations": {"id", "amount"},
+    "bank_company_sales": {"operation_id", "client_id"},
+    "manager_sales": {"id", "manager_id", "amount"},
+}
+
 
 def is_company_id(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
+def _check_company_database(conn: sqlite3.Connection, company_id: str) -> None:
+    if not is_company_id(company_id) or not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_database_identity'"
+    ).fetchone():
+        raise RuntimeError("The company database identity is missing or invalid.")
+    if conn.execute("SELECT singleton, company_id FROM company_database_identity").fetchall() != [(1, company_id)]:
+        raise RuntimeError("The company database identity does not match the platform registry.")
+
+    tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not _COMPANY_SCHEMA_COLUMNS.keys() <= tables:
+        raise RuntimeError("The company database schema is incomplete.")
+    for table, required in _COMPANY_SCHEMA_COLUMNS.items():
+        if not required <= {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            raise RuntimeError("The company database schema is incomplete.")
+    if not conn.execute(
+        "SELECT 1 FROM web_schema_migrations WHERE version='2026-09-08-web-schema-v1'"
+    ).fetchone():
+        raise RuntimeError("The company database schema is missing its baseline migration.")
+
+
+def verify_company_database(db_path: Path, company_id: str) -> None:
+    """Verify a registered company's database before service initialization or use."""
+    try:
+        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            conn.execute("BEGIN")
+            _check_company_database(conn, company_id)
+    except sqlite3.DatabaseError as exc:
+        raise RuntimeError(f"SQLite validation failed: {exc}") from exc
 
 
 def registered_tenant_ids(db_path: Path) -> tuple[str, ...]:
@@ -173,10 +226,8 @@ def validate_database_storage_pair(
             raise RuntimeError(f"SQLite integrity_check failed: {integrity!r}")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("SQLite foreign_key_check failed.")
-        if company_id is not None and not connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
-        ).fetchone():
-            raise RuntimeError("The company database is missing its application schema.")
+        if company_id is not None:
+            _check_company_database(connection, company_id)
         for table, columns in (("commercial_offers", ("source_path", "output_path")), ("documents", ("output_path",))):
             available = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
             for column in columns:

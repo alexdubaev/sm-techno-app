@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.database import WebDatabase
-from stock_sync_web.vps_integrity import storage_operation_lock
+from stock_sync_web.vps_integrity import (
+    COMPANY_DATABASE_IDENTITY_SCHEMA,
+    storage_operation_lock,
+    verify_company_database,
+)
 
 if TYPE_CHECKING:
     from stock_sync_web.service import WebStockSyncService
@@ -110,12 +114,16 @@ class CompanyRegistry:
             onec_enabled=False,
         )
 
+    def _verify_company_files(self, company_id):
+        # Opening SQLite without checking would silently initialize an empty company.
+        database_path = self._database_path(company_id)
+        if not database_path.is_file() or not self._storage_path(company_id).is_dir():
+            raise RuntimeError("Данные компании недоступны.")
+        verify_company_database(database_path, company_id)
+
     def _service(self, company_id):
         if company_id != LEGACY_COMPANY_ID:
-            # Missing files on an existing company are an operational fault.
-            # Opening SQLite without checking would silently initialize an empty company.
-            if not self._database_path(company_id).is_file() or not self._storage_path(company_id).is_dir():
-                raise RuntimeError("Данные компании недоступны.")
+            self._verify_company_files(company_id)
         with self._service_lock:
             service = self._services.get(company_id)
             if service is None:
@@ -292,9 +300,13 @@ class CompanyRegistry:
                        WHERE created_by=? AND operation_key=?""", (owner["id"], operation_key),
                 ).fetchone()
                 if existing:
+                    self._verify_company_files(existing["id"])
                     return self._company_view(existing, "admin")
 
-                company_id = uuid4().hex
+                new_id = uuid4().hex
+                if os.path.lexists(self._database_path(new_id).parent) or os.path.lexists(self._storage_path(new_id)):
+                    raise RuntimeError("Каталоги для новой компании уже существуют.")
+                company_id = new_id
                 service = self._new_service(company_id)
                 self._project_account(service, owner, "admin")
                 if organization:
@@ -310,6 +322,10 @@ class CompanyRegistry:
                             {**organization, "document_name": document_name}, ensure_ascii=False,
                         ),
                     })
+                with service.db.transaction(immediate=True) as tenant_conn:
+                    tenant_conn.execute(COMPANY_DATABASE_IDENTITY_SCHEMA)
+                    tenant_conn.execute("INSERT INTO company_database_identity VALUES (1, ?)", (company_id,))
+                verify_company_database(service.db.db_path, company_id)
                 conn.execute(
                     """INSERT INTO platform_companies (id, name, created_by, operation_key)
                        VALUES (?, ?, ?, ?)""", (company_id, name, owner["id"], operation_key),

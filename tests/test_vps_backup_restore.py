@@ -104,7 +104,9 @@ def _append_windows_path_member(archive: Path, member_name: str) -> None:
     replacement.replace(archive)
 
 
-def _replace_database_and_update_manifest(archive: Path, database_name: str = "stock_sync.db") -> None:
+def _replace_database_and_update_manifest(
+    archive: Path, database_name: str = "stock_sync.db", replacement_bytes: bytes = b"this is not sqlite"
+) -> None:
     replacement = archive.with_suffix(".bad-db.tar.gz")
     with tarfile.open(archive, "r:gz") as source:
         payloads = {
@@ -113,7 +115,7 @@ def _replace_database_and_update_manifest(archive: Path, database_name: str = "s
             if member.isfile()
         }
         manifest = json.loads(payloads["manifest.json"])
-        payloads[database_name] = b"this is not sqlite"
+        payloads[database_name] = replacement_bytes
         manifest["files"][database_name] = hashlib.sha256(payloads[database_name]).hexdigest()
         payloads["manifest.json"] = json.dumps(manifest, sort_keys=True).encode("utf-8")
         with tarfile.open(replacement, "w:gz") as destination:
@@ -640,27 +642,45 @@ TENANT_ID = "c" * 32
 LEGACY_ID = "00000000000000000000000000000001"
 
 
-def _add_tenant(root: Path) -> tuple[Path, Path]:
+def _company_root(tmp_path: Path) -> tuple[Path, Path]:
+    root = tmp_path / "source"
+    platform_db = root / "data" / "stock_sync.db"
     tenant_db = root / "data" / "companies" / TENANT_ID / "stock_sync.db"
     tenant_storage = root / "storage" / "companies" / TENANT_ID
-    tenant_db.parent.mkdir(parents=True)
-    (tenant_storage / "documents").mkdir(parents=True)
-    (tenant_storage / "documents" / "contract.docx").write_bytes(b"tenant contract")
-
-    for path, client, amount in (
-        (root / "data" / "stock_sync.db", "Legacy client", 100),
-        (tenant_db, "Tenant client", 200),
+    for path, storage, contents, client, amount in (
+        (platform_db, root / "storage", b"contract", "Legacy client", 100),
+        (tenant_db, tenant_storage, b"tenant contract", "Tenant client", 200),
     ):
-        with sqlite3.connect(path) as conn:
-            conn.executescript("""
-                CREATE TABLE users (id INTEGER PRIMARY KEY);
-                INSERT INTO users VALUES (1);
-                CREATE TABLE crm_client_cards (id INTEGER PRIMARY KEY, document_name TEXT);
-                CREATE TABLE bank_company_sales (id INTEGER PRIMARY KEY, amount INTEGER);
+        document = storage / "documents" / "contract.docx"
+        document.parent.mkdir(parents=True)
+        document.write_bytes(contents)
+        database = WebDatabase(db_path=path)
+        card = database.create_crm_client_card({"document_name": client, "inn": "1000000001", "kpp": "000001001"})
+        database.create_document(
+            document_type="contract", number="SYN", client_source="local", counterparty_id=None,
+            crm_client_id=card["id"], commercial_offer_id=None, client_name=client,
+            document_date="2026-01-01", output_path="/" + document.relative_to(root).as_posix(),
+            notes="", missing_fields="", created_by_user_id=None,
+        )
+        with database.transaction() as conn:
+            conn.execute("""
+                INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
+                VALUES (1, 'sample', '!', 'admin', '2026-01-01', '2026-01-01')
             """)
-            conn.execute("INSERT INTO crm_client_cards VALUES (1, ?)", (client,))
-            conn.execute("INSERT INTO bank_company_sales VALUES (1, ?)", (amount,))
-    with sqlite3.connect(root / "data" / "stock_sync.db") as conn:
+            conn.execute("INSERT INTO manager_accounts (id, user_id, display_name) VALUES (1, 1, 'Sample')")
+            conn.execute("INSERT INTO manager_periods (manager_id, month) VALUES (1, '2026-01')")
+            conn.execute("""
+                INSERT INTO manager_sales (id, manager_id, month, date, client, amount, rate, created_by, updated_at)
+                VALUES (1, 1, '2026-01', '2026-01-01', ?, ?, 0, 1, '2026-01-01')
+            """, (client, amount))
+    with sqlite3.connect(tenant_db) as conn:
+        conn.execute("""
+            CREATE TABLE company_database_identity (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), company_id TEXT NOT NULL
+            )
+            """)
+        conn.execute("INSERT INTO company_database_identity VALUES (1, ?)", (TENANT_ID,))
+    with sqlite3.connect(platform_db) as conn:
         conn.executescript("""
             CREATE TABLE platform_companies (id TEXT PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE platform_company_memberships (
@@ -671,21 +691,17 @@ def _add_tenant(root: Path) -> tuple[Path, Path]:
         """)
         conn.executemany("INSERT INTO platform_companies VALUES (?, ?)", [(LEGACY_ID, "SM Techno"), (TENANT_ID, "SIRNICE")])
         conn.execute("INSERT INTO platform_company_memberships VALUES (?, 1, 'admin')", (TENANT_ID,))
-    with sqlite3.connect(tenant_db) as conn:
-        conn.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY, output_path TEXT)")
-        conn.execute("INSERT INTO documents VALUES (1, ?)", (f"/storage/companies/{TENANT_ID}/documents/contract.docx",))
-    return tenant_db, tenant_storage
+    return root, tenant_db
 
 
 def test_registered_company_backup_restores_colliding_data_and_private_files(tmp_path):
-    root = _make_root(tmp_path)
-    tenant_db, _ = _add_tenant(root)
+    root, tenant_db = _company_root(tmp_path)
     provisional = root / "storage" / "companies" / "provisional"
     provisional.mkdir()
     (provisional / "private.txt").write_bytes(b"exclude")
     with sqlite3.connect(tenant_db) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
-        writer.execute("UPDATE bank_company_sales SET amount = 201 WHERE id = 1")
+        writer.execute("UPDATE manager_sales SET amount = 201 WHERE id = 1")
         writer.commit()
         archive = create_backup(root, tmp_path / "backups", stored_storage_root="/storage")
 
@@ -704,11 +720,11 @@ def test_registered_company_backup_restores_colliding_data_and_private_files(tmp
                 (LEGACY_ID, "SM Techno"), (TENANT_ID, "SIRNICE"),
             ]
             assert platform.execute("SELECT * FROM platform_company_memberships").fetchall() == [(TENANT_ID, 1, "admin")]
-            assert platform.execute("SELECT * FROM crm_client_cards").fetchall() == [(1, "Legacy client")]
-            assert platform.execute("SELECT * FROM bank_company_sales").fetchall() == [(1, 100)]
+            assert platform.execute("SELECT id, document_name FROM crm_clients").fetchall() == [(1, "Legacy client")]
+            assert platform.execute("SELECT id, amount FROM manager_sales").fetchall() == [(1, 100)]
         with sqlite3.connect(target / "data" / "companies" / TENANT_ID / "stock_sync.db") as tenant:
-            assert tenant.execute("SELECT * FROM crm_client_cards").fetchall() == [(1, "Tenant client")]
-            assert tenant.execute("SELECT * FROM bank_company_sales").fetchall() == [(1, 201)]
+            assert tenant.execute("SELECT id, document_name FROM crm_clients").fetchall() == [(1, "Tenant client")]
+            assert tenant.execute("SELECT id, amount FROM manager_sales").fetchall() == [(1, 201)]
         assert (target / "storage/documents/contract.docx").read_bytes() == b"contract"
         assert (target / "storage" / "companies" / TENANT_ID / "documents/contract.docx").read_bytes() == b"tenant contract"
         assert not (target / "storage/companies/provisional").exists()
@@ -716,8 +732,7 @@ def test_registered_company_backup_restores_colliding_data_and_private_files(tmp
 
 @pytest.mark.parametrize("damage", ["missing", "malformed"])
 def test_backup_refuses_invalid_registered_company_database(tmp_path, damage):
-    root = _make_root(tmp_path)
-    tenant_db, _ = _add_tenant(root)
+    root, tenant_db = _company_root(tmp_path)
     if damage == "missing":
         tenant_db.unlink()
     else:
@@ -734,8 +749,7 @@ def test_backup_refuses_invalid_registered_company_database(tmp_path, damage):
     ("missing_file", "missing storage file"),
 ])
 def test_restore_refuses_damaged_registered_company_before_creating_target(tmp_path, damage, error):
-    root = _make_root(tmp_path)
-    _add_tenant(root)
+    root, _ = _company_root(tmp_path)
     archive = create_backup(root, tmp_path / "backups", stored_storage_root="/storage")
     database_name = f"companies/{TENANT_ID}/stock_sync.db"
     if damage == "missing_database":
@@ -807,3 +821,64 @@ def test_restored_application_access(tmp_path, monkeypatch):
             offer_id=1, user_id=context.actor["id"], is_admin=False, kind="output",
         )
         assert file.read_text(encoding="utf-8") == expected_name
+
+
+@pytest.mark.parametrize("damage,error", [
+    ("swapped", "company database identity"),
+    ("unbound", "company database identity"),
+    ("incomplete", "company database schema"),
+])
+def test_recovery_rejects_replaced_tenant_database(tmp_path, monkeypatch, damage, error):
+    from stock_sync_web.company_context import CompanyRegistry
+
+    source = tmp_path / "source"
+    platform = WebStockSyncService(
+        db=WebDatabase(db_path=source / "data/stock_sync.db"),
+        commercial_offer_storage_dir=source / "storage/commercial_offers",
+        document_storage_dir=source / "storage/documents",
+        onec_enabled=False,
+    )
+    registry = CompanyRegistry(platform)
+    owner = {"id": platform.create_user(username="backup-owner", password="synthetic-owner-password",
+                                        role="admin", full_name="Owner")}
+    monkeypatch.setenv("SM_TECHNO_OWNER_USER_ID", str(owner["id"]))
+    company_id = registry.create_company(owner, name="SIRNICE", operation_key="restore-original")["id"]
+    company_database = registry.resolve(owner, company_id).service.db.db_path
+    other_id = registry.create_company(owner, name="Other", operation_key="restore-other")["id"]
+    other_database = registry.resolve(owner, other_id).service.db.db_path
+    archive = create_backup(source, tmp_path / "backups")
+
+    replacement = tmp_path / "replacement.db"
+    if damage == "swapped":
+        replacement_payload = other_database.read_bytes()
+    else:
+        if damage == "unbound":
+            WebDatabase(db_path=replacement)
+        else:
+            with sqlite3.connect(replacement) as conn:
+                conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+                conn.execute("CREATE TABLE company_database_identity (singleton INTEGER PRIMARY KEY, company_id TEXT NOT NULL)")
+                conn.execute("INSERT INTO company_database_identity VALUES (1, ?)", (company_id,))
+        replacement_payload = replacement.read_bytes()
+    _replace_database_and_update_manifest(archive, f"companies/{company_id}/stock_sync.db", replacement_payload)
+    existing_target = tmp_path / "existing"
+    existing_target.mkdir()
+    marker = existing_target / "keep.txt"
+    marker.write_text("untouched", encoding="utf-8")
+    with pytest.raises(RuntimeError, match=error):
+        restore_backup(archive, existing_target)
+    assert list(existing_target.iterdir()) == [marker]
+    assert marker.read_text(encoding="utf-8") == "untouched"
+    with pytest.raises(RuntimeError, match=error):
+        restore_backup(archive, tmp_path / "never-created", verify_only=True)
+    assert not (tmp_path / "never-created").exists()
+
+    company_database.write_bytes(replacement_payload)
+    with pytest.raises(RuntimeError, match=error):
+        create_backup(source, tmp_path / "rejected-backups")
+    assert not list((tmp_path / "rejected-backups").glob("*.tar.gz"))
+    with pytest.raises(RuntimeError, match=error):
+        registry.resolve(owner, company_id)
+    with pytest.raises(RuntimeError, match=error):
+        CompanyRegistry(platform).resolve(owner, company_id)
+    assert company_database.read_bytes() == replacement_payload
