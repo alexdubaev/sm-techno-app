@@ -768,13 +768,14 @@ def test_restore_refuses_damaged_registered_company_before_creating_target(tmp_p
 
 def test_restored_application_access(tmp_path, monkeypatch):
     from stock_sync_web.company_context import CompanyAccessDenied, CompanyRegistry
+    from stock_sync_web.crm_allocation import CrmAllocationRepository
 
     def service_at(root):
         return WebStockSyncService(
             db=WebDatabase(db_path=root / "data/stock_sync.db"),
             commercial_offer_storage_dir=root / "storage/commercial_offers",
             document_storage_dir=root / "storage/documents",
-            onec_enabled=False,
+            onec_enabled=True,
         )
 
     source = tmp_path / "source"
@@ -794,11 +795,15 @@ def test_restored_application_access(tmp_path, monkeypatch):
     for service, name in ((platform, "Legacy buyer"), (tenant, "Tenant buyer")):
         record = service.db.create_crm_client_card({"document_name": name, "inn": "1000000001", "kpp": "000001001"})
         assert record["id"] == 1
+        is_tenant = service is tenant
+        if is_tenant:
+            CrmAllocationRepository(service.db).change(owner["id"], record["id"], member["id"], None)
         storage = source / "storage" if service is platform else source / "storage" / "companies" / company_id
         file = storage / "commercial_offers" / "offer.xlsx"
         file.write_text(name, encoding="utf-8")
         offer_id = service.db.create_commercial_offer(
-            number="SYN-1", client_source="manual", counterparty_id=None, crm_client_id=None,
+            number="SYN-1", client_source="crm" if is_tenant else "manual", counterparty_id=None,
+            crm_client_id=record["id"] if is_tenant else None,
             client_name=name, offer_date="2026-01-01", source_filename=None, source_path=None,
             output_path=str(file.relative_to(source)), notes="",
             lines=[{"row_no": 1, "article": "SYN-1", "name": name, "qty": 1, "price_vat": 1, "amount_vat": 1}],
