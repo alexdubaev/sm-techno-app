@@ -165,6 +165,9 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
   const canManageReminders = requestedCanManageReminders && !primaryArchiveMode;
   const canResolveSyncConflicts = requestedCanResolveSyncConflicts && !primaryArchiveMode && !localCompany;
   const [currentClient, setCurrentClient] = useState(client);
+  const canArchivePrimaryClient = isAdmin && !primaryArchiveMode && (
+    localCompany ? currentClient.syncStatus !== "archived" : activeTab === "primary" && currentClient.linkedCounterpartyId !== null
+  );
   const [contacts, setContacts] = useState<CrmContact[]>(() => client.contacts ?? []);
   const [events, setEvents] = useState<CrmEvent[]>([]);
   const [clientNote, setClientNote] = useState<CrmClientNote | null>(null);
@@ -552,7 +555,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
   };
 
   const archivePrimaryClient = async () => {
-    if (!isAdmin || activeTab !== "primary" || primaryArchiveMode || currentClient.linkedCounterpartyId === null) return;
+    if (!canArchivePrimaryClient || isSaving) return;
     setIsSaving("archive");
     setError(null);
     try {
@@ -644,10 +647,10 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     }
   };
 
-  const canManageLocalClient = !primaryArchiveMode && isAdmin && currentClient.linkedCounterpartyId === null;
+  const canManageLocalClient = !primaryArchiveMode && isAdmin && currentClient.linkedCounterpartyId === null
+    && (!localCompany || currentClient.syncStatus === "archived");
   const canRemoveAssignment = !primaryArchiveMode && isAdmin && currentClient.linkedCounterpartyId !== null && currentClient.assignment !== null && currentClient.assignment.archivedAt === null;
   const canConfirmExistingLink = !localCompany && canEditWorkspace && currentClient.linkedCounterpartyId === null && currentClient.syncStatus !== "archived";
-  const canArchivePrimaryClient = isAdmin && activeTab === "primary" && !primaryArchiveMode && currentClient.linkedCounterpartyId !== null;
   const canRestorePrimaryClient = isAdmin && activeTab === "primary" && primaryArchiveMode;
 
   return {

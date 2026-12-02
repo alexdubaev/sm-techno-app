@@ -65,6 +65,102 @@ def test_assignment_controls_crm_pickers_documents_and_reminders(auth_api, monke
     assert http.post("/api/crm/distribution/preview", headers=admin_headers, json={**params, "includeReleased": True}).json()["available"] == 1
     assert len(http.get(f"{path}/allocation", headers=admin_headers).json()["items"]) == 3
 
+
+def test_company_primary_archive_hides_clients_and_preserves_assignment_and_history(auth_api, monkeypatch):
+    http = auth_api.client
+    owner, legacy_headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key="test-primary-company-archive")
+    tenant = {"X-Company-Id": company["id"]}
+    admin_headers = {**legacy_headers, **tenant}
+    username, password = "archive-crm-manager", "synthetic-test-password"
+    manager_id = auth_api.service.create_user(username=username, password=password, role="user", full_name="Archive manager")
+    registry.set_membership(owner, company["id"], manager_id, "manager")
+    manager_headers = {**auth_api.bearer(auth_api.login(username, password)), **tenant}
+
+    created = http.post("/api/crm/clients", headers=admin_headers, json={"documentName": "Клиент SIRNICE"})
+    assert created.status_code == 201, created.text
+    client_id = created.json()["client"]["id"]
+    path = f"/api/crm/clients/{client_id}"
+    archive_path = f"{path}/primary-archive"
+    restore_path = f"{path}/primary-restore"
+    archive_list = "/api/crm/primary-archive"
+    active_list = "/api/crm/clients?primaryOnly=true"
+    work_tab = created.json()["assignment"]["tabId"]
+    assert http.get(f"/api/crm/clients?tabId={work_tab}", headers=admin_headers).json()["items"][0]["id"] == client_id
+
+    db = registry._service(company["id"]).db
+    db.create_crm_client_card({"document_name": "Поставщик SIRNICE", "is_supplier": True})
+    db.create_crm_client_card({"document_name": "Неактивный клиент SIRNICE", "is_buyer": True, "is_inactive": True})
+    with auth_api.service.db.transaction() as conn:
+        counterparty = conn.execute(
+            "INSERT INTO counterparties(onec_key, name, updated_at) VALUES ('archive-isolation', 'Клиент 1С', 't')"
+        ).lastrowid
+        conn.execute(
+            """INSERT INTO crm_clients(id, name, linked_counterparty_id, created_at, updated_at)
+               VALUES (?, 'Клиент 1С', ?, 't', 't')""",
+            (client_id, counterparty),
+        )
+
+    assigned = http.put(f"{path}/allocation", headers=admin_headers,
+                        json={"managerId": manager_id, "expectedManagerId": None})
+    assert assigned.status_code == 200, assigned.text
+    manager_client, = http.get(active_list, headers=manager_headers).json()["items"]
+    assert manager_client["assignment"]["tabName"] == "Обзвон"
+    manager_tab = f"/api/crm/clients?tabId={manager_client['assignment']['tabId']}"
+
+    deal = http.post(f"{path}/deals", headers=manager_headers, json={"title": "Сделка по клиенту"})
+    assert deal.status_code == 201, deal.text
+    upload = http.post(f"{path}/document-assets", headers=manager_headers, data={"role": "attachment"},
+                       files={"file": ("sample.txt", b"archive history", "text/plain")})
+    assert upload.status_code == 200, upload.text
+    download = f"/api/document-assets/{upload.json()['id']}/download"
+    allocations = http.get(f"{path}/allocation", headers=admin_headers).json()["items"]
+    with db.connect() as conn:
+        sales_assignment, = conn.execute("SELECT * FROM crm_sales_assignments WHERE client_id = ?", (client_id,))
+        sales_snapshot = dict(sales_assignment)
+
+    assert http.get(archive_list, headers=admin_headers).json() == {"items": [], "activeCount": 1, "archivedCount": 0}
+    assert http.get(archive_list, headers=manager_headers).status_code == 403
+    assert http.post(archive_path, headers=manager_headers, json={}).status_code == 403
+    archived = http.post(archive_path, headers=admin_headers, json={"reason": "  Дубликат  "})
+    assert archived.status_code == 200, archived.text
+    assert http.post(archive_path, headers=admin_headers, json={}).status_code == 409
+    assert http.post(restore_path, headers=manager_headers).status_code == 403
+
+    archive = http.get(archive_list, headers=admin_headers).json()
+    archived_client, = archive["items"]
+    assert (archive["activeCount"], archive["archivedCount"]) == (0, 1)
+    assert archived_client["id"] == client_id
+    assert archived_client["documentName"] == "Клиент SIRNICE"
+    assert archived_client["linkedCounterpartyId"] is None
+    assert archived_client["archiveReason"] == "Дубликат"
+    assert archived_client["archivedByUserId"] == owner["id"]
+    assert archived_client["archivedAt"]
+    assert http.get(archive_list, headers=legacy_headers).json() == {"items": [], "activeCount": 1, "archivedCount": 0}
+    assert http.get(active_list, headers=admin_headers).json()["items"] == []
+    assert http.get("/api/crm/queue", headers=admin_headers).json()["items"] == []
+    assert http.get(active_list, headers=manager_headers).json()["items"] == []
+    assert http.get(manager_tab, headers=manager_headers).json()["items"] == []
+    assert http.get(path, headers=admin_headers).status_code == 404
+    assert http.get(download, headers=manager_headers).status_code == 403
+
+    restored = http.post(restore_path, headers=admin_headers)
+    assert restored.status_code == 200, restored.text
+    assert http.post(restore_path, headers=admin_headers).status_code == 409
+    assert http.get(archive_list, headers=admin_headers).json() == {"items": [], "activeCount": 1, "archivedCount": 0}
+    queue_client, = http.get("/api/crm/queue", headers=admin_headers).json()["items"]
+    assert (queue_client["id"], queue_client["managerId"]) == (client_id, manager_id)
+    restored_client, = http.get(manager_tab, headers=manager_headers).json()["items"]
+    assert restored_client["assignment"] == manager_client["assignment"]
+    assert http.get(f"{path}/allocation", headers=admin_headers).json()["items"] == allocations
+    assert http.get(f"{path}/deals", headers=manager_headers).json()["items"] == [deal.json()["deal"]]
+    assert http.get(download, headers=manager_headers).content == b"archive history"
+    with db.connect() as conn:
+        restored_sales_assignment, = conn.execute("SELECT * FROM crm_sales_assignments WHERE client_id = ?", (client_id,))
+        assert dict(restored_sales_assignment) == sales_snapshot
+
+
 def test_large_company_client_list_keeps_contact_and_assignment_data_in_a_fixed_connection_budget(auth_api, monkeypatch):
     http = auth_api.client
     owner, legacy_headers = _owner(auth_api, monkeypatch)

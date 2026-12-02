@@ -1,20 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 
-import { countCrmOwnershipFilters, filterAndSortCrmClients, getCrmLocationOptions, type CrmOwnershipFilters } from "@/components/crm/crm-client-list-controls";
-import { CrmOwnershipFilterFields } from "@/components/crm/crm-ownership-filter-fields";
-import { countCrmListControls, defaultCrmListControls, MobileCrmFilterSheet } from "@/components/crm/mobile/mobile-crm-filter-sheet";
-import { MobileCrmActionsMenu, MobileCrmListHeader, MobileCrmMenuAction, MobileCrmRefresh } from "@/components/crm/mobile/mobile-crm-header";
-import { MobileCrmListLayout, mobileCrmViewportClass } from "@/components/crm/mobile/mobile-crm-list-layout";
-import { MobileCrmSearch } from "@/components/crm/mobile/mobile-crm-search";
 import { MobileSheet } from "@/components/crm/mobile/mobile-sheets";
-import { ApiRequestError, fetchPrimaryCrmClients, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
-import type { CrmImportPreview, CrmWorkspaceClient } from "@/lib/types";
+import { ApiRequestError, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
+import type { CrmImportPreview } from "@/lib/types";
 
 type Manager = { id: number; name: string };
 type Client = { id: number; name: string; city: string | null; region: string | null; managerId: number | null; released: number };
-type Queue = { items: Client[]; managers: Manager[]; locations: string[] };
+export type CrmAllocationQueue = { items: Client[]; managers: Manager[]; locations: string[] };
+export type CrmAllocationAction = "import" | "distribution";
+
 type AllocationPreview = {
   available: number;
   requested: number;
@@ -26,12 +22,6 @@ type History = { managerId: number | null; actorId: number; assignedAt: string; 
 const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm";
 const button = "app-action-button min-h-11 rounded-xl px-4 text-sm disabled:opacity-50";
 const secondary = "min-h-11 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm font-semibold disabled:opacity-50";
-const filterField = `${field} w-full text-ellipsis font-normal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-dark)] disabled:opacity-50`;
-const filterLabel = "grid min-w-0 gap-1 text-sm font-semibold";
-const pageSize = 50;
-
-const defaultFilters: CrmOwnershipFilters = { assignment: "free", managerId: "", location: "" };
-type QueueAction = "import" | "distribution";
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить действие.";
@@ -42,228 +32,30 @@ function allocationRequest<T>(path: string, method: "POST" | "PUT", payload: obj
     "Не удалось распределить клиентов.");
 }
 
-type AllocationListProps = {
-  clients: CrmWorkspaceClient[];
-  renderAllocation: (client: CrmWorkspaceClient) => ReactNode;
-  ownership: (client: CrmWorkspaceClient) => string | undefined;
-};
-
-export function CrmAllocationWorkspace({ ownerId, renderClients, isMobile = false }: {
-  ownerId: number;
-  renderClients: (props: AllocationListProps) => ReactNode;
-  isMobile?: boolean;
-}) {
-  const [workspace, setWorkspace] = useState<{ queue: Queue; clients: CrmWorkspaceClient[] }>();
-  const queue = workspace?.queue;
-  const clientsById = useMemo(() => new Map(workspace?.clients.map((client) => [client.id, client])), [workspace]);
-  const [filters, setFilters] = useState(defaultFilters);
-  const [search, setSearch] = useState("");
-  const [listControls, setListControls] = useState(defaultCrmListControls);
-  const [isFiltering, setIsFiltering] = useState(false);
-  const [queueAction, setQueueAction] = useState<QueueAction | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  const actionTrigger = useRef<HTMLElement>(null);
-  const filterTrigger = useRef<HTMLButtonElement>(null);
-  const [limit, setLimit] = useState(pageSize);
-  const [error, setError] = useState("");
-  const loadQueue = useCallback(async () => {
-    try {
-      const [queue, clients] = await Promise.all([
-        requestJsonWithInit<Queue>("/api/crm/queue", {}, "Не удалось загрузить общую базу."),
-        fetchPrimaryCrmClients(ownerId, { bypassCache: true }),
-      ]);
-      setWorkspace({ queue, clients: clients.items });
-      setError("");
-    } catch (cause) {
-      setError(message(cause));
-    }
-  }, [ownerId]);
-  useEffect(() => { void Promise.resolve().then(loadQueue); }, [loadQueue]);
-
-  const managersById = useMemo(() => {
-    const managers = new Map(queue?.managers.map(({ id, name }) => [id, name]));
-    for (const { managerId } of queue?.items ?? []) {
-      if (managerId !== null && !managers.has(managerId)) {
-        managers.set(managerId, `Сотрудник №${managerId}`);
-      }
-    }
-    return managers;
-  }, [queue]);
-  const locations = useMemo(() => getCrmLocationOptions(queue?.locations ?? []), [queue]);
-  const queueById = useMemo(() => new Map(queue?.items.map((item) => [item.id, item])), [queue]);
-  const allClients = useMemo(() => queue?.items.flatMap(({ id }) => {
-    const client = clientsById.get(id);
-    return client ? [client] : [];
-  }) ?? [], [clientsById, queue]);
-  const getManagerIds = useCallback(({ id }: CrmWorkspaceClient) => {
-    const managerId = queueById.get(id)?.managerId;
-    return managerId == null ? [] : [managerId];
-  }, [queueById]);
-
-  function updateFilters(next: CrmOwnershipFilters) {
-    setFilters(next);
-    setLimit(pageSize);
-  }
-
-  function updateSearch(next: string) {
-    setSearch(next);
-    setLimit(pageSize);
-  }
-
-  function openQueueAction(action: QueueAction) {
-    if (menuRef.current) menuRef.current.open = false;
-    setQueueAction(action);
-  }
-
-  async function refresh() {
-    setIsRefreshing(true);
-    try { await loadQueue(); } finally { setIsRefreshing(false); }
-  }
-
-  const activeControlCount = countCrmOwnershipFilters(filters, defaultFilters) + countCrmListControls(listControls);
-  const hasFilters = Boolean(search.trim() || activeControlCount);
-  const options = { managers: managersById, locations };
-  const items = useMemo(() => filterAndSortCrmClients(allClients, {
-    ...listControls, search, ownership: filters, getManagerIds,
-  }), [allClients, filters, getManagerIds, listControls, search]);
-  const page = items.slice(0, limit);
-  const free = queue?.items.filter((client) => client.managerId === null && !client.released).length ?? 0;
-  const statusText = queue ? `Всего ${queue.items.length} · К распределению ${free}` : null;
-
-  const loadError = error ? (
-    <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-700">
-      {error}
-      <button type="button" className={secondary} onClick={() => void loadQueue()}>Повторить</button>
-    </div>
-  ) : null;
-  const queueForms = (
-    <div className={isMobile ? "contents" : "grid items-start gap-4 lg:grid-cols-2"}>
-      <QueueFormPanel title="Загрузить клиентов" mobile={isMobile} open={queueAction === "import"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
-        <QueueImport onImported={loadQueue} />
-      </QueueFormPanel>
-      {queue ? (
-        <QueueFormPanel title="Распределить клиентов" mobile={isMobile} open={queueAction === "distribution"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
-          <DistributionForm managers={queue.managers} locations={queue.locations} onDistributed={loadQueue} />
-        </QueueFormPanel>
-      ) : null}
-    </div>
-  );
-  const resultStatus = queue || !error ? (
-    <output className="text-sm text-[var(--text-secondary)]">
-      {queue ? `Найдено клиентов ${items.length}` : "Загружаем общую базу…"}
-    </output>
-  ) : null;
-  const reset = hasFilters ? (
-    <button className={secondary} type="button" onClick={() => {
-      updateFilters(defaultFilters);
-      updateSearch("");
-      setListControls(defaultCrmListControls);
-    }}>Сбросить фильтры</button>
-  ) : null;
-  const cards = page.length > 0 ? renderClients({
-    clients: page,
-    ownership: ({ id }) => {
-      const client = queueById.get(id);
-      if (!client) return undefined;
-      if (client.managerId === null) return client.released ? "Откреплён" : "Свободен";
-      return managersById.get(client.managerId);
-    },
-    renderAllocation: ({ id }) => {
-      const client = queueById.get(id);
-      return client ? <QueueClient key={`${client.id}:${client.managerId}`} client={client} managers={queue?.managers ?? []} onChanged={loadQueue} /> : null;
-    },
-  }) : null;
-  const empty = queue && !items.length ? (
-    <p className="py-3 text-sm text-[var(--text-secondary)]">{hasFilters ? "По выбранным фильтрам клиентов нет." : "Свободных клиентов нет."}</p>
-  ) : null;
-  const more = items.length > limit ? (
-    <button className={secondary} type="button" onClick={() => setLimit((current) => current + pageSize)}>Показать ещё</button>
-  ) : null;
-
-  if (isMobile) return (
-    <div data-mobile-crm-workspace="" className={mobileCrmViewportClass}>
-      <MobileCrmListLayout header={
-        <MobileCrmListHeader
-          title="Общая база"
-          statusText={statusText}
-          activeControlCount={activeControlCount}
-          onOpenFilters={() => setIsFiltering(true)}
-          filterTrigger={filterTrigger}
-        >
-          <MobileCrmRefresh usesAllocation isRefreshing={isRefreshing || (!queue && !error)} onRefresh={() => void refresh()} />
-          <MobileCrmActionsMenu menuRef={menuRef} triggerRef={actionTrigger}>
-            <div className="grid gap-2">
-              <MobileCrmMenuAction onClick={() => openQueueAction("import")}>Загрузить клиентов</MobileCrmMenuAction>
-              <MobileCrmMenuAction disabled={!queue} onClick={() => openQueueAction("distribution")}>Распределить клиентов</MobileCrmMenuAction>
-            </div>
-          </MobileCrmActionsMenu>
-        </MobileCrmListHeader>
-      }>
-        {loadError}
-        <MobileCrmSearch search={search} onSearchChange={updateSearch} />
-        {resultStatus || reset ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">{resultStatus}{reset}</div>
-        ) : null}
-        {cards}
-        {empty}
-        {more ? <div className="mt-3 grid">{more}</div> : null}
-      </MobileCrmListLayout>
-      {queueForms}
-      {isFiltering ? (
-        <MobileCrmFilterSheet
-          values={listControls}
-          ownership={{ values: filters, options, defaults: defaultFilters, getManagerIds, onApply: updateFilters }}
-          clients={allClients}
-          search={search}
-          syncFilter="all"
-          onApply={setListControls}
-          onClose={() => setIsFiltering(false)}
-          finalFocus={filterTrigger}
-        />
-      ) : null}
-    </div>
-  );
-
-  return (
-    <section className="mx-auto grid max-w-[1300px] gap-4">
-      <header className="app-surface rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
-        <h1 className="text-2xl font-bold tracking-tight">Общая база</h1>
-        {queue ? <p className="mt-1 text-sm text-[var(--text-secondary)]">Всего клиентов {queue.items.length} · Готовы к распределению {free}</p> : null}
-      </header>
-      {loadError}
-      {queueForms}
-      <section className="app-surface grid gap-3 rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
-        <div className="grid grid-cols-1 items-end gap-3 min-[375px]:grid-cols-2 xl:grid-cols-4">
-          <div className={filterLabel}>
-            <label htmlFor="crm-queue-search">Поиск по базе</label>
-            <input id="crm-queue-search" className={filterField} type="search" value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Компания, телефон или почта" />
-          </div>
-          <CrmOwnershipFilterFields values={filters} options={options} onChange={updateFilters} disabled={!queue} />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">{resultStatus}{reset}</div>
-        {cards}
-        {empty}
-        {more}
-      </section>
-    </section>
-  );
+export function fetchCrmAllocationQueue() {
+  return requestJsonWithInit<CrmAllocationQueue>("/api/crm/queue", {}, "Не удалось загрузить общую базу.");
 }
 
-function QueueFormPanel({ title, mobile, open, onClose, finalFocus, children }: {
-  title: string;
-  mobile: boolean;
-  open: boolean;
+export function CrmAllocationDialogs({ action, queue, onClose, onChanged, finalFocus }: {
+  action: CrmAllocationAction | null;
+  queue?: CrmAllocationQueue;
   onClose: () => void;
+  onChanged: () => Promise<void>;
   finalFocus: RefObject<HTMLElement | null>;
-  children: ReactNode;
 }) {
-  if (mobile) return <MobileSheet title={title} open={open} onClose={onClose} finalFocus={finalFocus} keepMounted>{children}</MobileSheet>;
   return (
-    <details className="app-surface rounded-[20px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
-      <summary className="cursor-pointer text-base font-bold">{title}</summary>
-      <div className="mt-4">{children}</div>
-    </details>
+    <>
+      <MobileSheet title="Загрузить клиентов" className="sm:mx-auto sm:max-w-2xl"
+        open={action === "import"} onClose={onClose} finalFocus={finalFocus} keepMounted>
+        <QueueImport onImported={onChanged} />
+      </MobileSheet>
+      {queue ? (
+        <MobileSheet title="Распределить клиентов" className="sm:mx-auto sm:max-w-2xl"
+          open={action === "distribution"} onClose={onClose} finalFocus={finalFocus} keepMounted>
+          <DistributionForm managers={queue.managers} locations={queue.locations} onDistributed={onChanged} />
+        </MobileSheet>
+      ) : null}
+    </>
   );
 }
 
@@ -406,7 +198,7 @@ function QueueImport({ onImported }: { onImported: () => Promise<void> }) {
   );
 }
 
-function QueueClient({ client, managers, onChanged }: { client: Client; managers: Manager[]; onChanged: () => Promise<void> }) {
+export function QueueClient({ client, managers, onChanged }: { client: Client; managers: Manager[]; onChanged: () => Promise<void> }) {
   const [selected, setSelected] = useState(String(client.managerId ?? ""));
   const [history, setHistory] = useState<History[]>();
   const [busy, setBusy] = useState(false);

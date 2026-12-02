@@ -160,7 +160,7 @@ export function MobilePrimaryArchiveDetail({
             </SheetTitle>
           </div>
           <SheetDescription className="break-words text-xs text-[var(--text-secondary)]">
-            {client.city || 'Город не указан'} · ИНН {client.inn || 'не указан'}
+            {getCrmClientLocation(client) || 'Местоположение не указано'} · ИНН {client.inn || 'не указан'}
           </SheetDescription>
           <p className="mt-2 inline-flex app-crm-client-inset rounded-md bg-[#EEF2F7] px-2 py-1 text-xs font-semibold text-[#334155]">
             Архивная карточка · Только просмотр
@@ -192,7 +192,7 @@ export function MobilePrimaryArchiveDetail({
               />
               <ArchiveDetailRow
                 label="Город"
-                value={client.city || 'Не указано'}
+                value={getCrmClientLocation(client) || 'Не указано'}
               />
               <ArchiveDetailRow
                 label="Телефон / почта"

@@ -30,6 +30,7 @@ export function MobileSheet({
   open = true,
   keepMounted,
   finalFocus,
+  className,
   onClose,
 }: {
   title: string;
@@ -41,6 +42,7 @@ export function MobileSheet({
   open?: boolean;
   keepMounted?: boolean;
   finalFocus?: RefObject<HTMLElement | null>;
+  className?: string;
   onClose: () => void;
 }) {
   return (
@@ -60,6 +62,7 @@ export function MobileSheet({
           fullScreen
             ? 'data-[side=bottom]:h-[100dvh] max-h-[100dvh] rounded-none'
             : 'max-h-[92dvh] rounded-t-3xl',
+          className,
         )}
       >
         <div className="app-crm-sheet-header sticky top-0 z-10 -mx-4 flex items-start justify-between gap-3 bg-[#F7F9FC] px-4 pb-3">
@@ -144,6 +147,7 @@ export type MobileNewClientForm = {
 
 export function MobileNewClientSheet({
   form,
+  localCompany = false,
   isSaving,
   error,
   onChange,
@@ -151,6 +155,7 @@ export function MobileNewClientSheet({
   onSubmit,
 }: {
   form: MobileNewClientForm;
+  localCompany?: boolean;
   isSaving: boolean;
   error: string | null;
   onChange: (form: MobileNewClientForm) => void;
@@ -164,7 +169,7 @@ export function MobileNewClientSheet({
   return (
     <MobileSheet
       title="Новый клиент"
-      description="Клиент будет сохранён локально во вкладке «В работе» без отправки в 1С."
+      description={localCompany ? 'Клиент появится в «Общей базе» и во вкладке «В работе».' : 'Клиент будет сохранён локально во вкладке «В работе» без отправки в 1С.'}
       error={error}
       busy={isSaving}
       fullScreen

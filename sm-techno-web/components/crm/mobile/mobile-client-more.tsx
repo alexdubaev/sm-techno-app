@@ -35,12 +35,14 @@ const statusLabels: Record<CrmWorkspaceClient['syncStatus'], string> = {
 
 export function MobileClientMore({
   controller,
+  localCompany = false,
   tabs,
   color,
   onColor,
   onMove,
 }: {
   controller: DetailController;
+  localCompany?: boolean;
   tabs: CrmTab[];
   color: string | null;
   onColor: (client: CrmWorkspaceClient, color: string | null) => void;
@@ -164,12 +166,12 @@ export function MobileClientMore({
           {isArchiveConfirmationOpen ? (
             <div
               role="alertdialog"
-              aria-label="Подтверждение архивации клиента 1С"
+              aria-label={localCompany ? 'Подтверждение архивации клиента' : 'Подтверждение архивации клиента 1С'}
               className="mt-3 rounded-xl border border-[#F9D4D4] bg-[#FEF2F2] p-3"
             >
               <p className="text-sm">
-                Клиент будет скрыт от всех пользователей CRM. Архивация не
-                влияет на данные в 1С.
+                Клиент будет скрыт от всех пользователей CRM.{' '}
+                {localCompany ? 'Закрепление, сделки и документы сохранятся.' : 'Архивация не влияет на данные в 1С.'}
               </p>
               <label className="mt-3 grid gap-1.5 text-sm font-medium">
                 <span>Причина (необязательно)</span>

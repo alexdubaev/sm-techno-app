@@ -203,7 +203,10 @@ class CrmRepository:
 
     def _require_client_access(self, conn: sqlite3.Connection, actor_id: int, client_id: int) -> sqlite3.Row:
         if self.db.crm_allocation_enabled:
-            return CrmAllocationRepository.require_client(conn, actor_id, client_id)
+            client = CrmAllocationRepository.require_client(conn, actor_id, client_id)
+            if client["crm_archived_at"] is not None:
+                raise ValueError("Клиент не найден.")
+            return client
         client = self._require_row(
             conn,
             "SELECT id, linked_counterparty_id, crm_owner_user_id FROM crm_clients WHERE id = ? AND crm_archived_at IS NULL",
@@ -1566,22 +1569,24 @@ class CrmRepository:
             conn.execute("DELETE FROM crm_assignments WHERE id = ?", (assignment["id"],))
             self._audit(conn, actor_id, owner_id, client_id, "remove_assignment", "")
 
-    @staticmethod
-    def _require_linked_primary_client(conn: sqlite3.Connection, client_id: int) -> sqlite3.Row:
-        return CrmRepository._require_row(
+    def _primary_archive_scope(self) -> str:
+        eligibility = "c.is_buyer = 1" if self.db.crm_allocation_enabled else "c.linked_counterparty_id IS NOT NULL"
+        return f"{eligibility} AND COALESCE(c.is_inactive, 0) = 0"
+
+    def _require_primary_archive_client(self, conn: sqlite3.Connection, client_id: int) -> sqlite3.Row:
+        return self._require_row(
             conn,
-            """SELECT * FROM crm_clients
-               WHERE id = ? AND linked_counterparty_id IS NOT NULL
-                 AND COALESCE(is_inactive, 0) = 0""",
+            f"SELECT c.* FROM crm_clients c WHERE c.id = ? AND ({self._primary_archive_scope()})",
             (client_id,),
-            "В основной вкладке доступен только связанный с 1С клиент.",
+            "Клиент общей базы не найден." if self.db.crm_allocation_enabled
+            else "В основной вкладке доступен только связанный с 1С клиент.",
         )
 
     def archive_primary_client(self, actor_id: int, client_id: int, reason: str) -> dict[str, Any]:
-        """Hide one linked 1C client from every active CRM view without removing related data."""
-        with self.db.transaction() as conn:
+        """Hide a client from active CRM views while retaining related data."""
+        with self.db.transaction(immediate=True) as conn:
             self._require_admin(conn, actor_id)
-            client = self._require_linked_primary_client(conn, client_id)
+            client = self._require_primary_archive_client(conn, client_id)
             if client["crm_archived_at"] is not None:
                 raise ValueError("Клиент уже находится в архиве.")
             now = utc_now()
@@ -1596,10 +1601,10 @@ class CrmRepository:
         return dict(archived)
 
     def restore_primary_client(self, actor_id: int, client_id: int) -> dict[str, Any]:
-        """Restore a globally archived linked client without rebuilding its relationships."""
-        with self.db.transaction() as conn:
+        """Restore an archived primary client together with its existing relationships."""
+        with self.db.transaction(immediate=True) as conn:
             self._require_admin(conn, actor_id)
-            client = self._require_linked_primary_client(conn, client_id)
+            client = self._require_primary_archive_client(conn, client_id)
             if client["crm_archived_at"] is None:
                 raise ValueError("Клиент не находится в архиве.")
             conn.execute(
@@ -1614,22 +1619,22 @@ class CrmRepository:
 
     def list_archived_primary_clients_for_actor(self, actor_id: int) -> dict[str, Any]:
         """Return the admin archive plus counts for the shared primary CRM list."""
-        with self.db.connect() as conn:
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
             self._require_admin(conn, actor_id)
+            scope = self._primary_archive_scope()
             counts = conn.execute(
-                """SELECT
+                f"""SELECT
                      COALESCE(SUM(CASE WHEN crm_archived_at IS NULL THEN 1 ELSE 0 END), 0) AS active_count,
                      COALESCE(SUM(CASE WHEN crm_archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived_count
-                   FROM crm_clients
-                   WHERE linked_counterparty_id IS NOT NULL AND COALESCE(is_inactive, 0) = 0"""
+                   FROM crm_clients c
+                   WHERE {scope}"""
             ).fetchone()
             rows = conn.execute(
-                """SELECT c.*, u.full_name AS archived_by_full_name
+                f"""SELECT c.*, u.full_name AS archived_by_full_name
                    FROM crm_clients c
                    LEFT JOIN users u ON u.id = c.crm_archived_by_user_id
-                   WHERE c.linked_counterparty_id IS NOT NULL
-                     AND COALESCE(c.is_inactive, 0) = 0
-                     AND c.crm_archived_at IS NOT NULL
+                   WHERE ({scope}) AND c.crm_archived_at IS NOT NULL
                    ORDER BY c.crm_archived_at DESC, c.id"""
             ).fetchall()
         return {
