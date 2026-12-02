@@ -52,11 +52,19 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     deal = created.json()["deal"]
     assert http.put(f"{deal_path}/{deal['id']}", headers=first_headers,
                     json={"stage": "won", "expectedVersion": deal["version"]}).status_code == 200
+    opened = http.post(deal_path, headers=first_headers, json={"title": "Вторая сделка"}).json()["deal"]
+
+    def funnel():
+        return {row["id"]: row["metrics"]["stages"] for row in http.get(report_url, headers=admin_headers).json()["managers"]}
+
+    before = funnel()
+    assert before[first]["won"] == before[first]["contacted"] == 1
     assert http.put(f"{path}/allocation", headers=admin_headers,
                     json={"managerId": second, "expectedManagerId": first}).status_code == 200
+    assert funnel() == before
     assert http.post(calls, headers=first_headers, json={"outcome": "no_answer"}).status_code == 403
     assert http.get(deal_path, headers=first_headers).status_code == 403
-    assert http.get(deal_path, headers=second_headers).json()["items"][0]["stage"] == "won"
+    assert next(item for item in http.get(deal_path, headers=second_headers).json()["items"] if item["id"] == deal["id"])["stage"] == "won"
     response = http.get(report_url, headers=admin_headers)
     assert response.status_code == 200, response.text
     report = response.json()
@@ -80,3 +88,12 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     assert http.get(report_url, headers=admin_headers, params={**detail, "managerId": second}).json()["items"] == []
     assert http.get(report_url, headers=admin_headers, params={"includeItems": "false"}).json()["items"] == []
     assert any("Обещали КП" in row["body"] for row in http.get(f"{path}/events", headers=second_headers).json()["items"])
+    assert http.put(f"{deal_path}/{opened['id']}", headers=second_headers,
+                    json={"stage": "requested", "expectedVersion": opened["version"]}).status_code == 200
+    after = funnel()
+    assert after[first]["won"] == 1
+    assert after[first]["contacted"] == after[second]["won"] == 0
+    assert after[second]["requested"] == 1
+    assert http.put(f"{path}/allocation", headers=admin_headers,
+                    json={"managerId": None, "expectedManagerId": second}).status_code == 200
+    assert funnel() == after

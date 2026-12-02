@@ -205,10 +205,24 @@ class CrmPipelineRepository:
             assigned = dict(conn.execute("""SELECT a.manager_user_id,count(*) FROM crm_client_allocations a
                 JOIN crm_clients c ON c.id=a.client_id WHERE a.ended_at IS NULL AND a.manager_user_id IS NOT NULL
                 AND c.is_inactive=0 AND c.crm_archived_at IS NULL GROUP BY a.manager_user_id""").fetchall())
-            deals = [dict(row) for row in conn.execute("""SELECT d.id,d.client_id AS clientId,d.amount,
-                CASE WHEN o.sent_at IS NOT NULL AND d.stage IN ('contacted','requested') THEN 'offer_sent' ELSE d.stage END AS stage,
-                a.manager_user_id AS managerId FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
-                LEFT JOIN crm_client_allocations a ON a.client_id=d.client_id AND a.ended_at IS NULL""")]
+            deals = [dict(row) for row in conn.execute("""WITH current_deals AS (
+                SELECT d.id,d.client_id AS clientId,d.amount,o.created_by_user_id AS offer_author,
+                    CASE WHEN o.sent_at IS NOT NULL AND d.stage IN ('contacted','requested')
+                        THEN 'offer_sent' ELSE d.stage END AS stage
+                FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
+            ), activity AS (
+                SELECT id,deal_id,stage,
+                    lag(stage) OVER (PARTITION BY deal_id ORDER BY id) AS previous_stage
+                FROM crm_deal_activity
+            ), latest_stage AS (
+                SELECT deal_id,stage,max(id) AS activity_id
+                FROM activity WHERE stage IS NOT previous_stage GROUP BY deal_id,stage
+            )
+                SELECT d.id,d.clientId,d.amount,d.stage,
+                    coalesce(a.manager_id, CASE WHEN d.stage='offer_sent' THEN d.offer_author END) AS managerId
+                FROM current_deals d
+                LEFT JOIN latest_stage s ON s.deal_id=d.id AND s.stage=d.stage
+                LEFT JOIN crm_deal_activity a ON a.id=s.activity_id""")]
             names = [dict(row) for row in conn.execute("""SELECT id,COALESCE(NULLIF(full_name,''),username) AS name,
                 is_active AND role='user' AS activeManager FROM users ORDER BY name,id""")]
         by_manager = {}

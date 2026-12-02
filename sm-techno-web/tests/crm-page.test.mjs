@@ -455,7 +455,14 @@ async function loadCrmWorkspaceCacheForTest() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const commonJsModule = { exports: {} };
-  vm.runInNewContext(compiled, { module: commonJsModule, exports: commonJsModule.exports });
+  vm.runInNewContext(compiled, {
+    module: commonJsModule,
+    exports: commonJsModule.exports,
+    require(name) {
+      if (name === "@/lib/company-context") return { getActiveCompanyId: () => null };
+      throw new Error(`Unexpected import ${name}`);
+    },
+  });
   return commonJsModule.exports;
 }
 
@@ -1120,9 +1127,9 @@ test("foreign administrator workspace is read-only while lifecycle and conflict 
 
   assert.match(workspace, /const canEditWorkspace = ownerId === user\.id;/);
   assert.match(workspace, /if \(!canEditWorkspace\) return;/);
-  assert.match(workspace, /canEditWorkspace && !isPrimaryArchiveView \? <button type="button" onClick=\{\(\) => setIsAdding\(true\)\}/);
+  assert.match(workspace, /canEditWorkspace && !usesAllocation && !isPrimaryArchiveView \? <button type="button" onClick=\{\(\) => setIsAdding\(true\)\}/);
   assert.match(workspace, /canEditWorkspace \? <button type="button" onClick=\{\(\) => openTabEditor\("new"\)\}/);
-  assert.match(workspace, /const isManualOrderAvailable = canEditWorkspace && sortMode === "manual" && !search\.trim\(\) && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all";/);
+  assert.match(workspace, /const isManualOrderAvailable = canEditWorkspace && \(!usesAllocation \|\| activeTab !== "primary"\) && sortMode === "manual" && !search\.trim\(\) && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all";/);
   assert.match(workspace, /canEditWorkspace=\{canEditWorkspace\}/);
   assert.match(controller, /canEditWorkspace && currentClient\.linkedCounterpartyId === null/);
   assert.match(controller, /canManageLocalClient = !primaryArchiveMode && isAdmin/);
