@@ -21,6 +21,13 @@
 
 ## Проверки
 
-- Python 3.10, FastAPI и SQLite. В этом worktree используется готовый Python из `D:/codex/sm-techno-app/.venv/Scripts/python.exe`. Запускать pytest из текущего worktree, чтобы фикстуры создали изолированное окружение. Целевой файл `tests/auth/test_observer_role.py`; для серверного таска `-m pytest tests/auth -q --strict-markers`.
+- Python 3.10, FastAPI и SQLite. В этом worktree используется готовый Python из `D:/codex/sm-techno-app/.venv/Scripts/python.exe`. Запускать pytest из текущего worktree, чтобы фикстуры создали изолированное окружение. Целевой файл `tests/auth/test_observer_role.py`; проверка серверного таска `-m pytest tests/auth/test_observer_role.py -q --strict-markers`. Полный `-m pytest tests/auth -q --strict-markers` выполняется до интеграции.
 - Frontend уже использует Node 24, Next.js 16 и React 19. Установка `npm ci`. Из `sm-techno-web` запустить `npm run test:auth`, `npm run test:settings`, `node --test tests/*.test.mjs`, `npm run lint:ci`, `npm exec tsc -- --noEmit --incremental false` и `npm run build`. Для точечной проверки использовать путь аргументом существующего npm-скрипта. Браузерный сценарий запускать только через `npm run test:auth:e2e -- <файл>` на синтетических данных. Не добавлять обёртку и не ослаблять гейты.
 - Полный `pytest tests` и обязательные браузерные и фронтенд-проверки относятся к проверке интеграции ветки. CI запускает `auth` и `critical-backend`.
+
+## Реализованный серверный контракт T01
+
+- Аккаунт создаётся через POST /api/users с role=observer. Назначение в каждой компании выполняется через PUT /api/companies/{company_id}/members/{user_id} с role=observer. API кандидатов для наблюдателей возвращает platformRole=observer в обеих компаниях. Добавление администратором компании требует точного логина.
+- GET /api/users для наблюдателя ограничен активными участниками текущей компании. Системные настройки возвращают разрешённые поля, адрес 1С представлен без учётных данных. Экраны участников используют GET /api/companies/{id}/members. Поиск кандидатов доступен администраторам.
+- Чтения CRM принимают ownerId выбранного рабочего пространства. Менеджер для /api/manager/dashboard выбирается из существующего списка /api/manager/managers.
+- Список разрешённых маршрутов находится в stock_sync_web/observer_access.py. Разрешённые GET работают с SQLite в режиме чтения. Баланс DeepSeek доступен при наличии свежего кэша. Чтение задания обработки документов возвращает сохранённое состояние.
