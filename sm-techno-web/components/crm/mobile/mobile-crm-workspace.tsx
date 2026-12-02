@@ -24,6 +24,7 @@ import {
 } from '@/components/crm/mobile/mobile-crm-filter-sheet';
 import { countCrmOwnershipFilters } from '@/components/crm/crm-client-list-controls';
 import { MobileCrmSearch } from '@/components/crm/mobile/mobile-crm-search';
+import { MobileCrmCardStack, MobileCrmListLayout, mobileCrmViewportClass } from '@/components/crm/mobile/mobile-crm-list-layout';
 import { MobileCrmTabs } from '@/components/crm/mobile/mobile-crm-tabs';
 import {
   MobileClientDetail,
@@ -341,7 +342,7 @@ export function MobileCrmWorkspace({
       data-search={search}
       data-tab-count={tabs.length}
       aria-busy={isLoading || isLoadingReminders || isPrimaryArchiveLoading}
-      className="min-h-dvh bg-[#F7F9FC] px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[var(--text-primary)]"
+      className={mobileCrmViewportClass}
     >
       {selectedArchivedClient ? (
         <MobilePrimaryArchiveDetail
@@ -382,7 +383,8 @@ export function MobileCrmWorkspace({
           )}
         />
       ) : (
-        <div data-mobile-crm-list="">
+        <MobileCrmListLayout
+          header={
           <MobileCrmHeader
             usesAllocation={usesAllocation}
             activeTab={activeTab}
@@ -413,7 +415,8 @@ export function MobileCrmWorkspace({
             onSyncFilterChange={onSyncFilterChange}
             onToggleReorder={toggleReorder}
           />
-
+          }
+          controls={<>
           <MobileCrmTabs
             primaryLabel={usesAllocation ? "Мои клиенты" : undefined}
             activeTab={activeTab}
@@ -435,6 +438,8 @@ export function MobileCrmWorkspace({
               }}
             />
           ) : null}
+          </>}
+        >
 
           {isRefreshing && !isPrimaryArchiveView ? (
             <output className="mb-3 block rounded-[11px] border border-[#B9D8FF] bg-[#EFF6FF] px-3 py-2 text-[11px] font-semibold text-[#174EA6]">
@@ -514,7 +519,7 @@ export function MobileCrmWorkspace({
               {isLoading && totalClientCount === 0 ? (
             <MobileClientSkeletons />
           ) : clients.length > 0 ? (
-            <div className="mt-3 grid gap-3">
+            <MobileCrmCardStack>
               {clients.map((client, index) => (
                 <div key={client.id}>
                   {drag?.insertionIndex === index ? <InsertionMarker /> : null}
@@ -542,7 +547,7 @@ export function MobileCrmWorkspace({
               {drag?.insertionIndex === clients.length ? (
                 <InsertionMarker />
               ) : null}
-            </div>
+            </MobileCrmCardStack>
           ) : hasFilters || totalClientCount > 0 ? (
             <MobileEmptyState
               title="Клиенты не найдены"
@@ -566,7 +571,7 @@ export function MobileCrmWorkspace({
               )}
             </>
           )}
-        </div>
+        </MobileCrmListLayout>
       )}
       {isFiltering && !isPrimaryArchiveView ? (
         <MobileCrmFilterSheet
