@@ -61,6 +61,10 @@ test('combines allocation status, manager, region and search in the admin client
   const results = () => within(screen.getByRole('table')).getAllByRole('row').slice(1).map((row) => row.textContent);
 
   expect(results()[0]).toContain('Свободный клиент');
+  const unassignedRow = within(screen.getByRole('row', { name: /Свободный клиент/ }));
+  await user.click(await unassignedRow.findByText('Закрепление', { exact: true }));
+  await user.selectOptions(unassignedRow.getByRole('combobox', { name: /Ответственный за/ }), '20');
+  expect(unassignedRow.getByRole('button', { name: /^Назначить$/ })).toBeEnabled();
   expect(status).toHaveValue('all');
   await user.selectOptions(manager, '20');
   expect(status).toHaveValue('assigned');

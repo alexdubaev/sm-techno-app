@@ -198,7 +198,12 @@ function QueueImport({ onImported }: { onImported: () => Promise<void> }) {
   );
 }
 
-export function QueueClient({ client, managers, onChanged }: { client: Client; managers: Manager[]; onChanged: () => Promise<void> }) {
+export function QueueClient({ client, managers, onChanged, readOnly = false }: {
+  client: Client;
+  managers: Manager[];
+  onChanged: () => Promise<void>;
+  readOnly?: boolean;
+}) {
   const [selected, setSelected] = useState(String(client.managerId ?? ""));
   const [history, setHistory] = useState<History[]>();
   const [busy, setBusy] = useState(false);
@@ -211,6 +216,7 @@ export function QueueClient({ client, managers, onChanged }: { client: Client; m
     } catch (cause) { setError(message(cause)); }
   }
   async function save() {
+    if (readOnly) return;
     setBusy(true);
     setError("");
     try {
@@ -228,7 +234,7 @@ export function QueueClient({ client, managers, onChanged }: { client: Client; m
     <summary className="w-fit cursor-pointer break-words py-2 font-semibold">Закрепление</summary>
     <div className="grid min-w-0 gap-1">
       {client.region ? <span className="break-words text-xs text-[var(--text-secondary)]">{client.region}</span> : null}
-      <div className="flex flex-wrap gap-2">
+      {!readOnly && <div className="flex flex-wrap gap-2">
         <select aria-label={`Ответственный за «${client.name}»`} className={`${field} w-full`} disabled={busy} value={selected} onChange={(event) => setSelected(event.target.value)}>
           <option value="">Без ответственного</option>
           {client.managerId && !managers.some((manager) => manager.id === client.managerId) ? <option value={client.managerId}>{managerName(client.managerId)}</option> : null}
@@ -237,7 +243,7 @@ export function QueueClient({ client, managers, onChanged }: { client: Client; m
         <button className={secondary} type="button" onClick={() => void save()} disabled={busy || selected === String(client.managerId ?? "")}>
           {selected === "" && client.managerId ? "Открепить" : client.managerId ? "Передать" : "Назначить"}
         </button>
-      </div>
+      </div>}
       <details className="text-xs" onToggle={(event) => { if (event.currentTarget.open) void showHistory(); }}>
         <summary className="cursor-pointer py-2 text-[var(--text-secondary)]">История закреплений</summary>
         {history?.length ? <ul className="grid gap-1">{history.map((event) => <li key={event.assignedAt}>

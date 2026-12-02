@@ -1039,7 +1039,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const renderAllocation = (client: CrmWorkspaceClient) => {
     const item = allocationById.get(client.id);
     if (!item || !allocationQueue) return null;
-    return <QueueClient key={`${item.id}:${item.managerId}`} client={item} managers={allocationQueue.managers} onChanged={refreshAfterAllocation} />;
+    return <QueueClient key={`${item.id}:${item.managerId}`} client={item} managers={allocationQueue.managers} onChanged={refreshAfterAllocation} readOnly={isObserver} />;
   };
   const applyOwnershipFilters = (values: typeof ownershipFilters) => {
     setOwnershipFilters(values);
@@ -1064,7 +1064,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           renderCardExtras={isAllocationPrimary ? (client) => allocationById.has(client.id) ? (
             <div className="mt-3 border-t border-[var(--border-color)] pt-2">
               <p className="break-words text-xs text-[var(--text-secondary)]">{allocationOwnership(client)}</p>
-              {isAllocationAdmin && renderAllocation(client)}
+              {renderAllocation(client)}
             </div>
           ) : null : undefined}
           allocationReady={Boolean(allocationQueue)}
@@ -1211,7 +1211,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             {error ? <><Message tone="error">{error}</Message>{!isObserver && error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
             {notice ? <Message tone="success">{notice}</Message> : null}
             {isAllocationPrimary && allocationError ? <Message tone="error">{allocationError}</Message> : null}
-            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList readOnly={isObserver} usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary && isAllocationAdmin ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
+            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList readOnly={isObserver} usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
             {showMore ? <button type="button" className="mt-3 min-h-11 rounded-xl border border-[var(--border-color)] px-4 text-sm font-semibold" onClick={showMore}>Показать ещё</button> : null}
             </>}
           </div>

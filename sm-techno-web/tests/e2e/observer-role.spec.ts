@@ -67,6 +67,20 @@ test("an assigned observer can browse across companies without editing controls"
   await page.goto(`/crm?companyId=${companyId}`);
   await expect(page.getByText("Клиент SIRNICE для просмотра", { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: /создать клиента|добавить клиента|импорт|синхронизировать/i })).toHaveCount(0);
+  const allocation = page.locator("summary").filter({ hasText: /^Закрепление$/ }).filter({ visible: true }).first();
+  await expect(allocation).toBeVisible();
+  await allocation.click();
+  const history = page.locator("summary").filter({ hasText: /^История закреплений$/ }).filter({ visible: true }).first();
+  const historyResponse = page.waitForResponse((response) =>
+    /\/api\/crm\/clients\/\d+\/allocation$/.test(new URL(response.url()).pathname)
+    && response.request().method() === "GET");
+  await history.click();
+  const response = await historyResponse;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ items: [] });
+  await expect(page.getByText("Назначений пока не было.").filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /^Ответственный за/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(Назначить|Передать|Открепить)$/ })).toHaveCount(0);
   await page.getByRole("button", { name: /^Архив/ }).filter({ visible: true }).first().press("Enter");
   await expect(page.getByText("Архив пуст").filter({ visible: true }).first()).toBeVisible();
   expect(writeRequests).toEqual([]);
