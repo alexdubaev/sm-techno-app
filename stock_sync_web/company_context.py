@@ -35,7 +35,7 @@ _COMPANIES = """CREATE TABLE IF NOT EXISTS platform_companies (
 _MEMBERSHIPS = """CREATE TABLE IF NOT EXISTS platform_company_memberships (
     company_id TEXT NOT NULL REFERENCES platform_companies(id),
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'revoked')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'observer', 'revoked')),
     PRIMARY KEY (company_id, user_id)
 )"""
 
@@ -76,12 +76,29 @@ class CompanyRegistry:
         self._service_lock = Lock()
         with self.db.transaction(immediate=True) as conn:
             conn.execute(_COMPANIES)
-            conn.execute(_MEMBERSHIPS)
+            self._migrate_memberships(conn)
             conn.execute(
                 """INSERT OR IGNORE INTO platform_companies
                    (id, name, created_by, operation_key) VALUES (?, ?, 0, '')""",
                 (LEGACY_COMPANY_ID, "СМ ТЕХНО"),
             )
+
+    @staticmethod
+    def _migrate_memberships(conn):
+        conn.execute(_MEMBERSHIPS)
+        schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='platform_company_memberships'"
+        ).fetchone()["sql"]
+        if "'observer'" in schema:
+            return
+
+        conn.execute(_MEMBERSHIPS.replace("platform_company_memberships", "platform_company_memberships_next"))
+        conn.execute(
+            """INSERT INTO platform_company_memberships_next (company_id, user_id, role)
+               SELECT company_id, user_id, role FROM platform_company_memberships"""
+        )
+        conn.execute("DROP TABLE platform_company_memberships")
+        conn.execute("ALTER TABLE platform_company_memberships_next RENAME TO platform_company_memberships")
 
     @staticmethod
     def owner_user_id() -> int | None:
@@ -93,7 +110,11 @@ class CompanyRegistry:
         return user_id if user_id > 0 else None
 
     def is_owner(self, actor: dict[str, Any]) -> bool:
-        return actor.get("id") == self.owner_user_id() and actor.get("id") is not None
+        return (
+            actor.get("role") != "observer"
+            and actor.get("id") is not None
+            and actor.get("id") == self.owner_user_id()
+        )
 
     def _database_path(self, company_id):
         return self.db.db_path.parent / "companies" / company_id / "stock_sync.db"
@@ -101,12 +122,12 @@ class CompanyRegistry:
     def _storage_path(self, company_id):
         return self.platform_service._storage_operation_root() / "companies" / company_id
 
-    def _new_service(self, company_id):
+    def _new_service(self, company_id, *, initialize=True):
         from stock_sync_web.service import WebStockSyncService
 
         root = self._storage_path(company_id)
         return WebStockSyncService(
-            db=WebDatabase(self._database_path(company_id)),
+            db=WebDatabase(self._database_path(company_id), initialize=initialize),
             commercial_offer_storage_dir=root / "commercial_offers",
             document_storage_dir=root / "documents",
             onec_enabled=False,
@@ -119,12 +140,14 @@ class CompanyRegistry:
             raise RuntimeError("Данные компании недоступны.")
         verify_company_database(database_path, company_id)
 
-    def _service(self, company_id):
+    def _service(self, company_id, *, read_only=False):
         if company_id != LEGACY_COMPANY_ID:
             self._verify_company_files(company_id)
         with self._service_lock:
             service = self._services.get(company_id)
             if service is None:
+                if read_only:
+                    return self._new_service(company_id, initialize=False)
                 service = self._services[company_id] = self._new_service(company_id)
             return service
 
@@ -138,7 +161,7 @@ class CompanyRegistry:
 
     @staticmethod
     def _platform_role(account):
-        return "admin" if account["role"] == "admin" else "manager"
+        return "manager" if account["role"] in {"user", "manager"} else account["role"]
 
     @staticmethod
     def _role(conn, company_id, account):
@@ -146,12 +169,17 @@ class CompanyRegistry:
             """SELECT role FROM platform_company_memberships
                WHERE company_id=? AND user_id=?""", (company_id, account["id"]),
         ).fetchone()
-        if row is not None and row["role"] == "revoked":
+        membership = row["role"] if row is not None else None
+        if membership == "revoked":
+            return None
+        if account["role"] == "observer":
+            return "observer" if membership == "observer" else None
+        if membership == "observer" or account["role"] not in {"admin", "user", "manager"}:
             return None
         if company_id == LEGACY_COMPANY_ID:
             # Legacy permissions still read users.role in the business database.
             return CompanyRegistry._platform_role(account)
-        return row["role"] if row is not None else None
+        return membership
 
     @staticmethod
     def _company(conn, company_id):
@@ -197,13 +225,14 @@ class CompanyRegistry:
         if role is None:
             raise CompanyAccessDenied(COMPANY_ACCESS_DENIED)
 
-        service = self._service(selected)
+        service = self._service(selected, read_only=role == "observer")
         legacy = selected == LEGACY_COMPANY_ID
-        scoped_role = "admin" if role == "admin" else "user"
+        scoped_role = self._scoped_role(role)
         if legacy:
             scoped_actor = {**account, **actor, "role": scoped_role, "is_active": True}
         else:
-            self._reconcile_projected_members(service, selected)
+            if role != "observer":
+                self._reconcile_projected_members(service, selected)
             scoped_actor = {
                 "id": account["id"],
                 "username": account["username"],
@@ -214,6 +243,10 @@ class CompanyRegistry:
         return CompanyContext(selected, scoped_actor, service, COMPANY_TIMEZONE, CompanyCapabilities(legacy))
 
     @staticmethod
+    def _scoped_role(role):
+        return "user" if role in {"manager", "revoked"} else role
+
+    @staticmethod
     def _upsert_projected_user(conn, account, role):
         now = utc_now()
         conn.execute(
@@ -222,7 +255,7 @@ class CompanyRegistry:
                ON CONFLICT(id) DO UPDATE SET role=excluded.role, full_name=excluded.full_name,
                    is_active=excluded.is_active, updated_at=excluded.updated_at""",
             (
-                account["id"], f"account-{account['id']}", "admin" if role == "admin" else "user",
+                account["id"], f"account-{account['id']}", CompanyRegistry._scoped_role(role),
                 account["full_name"] or account["username"], role != "revoked", now, now,
             ),
         )
@@ -236,7 +269,8 @@ class CompanyRegistry:
             return conn.execute(
                 """SELECT u.id, u.username, u.full_name, m.role
                    FROM platform_company_memberships m JOIN users u ON u.id=m.user_id
-                   WHERE m.company_id=? AND m.role<>'revoked' AND u.is_active=1""", (company_id,),
+                   WHERE m.company_id=? AND m.role<>'revoked' AND u.is_active=1
+                     AND (u.role='observer')=(m.role='observer')""", (company_id,),
             ).fetchall()
 
     @staticmethod
@@ -249,7 +283,7 @@ class CompanyRegistry:
     @staticmethod
     def _expected_projection(accounts):
         return {
-            account["id"]: ("admin" if account["role"] == "admin" else "user",
+            account["id"]: (CompanyRegistry._scoped_role(account["role"]),
                             account["full_name"] or account["username"])
             for account in accounts
         }
@@ -291,7 +325,7 @@ class CompanyRegistry:
         try:
             with storage_operation_lock(self.platform_service._storage_operation_root()), self.db.transaction(immediate=True) as conn:
                 owner = self._account(conn, actor["id"])
-                if owner is None:
+                if owner is None or owner["role"] == "observer":
                     raise PermissionError(COMPANY_ACCESS_DENIED)
                 existing = conn.execute(
                     """SELECT id, name FROM platform_companies
@@ -342,18 +376,23 @@ class CompanyRegistry:
             self._services[company_id] = service
         return self._company_view({"id": company_id, "name": name}, "admin")
 
-    def _require_management(self, conn, actor, company_id):
+    def _require_management(self, conn, actor, company_id, *, allow_observer=False):
         company = self._company(conn, company_id)
         account = self._account(conn, actor["id"])
         if not company or not account:
             raise PermissionError(COMPANY_ACCESS_DENIED)
-        if not self.is_owner(actor) and self._role(conn, company_id, account) != "admin":
+        role = self._role(conn, company_id, account)
+        if account["role"] == "observer":
+            if allow_observer and role == "observer":
+                return
+            raise PermissionError(COMPANY_ACCESS_DENIED)
+        if not self.is_owner(actor) and role != "admin":
             raise PermissionError(COMPANY_ACCESS_DENIED)
 
     def _account_views(self, actor, company_id, *, members, username=None):
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
-            self._require_management(conn, actor, company_id)
+            self._require_management(conn, actor, company_id, allow_observer=members)
             if not members and username is None and not self.is_owner(actor):
                 raise PermissionError("Укажите точный логин существующего сотрудника.")
             if username is None:
@@ -379,7 +418,7 @@ class CompanyRegistry:
                     "role": role,
                     "isOwner": account["id"] == self.owner_user_id(),
                 }
-                if company_id == LEGACY_COMPANY_ID and not members:
+                if not members and (company_id == LEGACY_COMPANY_ID or account["role"] == "observer"):
                     view["platformRole"] = self._platform_role(account)
                 result.append(view)
             return result
@@ -391,7 +430,7 @@ class CompanyRegistry:
         return self._account_views(actor, company_id, members=False, username=username)
 
     def set_membership(self, actor, company_id, user_id, role, *, username: str | None = None):
-        if role not in {"admin", "manager"}:
+        if role not in {"admin", "manager", "observer"}:
             raise ValueError("Выберите роль сотрудника.")
         return self._write_membership(actor, company_id, user_id, role, username=username)
 
@@ -407,7 +446,7 @@ class CompanyRegistry:
             previous = self._role(conn, company_id, account)
             owner = self.is_owner(actor)
             if not owner and previous is None and (
-                role != "manager" or (username or "").strip().lower() != account["username"]
+                role not in {"manager", "observer"} or (username or "").strip().lower() != account["username"]
                 or user_id == self.owner_user_id()
             ):
                 raise LookupError("Активная учётная запись не найдена.")
@@ -415,10 +454,12 @@ class CompanyRegistry:
                 raise PermissionError("Нельзя изменить доступ владельца.")
             if (previous == "admin" or role == "admin") and not owner:
                 raise PermissionError("Права администратора меняет только владелец.")
+            if role != "revoked" and (role == "observer") != (account["role"] == "observer"):
+                raise ValueError("Роль наблюдателя меняется в разделе «Пользователи».")
             legacy = company_id == LEGACY_COMPANY_ID
-            if legacy and role != "revoked":
-                if role != self._platform_role(account):
-                    raise ValueError("Роль в СМ ТЕХНО меняется в разделе «Пользователи».")
+            if legacy and role != "revoked" and role != self._platform_role(account):
+                raise ValueError("Роль в СМ ТЕХНО меняется в разделе «Пользователи».")
+            if legacy and role in {"admin", "manager"}:
                 conn.execute(
                     "DELETE FROM platform_company_memberships WHERE company_id=? AND user_id=?",
                     (company_id, user_id),

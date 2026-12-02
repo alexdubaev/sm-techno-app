@@ -9,6 +9,8 @@ import sqlite3
 from datetime import date, datetime, timezone
 from typing import Any
 
+from stock_sync_web.observer_access import can_view_admin_data, is_observer_read
+
 MAX_MONEY = 10**12
 MAX_MONTH_TOTAL = 10**14
 PAGE_SIZE = 20
@@ -155,20 +157,22 @@ class ManagerRepository:
     def _sync_accounts(conn):
         conn.execute('''INSERT INTO manager_accounts(user_id, display_name)
             SELECT id, COALESCE(NULLIF(full_name, ''), username) FROM users
-            WHERE NOT EXISTS (SELECT 1 FROM manager_accounts a WHERE a.user_id=users.id)''')
+            WHERE role<>'observer' AND NOT EXISTS (SELECT 1 FROM manager_accounts a WHERE a.user_id=users.id)''')
         conn.execute('''UPDATE manager_accounts SET display_name=(SELECT COALESCE(NULLIF(full_name,''), username) FROM users WHERE id=user_id)
             WHERE user_id IS NOT NULL AND display_name IS NOT (SELECT COALESCE(NULLIF(full_name,''), username) FROM users WHERE id=user_id)''')
 
     @contextmanager
     def _read(self):
         # Account creation/name synchronization is exceptional, not a write on every GET.
-        with self.db.transaction() as conn:
-            needs_sync = conn.execute("""SELECT 1 FROM users u LEFT JOIN manager_accounts a ON a.user_id=u.id
-                WHERE a.id IS NULL OR a.display_name IS NOT COALESCE(NULLIF(u.full_name,''),u.username)
-                LIMIT 1""").fetchone()
-        if needs_sync:
-            with self.db.transaction(immediate=True) as conn:
-                self._sync_accounts(conn)
+        if not is_observer_read():
+            with self.db.transaction() as conn:
+                needs_sync = conn.execute("""SELECT 1 FROM users u LEFT JOIN manager_accounts a ON a.user_id=u.id
+                    WHERE (a.id IS NULL AND u.role<>'observer')
+                       OR (a.id IS NOT NULL AND a.display_name IS NOT COALESCE(NULLIF(u.full_name,''),u.username))
+                    LIMIT 1""").fetchone()
+            if needs_sync:
+                with self.db.transaction(immediate=True) as conn:
+                    self._sync_accounts(conn)
         with self.db.transaction() as conn:
             conn.execute('BEGIN')
             yield conn
@@ -179,13 +183,14 @@ class ManagerRepository:
         else:
             row = conn.execute('SELECT id,user_id,display_name,avatar_version,avatar IS NOT NULL AS has_avatar FROM manager_accounts WHERE id=?', (manager_id,)).fetchone()
         # Do not disclose existence of other employees to regular users.
-        if not row or (actor.get('role') != 'admin' and row['user_id'] != actor['id']):
+        if not row or (not can_view_admin_data(actor) and row['user_id'] != actor['id']):
             raise PermissionError('Нет доступа к кабинету этого сотрудника.')
         return dict(id=row['id'], userId=row['user_id'], name=row['display_name'],
                     archived=row['user_id'] is None, avatarVersion=row['avatar_version'], hasAvatar=bool(row['has_avatar']))
 
     def managers(self, actor):
-        self._admin(actor)
+        if not can_view_admin_data(actor):
+            self._admin(actor)
         with self._read() as conn:
             return [dict(id=r['id'], userId=r['user_id'], name=r['display_name'],
                          archived=r['user_id'] is None, active=bool(r['is_active']))

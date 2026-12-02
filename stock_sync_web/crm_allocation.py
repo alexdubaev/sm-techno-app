@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from stock_sync_web.bank_assignment_repository import BankAssignmentRepository
 from stock_sync_web.manager_repository import ManagerRepository
+from stock_sync_web.observer_access import is_observer_reader
 
 
 ALLOCATION_SCHEMA = (
@@ -56,8 +57,12 @@ class CrmAllocationRepository:
             raise PermissionError("Распределять клиентов может только администратор компании.")
 
     @classmethod
+    def can_view_company_records(cls, conn, actor_id):
+        return is_observer_reader(actor_id) or cls._active_admin(conn, actor_id)
+
+    @classmethod
     def client_scope(cls, conn, actor_id, client_id_sql):
-        if cls._active_admin(conn, actor_id):
+        if cls.can_view_company_records(conn, actor_id):
             return "1=1", ()
         return (
             f"""EXISTS(SELECT 1 FROM crm_client_allocations ca
@@ -135,7 +140,8 @@ class CrmAllocationRepository:
     def queue(self, actor_id):
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
-            self._require_admin(conn, actor_id)
+            if not self.can_view_company_records(conn, actor_id):
+                self._require_admin(conn, actor_id)
             rows = conn.execute("""SELECT c.id, COALESCE(NULLIF(c.document_name,''), NULLIF(c.full_name,''), c.name) AS name,
                 c.city,c.region,a.manager_user_id AS managerId,a.assigned_at AS changedAt,
                 CASE WHEN a.id IS NOT NULL AND a.manager_user_id IS NULL THEN 1 ELSE 0 END AS released
@@ -147,7 +153,8 @@ class CrmAllocationRepository:
 
     def history(self, actor_id, client_id):
         with self.db.transaction() as conn:
-            self._require_admin(conn, actor_id)
+            if not self.can_view_company_records(conn, actor_id):
+                self._require_admin(conn, actor_id)
             return [dict(row) for row in conn.execute("""SELECT manager_user_id AS managerId, actor_user_id AS actorId,
                 assigned_at AS assignedAt, ended_at AS endedAt FROM crm_client_allocations
                 WHERE client_id=? ORDER BY id DESC""", (client_id,))]

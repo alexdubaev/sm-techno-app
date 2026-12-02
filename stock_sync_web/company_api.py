@@ -27,7 +27,7 @@ class CreateCompany(BaseModel):
 
 
 class ChangeMembership(BaseModel):
-    role: Literal["admin", "manager"]
+    role: Literal["admin", "manager", "observer"]
     username: str | None = Field(default=None, max_length=128)
 
 

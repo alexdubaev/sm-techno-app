@@ -27,7 +27,7 @@ def _entrepreneur_name(name):
 
 def require_document_reader(actor):
     # The existing application's `user` role is its manager role.
-    if not actor or not actor.get('id') or actor.get('role') not in {'user','manager','admin'} or not bool(actor.get('is_active',True)):
+    if not actor or not actor.get('id') or actor.get('role') not in {'user','manager','admin','observer'} or not bool(actor.get('is_active',True)):
         raise DocumentPermissionError('Документы доступны только менеджерам и администраторам.')
 
 
@@ -161,6 +161,9 @@ class DocumentAssistantService:
         self._require_assigned_client(actor, row['crm_client_id'])
         if row['crm_client_id'] is None and row['actor_user_id']!=int(actor['id']):
             raise DocumentPermissionError('Задание доступно только его автору до привязки к клиенту.')
+        from stock_sync_web.observer_access import is_observer_read
+        if is_observer_read():
+            return self.serialize_job(row)
         # A process interruption is visible after its bounded execution deadline; never silently retry running jobs.
         if row['status']=='running':
             updated=datetime.fromisoformat(row['updated_at'].replace('Z','+00:00'))

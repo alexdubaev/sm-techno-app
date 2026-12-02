@@ -212,7 +212,7 @@ class CrmPipelineRepository:
         lower = datetime.combine(start, time.min, zone).astimezone(timezone.utc).isoformat()[:19]
         upper = datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(timezone.utc).isoformat()[:19]
         with self.db.transaction() as conn:
-            if not CrmAllocationRepository._active_admin(conn, actor_id):
+            if not CrmAllocationRepository.can_view_company_records(conn, actor_id):
                 raise PermissionError("Отчёт доступен только администратору.")
             activity = list(self._activity(conn, lower, upper, now.isoformat()[:19]))
             assigned = dict(conn.execute("""SELECT a.manager_user_id,count(*) FROM crm_client_allocations a

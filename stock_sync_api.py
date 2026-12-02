@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -38,6 +38,13 @@ from stock_sync_web.company_context import (
     CompanyContext,
     CompanyRegistry,
 )
+from stock_sync_web.observer_access import (
+    OBSERVER_READ_ROUTES,
+    can_view_admin_data,
+    is_observer_read,
+    observer_read_scope,
+)
+from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
@@ -90,10 +97,11 @@ async def _app_lifespan(_: FastAPI):
 
             def sync_for_legacy_member() -> None:
                 try:
-                    service.company_registry.resolve({"id": user_id}, LEGACY_COMPANY_ID)
+                    context = service.company_registry.resolve({"id": user_id}, LEGACY_COMPANY_ID)
                 except CompanyAccessDenied:
                     return
-                service.sync_recent_counterparties_for_user(user_id)
+                if context.actor["role"] != "observer":
+                    service.sync_recent_counterparties_for_user(user_id)
 
             async def poll_counterparties() -> None:
                 while not stop_event.is_set():
@@ -593,15 +601,17 @@ def _serialize_order_details(bundle: dict[str, Any]) -> dict[str, Any]:
 
 def _serialize_user(
     row: dict[str, Any],
+    *,
+    include_credential_status: bool = True,
 ) -> dict[str, Any]:
     data = {
         "id": int(row["id"]),
         "username": row.get("username") or "",
         "role": row.get("role") or "user",
         "fullName": row.get("full_name") or "",
-        "onecUsername": row.get("onec_username") or "",
-        "hasOnecPassword": bool(row.get("has_onec_password") or row.get("onec_password")),
-        "hasRecoverableAppPassword": bool(row.get("has_recoverable_app_password")),
+        "onecUsername": (row.get("onec_username") or "") if include_credential_status else "",
+        "hasOnecPassword": include_credential_status and bool(row.get("has_onec_password") or row.get("onec_password")),
+        "hasRecoverableAppPassword": include_credential_status and bool(row.get("has_recoverable_app_password")),
         "isActive": bool(row.get("is_active", 1)),
         "createdAt": row.get("created_at") or "",
         "updatedAt": row.get("updated_at") or "",
@@ -619,14 +629,29 @@ def _extract_bearer_token(authorization: str | None) -> str:
     return token.strip()
 
 
-def _get_platform_user(authorization: str | None = Header(None)) -> dict[str, Any]:
+def _observer_read_allowed(request: Request) -> bool:
+    route_path = getattr(request.scope.get("route"), "path", None)
+    if request.method == "POST" and route_path == "/api/auth/logout":
+        return False
+    if request.method == "GET" and route_path in OBSERVER_READ_ROUTES:
+        return True
+    raise HTTPException(403, "Наблюдателю доступен только просмотр.")
+
+
+async def _get_platform_user(request: Request, authorization: str | None = Header(None)) -> AsyncIterator[dict[str, Any]]:
     token = _extract_bearer_token(authorization)
     if not token:
         raise HTTPException(status_code=401, detail="Требуется вход в приложение.")
-    user = SERVICE.get_user_by_session_token(token)
+    user = await run_in_threadpool(SERVICE.get_user_by_session_token, token)
     if not user:
         raise HTTPException(status_code=401, detail="Сессия недействительна. Войдите заново.")
-    return user
+    if user.get("role") == "observer" and _observer_read_allowed(request):
+        # Initialize the platform registry before entering the request's SQLite read-only scope.
+        await run_in_threadpool(get_company_registry)
+        with observer_read_scope(user["id"]):
+            yield user
+    else:
+        yield user
 
 
 def get_company_registry() -> CompanyRegistry:
@@ -657,7 +682,12 @@ async def _get_company_context(
         raise HTTPException(503, "Данные компании недоступны.") from exc
     token = _selected_context.set(context)
     try:
-        yield context
+        # Membership is read again during resolution, including across role changes.
+        if context.actor.get("role") == "observer" and _observer_read_allowed(request):
+            with observer_read_scope(context.actor["id"]):
+                yield context
+        else:
+            yield context
     finally:
         _selected_context.reset(token)
 
@@ -719,6 +749,12 @@ def _get_admin_user(current_user: dict[str, Any] = Depends(_get_current_user)) -
     return current_user
 
 
+def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
+    if not can_view_admin_data(current_user):
+        raise HTTPException(status_code=403, detail="Доступно только администратору.")
+    return current_user
+
+
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
@@ -726,7 +762,7 @@ app.include_router(create_bank_router(
     _get_current_user, lambda: _company_service().db, lambda: _company_service()._storage_operation_root(),
 ))
 app.include_router(create_stock_valuation_router(_get_current_user, _company_service))
-app.include_router(create_admin_dashboard_router(_get_admin_user, lambda: _company_service().db, _require_provider_balance))
+app.include_router(create_admin_dashboard_router(_get_admin_reader, lambda: _company_service().db, _require_provider_balance))
 app.include_router(create_shortcut_router(_get_current_user, _legacy_shortcut_service))
 app.include_router(create_document_workflows_router(_get_current_user, _company_service))
 
@@ -771,10 +807,10 @@ def _onec_http_exception(exc: OneCClientError) -> HTTPException:
 
 def _crm_owner(repo: CrmRepository, current_user: dict[str, Any], requested_owner_id: int | None) -> int:
     actor_id = int(current_user["id"])
-    is_admin = str(current_user.get("role") or "") == "admin"
+    is_admin = can_view_admin_data(current_user)
     # An administrator's target workspace is never implicit: this prevents a
     # browser URL from silently drifting between the administrator and employee.
-    if is_admin and requested_owner_id is None and not repo.db.crm_allocation_enabled:
+    if current_user.get("role") == "admin" and requested_owner_id is None and not repo.db.crm_allocation_enabled:
         raise HTTPException(status_code=400, detail="Для администратора укажите CRM сотрудника.")
     try:
         return repo.resolve_owner(
@@ -991,13 +1027,13 @@ def login(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     return {
         "token": result["token"],
-        "user": _serialize_user(result["user"]),
+        "user": _serialize_user(result["user"], include_credential_status=result["user"]["role"] != "observer"),
     }
 
 
 @app.get("/api/auth/me")
 def auth_me(current_user: dict[str, Any] = Depends(_get_platform_user)) -> dict[str, Any]:
-    return {"user": _serialize_user(current_user)}
+    return {"user": _serialize_user(current_user, include_credential_status=current_user["role"] != "observer")}
 
 
 @app.post("/api/auth/logout")
@@ -1029,8 +1065,23 @@ def meta(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str,
 
 
 @app.get("/api/settings/system")
-def get_system_settings(current_user: dict[str, Any] = Depends(_get_admin_user)) -> dict[str, Any]:
-    return _company_service().get_system_settings()
+def get_system_settings(current_user: dict[str, Any] = Depends(_get_admin_reader)) -> dict[str, Any]:
+    settings = _company_service().get_system_settings()
+    if current_user["role"] == "observer":
+        public_settings = {key: settings[key] for key in DEFAULT_SETTINGS}
+        # Only the origin is a display value; an upstream URL can contain credentials.
+        try:
+            url = urlsplit(settings["base_url"])
+            host = url.hostname
+            port = url.port
+        except ValueError:
+            host, port = None, None
+        public_settings["base_url"] = ""
+        if host and url.scheme in {"http", "https"}:
+            authority = f"[{host}]" if ":" in host else host
+            public_settings["base_url"] = f"{url.scheme}://{authority}" + (f":{port}" if port else "")
+        return public_settings
+    return settings
 
 
 @app.put("/api/settings/system")
@@ -1068,13 +1119,15 @@ def save_system_settings(
 
 
 @app.get("/api/users")
-def list_users(current_user: dict[str, Any] = Depends(_get_admin_user)) -> dict[str, Any]:
-    return {
-        "items": [
-            _serialize_user(row)
-            for row in _company_service().list_users()
-        ]
-    }
+def list_users(current_user: dict[str, Any] = Depends(_get_admin_reader)) -> dict[str, Any]:
+    rows = _company_service().list_users()
+    read_only = current_user["role"] == "observer"
+    if read_only:
+        # The platform account list is scoped to the viewer's selected company.
+        context = _selected_context.get()
+        visible = {member["userId"] for member in get_company_registry().list_members(current_user, context.company_id)}
+        rows = [row for row in rows if row["id"] in visible]
+    return {"items": [_serialize_user(row, include_credential_status=not read_only) for row in rows]}
 
 
 @app.post("/api/users")
@@ -1116,7 +1169,13 @@ def update_user_account(
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
     _require_platform_account_admin(current_user, user_id)
-    role = str(payload.get("role") or "user").strip() or "user"
+    target_user = _company_service().get_user(user_id)
+    if not target_user:
+        raise HTTPException(400, "Пользователь не найден.")
+    default_role = "observer" if target_user["role"] == "observer" else "user"
+    role = str(payload.get("role") or default_role).strip() or default_role
+    if role.casefold() == "observer" and user_id == CompanyRegistry.owner_user_id():
+        raise HTTPException(403, "Владелец не может быть наблюдателем.")
     is_active = bool(payload.get("isActive", payload.get("is_active", True)))
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")
     full_name = str(payload.get("fullName") or payload.get("full_name") or "").strip()
@@ -1128,10 +1187,6 @@ def update_user_account(
     )
 
     try:
-        target_user = _company_service().get_user(user_id)
-        if not target_user:
-            raise ValueError("Пользователь не найден.")
-
         _company_service().update_user_account(
             user_id=user_id,
             role=role,
@@ -2350,7 +2405,7 @@ def list_primary_crm_archive(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        if str(current_user.get("role") or "") != "admin":
+        if not can_view_admin_data(current_user):
             raise PermissionError("Доступно только администратору.")
         repo = CrmRepository(_company_service().db)
         archive = repo.list_archived_primary_clients_for_actor(actor_id=int(current_user["id"]))
@@ -2431,7 +2486,7 @@ def list_commercial_offers(current_user: dict[str, Any] = Depends(_get_current_u
             _serialize_commercial_offer(row)
             for row in _company_service().list_commercial_offers_for_user(
                 user_id=int(current_user["id"]),
-                is_admin=str(current_user.get("role") or "") == "admin",
+                is_admin=can_view_admin_data(current_user),
             )
         ]
     }
@@ -2496,7 +2551,7 @@ def get_commercial_offer(
         bundle = _company_service().get_commercial_offer_for_user(
             offer_id=offer_id,
             user_id=int(current_user["id"]),
-            is_admin=str(current_user.get("role") or "") == "admin",
+            is_admin=can_view_admin_data(current_user),
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -2550,7 +2605,7 @@ def download_commercial_offer_file(
         path, filename = _company_service().resolve_commercial_offer_file_for_user(
             offer_id=offer_id,
             user_id=int(current_user["id"]),
-            is_admin=str(current_user.get("role") or "") == "admin",
+            is_admin=can_view_admin_data(current_user),
             kind=kind,
         )
     except PermissionError as exc:
@@ -2627,7 +2682,7 @@ def list_document_assistant_jobs(client_id: int|None=Query(None,alias='clientId'
 def get_document_assistant_job(job_id: str,background_tasks: BackgroundTasks,current_user: dict[str,Any]=Depends(_get_current_user)):
     try:
         assistant=_document_assistant(); job=assistant.get_extraction(current_user,job_id)
-        if job['status']=='queued': _schedule_document_extraction(background_tasks, assistant, job_id)
+        if job['status']=='queued' and not is_observer_read(): _schedule_document_extraction(background_tasks, assistant, job_id)
         return job
     except Exception as exc: _document_error(exc)
 
@@ -2727,7 +2782,7 @@ def list_documents(current_user: dict[str, Any] = Depends(_get_current_user)) ->
             _serialize_document(row)
             for row in _company_service().list_documents_for_user(
                 user_id=int(current_user["id"]),
-                is_admin=str(current_user.get("role") or "") == "admin",
+                is_admin=can_view_admin_data(current_user),
             )
         ]
     }
@@ -2772,7 +2827,7 @@ def get_document(
         document = _company_service().get_document_for_user(
             document_id=document_id,
             user_id=int(current_user["id"]),
-            is_admin=str(current_user.get("role") or "") == "admin",
+            is_admin=can_view_admin_data(current_user),
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -2792,7 +2847,7 @@ def download_document_file(
             path, filename = _company_service().resolve_document_file_for_user(
                 document_id=document_id,
                 user_id=int(current_user["id"]),
-                is_admin=str(current_user.get("role") or "") == "admin",
+                is_admin=can_view_admin_data(current_user),
             )
             content = path.read_bytes()
     except OSError as exc:
@@ -3152,7 +3207,7 @@ def list_orders(current_user: dict[str, Any] = Depends(_get_current_user)) -> di
             _serialize_order(row, client_ids)
             for row in _company_service().list_orders_for_user(
                 user_id=int(current_user["id"]),
-                is_admin=str(current_user.get("role") or "") == "admin",
+                is_admin=can_view_admin_data(current_user),
             )
         ]
     }
@@ -3167,7 +3222,7 @@ def get_order_details(
         bundle = _company_service().get_order_details_for_user(
             order_id=order_id,
             user_id=int(current_user["id"]),
-            is_admin=str(current_user.get("role") or "") == "admin",
+            is_admin=can_view_admin_data(current_user),
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

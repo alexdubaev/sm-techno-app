@@ -122,5 +122,5 @@ def create_admin_dashboard_router(get_admin, get_db, require_provider_balance=No
             require_provider_balance()
         from stock_sync_web.deepseek_balance import balance as get_balance
         response.headers['Cache-Control'] = 'no-store'
-        return get_balance()
+        return get_balance(cache_only=True) if actor["role"] == "observer" else get_balance()
     return router

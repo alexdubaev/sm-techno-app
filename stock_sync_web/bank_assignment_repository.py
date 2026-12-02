@@ -7,6 +7,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from stock_sync_web.bank_parser import normalize_inn, valid_inn
+from stock_sync_web.observer_access import can_view_admin_data
 from stock_sync_web.manager_repository import ManagerConflict, ManagerNotFound, ManagerRepository, integer, now, text
 
 
@@ -282,7 +283,8 @@ class BankAssignmentRepository:
                     ownerInn=row['owner_inn'], account=row['account'], bik=row['bik'], currency=row['currency'], active=bool(row['active']))
 
     def accounts(self, actor):
-        self._admin(actor)
+        if not can_view_admin_data(actor):
+            self._admin(actor)
         with self.db.transaction() as conn:
             return dict(organizations=[dict(r) for r in conn.execute('SELECT id,name,inn FROM organizations ORDER BY name,id')],
                         accounts=[self.account_dict(r) for r in conn.execute('SELECT * FROM bank_import_accounts ORDER BY id')])
