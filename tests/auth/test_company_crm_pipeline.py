@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from tests.auth.test_company_context import _owner
 
 
@@ -64,7 +66,11 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     assert funnel() == before
     assert http.post(calls, headers=first_headers, json={"outcome": "no_answer"}).status_code == 403
     assert http.get(deal_path, headers=first_headers).status_code == 403
-    assert next(item for item in http.get(deal_path, headers=second_headers).json()["items"] if item["id"] == deal["id"])["stage"] == "won"
+    won_deal = next(item for item in http.get(deal_path, headers=second_headers).json()["items"] if item["id"] == deal["id"])
+    edited = http.put(f"{deal_path}/{deal['id']}", headers=second_headers, json={
+        "stage": "won", "expectedVersion": won_deal["version"], "comment": "Обновили контакт",
+    })
+    assert edited.status_code == 200
     response = http.get(report_url, headers=admin_headers)
     assert response.status_code == 200, response.text
     report = response.json()
@@ -75,6 +81,12 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     refusal = next(row for row in report["items"] if row["outcome"] == "refused")
     assert refusal["reason"] == "Цена" and refusal["comment"] == "Дороже бюджета"
     assert report["totals"]["overdue"] == 1
+    by_manager = {row["id"]: row["metrics"] for row in report["managers"]}
+    assert (by_manager[first]["won"], by_manager[second]["won"]) == (1, 0)
+    assert won_deal["stage"] == "won" and won_deal["managerId"] == edited.json()["deal"]["managerId"] == first
+    note = next(row for row in report["items"] if row["comment"] == "Обновили контакт")
+    assert note["managerId"] == second
+    assert http.get(report_url, headers=admin_headers, params={"managerId": second, "kind": "won"}).json()["items"] == []
     detail = {"managerId": first, "kind": "call", "pageSize": 2}
     page_one = http.get(report_url, headers=admin_headers, params=detail).json()
     page_two = http.get(report_url, headers=admin_headers, params={**detail, "page": 2}).json()
@@ -94,6 +106,28 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     assert after[first]["won"] == 1
     assert after[first]["contacted"] == after[second]["won"] == 0
     assert after[second]["requested"] == 1
+
+    lost = http.put(f"{deal_path}/{opened['id']}", headers=second_headers,
+                    json={"stage": "lost", "expectedVersion": opened["version"] + 1, "reason": "Сроки"}).json()["deal"]
+    tomorrow = (date.fromisoformat(report["today"]) + timedelta(days=1)).isoformat()
+    tomorrow_query = {"start": tomorrow, "end": tomorrow}
+    with monkeypatch.context() as activity_clock:
+        activity_clock.setattr("stock_sync_web.crm_pipeline.utc_now", lambda: tomorrow + "T09:00:00")
+        for item, comment in ((edited.json()["deal"], "Повторная заметка"), (lost, "Уточнили сроки")):
+            response = http.put(f"{deal_path}/{item['id']}", headers=second_headers,
+                                json={"expectedVersion": item["version"], "comment": comment})
+            assert response.status_code == 200
+        filtered = http.get(report_url, headers=admin_headers, params=tomorrow_query).json()
+        assert filtered["totals"]["won"] == filtered["totals"]["refusals"] == 0
+        assert {row["comment"] for row in filtered["items"] if row["kind"] == "deal"} == {"Повторная заметка", "Уточнили сроки"}
+        for kind in ("won", "refusals"):
+            assert http.get(report_url, headers=admin_headers, params={**tomorrow_query, "kind": kind}).json()["items"] == []
+        assert http.put(f"{deal_path}/{lost['id']}", headers=second_headers,
+                        json={"stage": "won", "expectedVersion": lost["version"] + 1}).status_code == 200
+        confirmed = http.get(report_url, headers=admin_headers, params={**tomorrow_query, "kind": "won"}).json()
+        assert confirmed["totals"]["won"] == 1 and confirmed["items"][0]["managerId"] == second
+
+    after = funnel()
     assert http.put(f"{path}/allocation", headers=admin_headers,
                     json={"managerId": None, "expectedManagerId": second}).status_code == 200
     assert funnel() == after

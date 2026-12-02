@@ -38,6 +38,23 @@ SCHEMA = (
     )""",
     "CREATE INDEX IF NOT EXISTS crm_deal_activity_at ON crm_deal_activity(at)",
 )
+DEAL_HISTORY = """deal_history AS (
+    SELECT *,stage IS NOT lag(stage) OVER (PARTITION BY deal_id ORDER BY id) AS is_transition
+    FROM crm_deal_activity WHERE stage <> 'offer_notice'
+)"""
+CURRENT_DEALS = f"""WITH {DEAL_HISTORY}, current_deals AS (
+    SELECT d.*,o.created_by_user_id AS offer_author,
+        CASE WHEN o.sent_at IS NOT NULL AND d.stage IN ('contacted','requested')
+            THEN 'offer_sent' ELSE d.stage END AS current_stage
+    FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
+), latest_stage AS (
+    SELECT deal_id,stage,max(id) AS activity_id
+    FROM deal_history WHERE is_transition GROUP BY deal_id,stage
+)
+SELECT d.*,coalesce(h.manager_id,CASE WHEN d.current_stage='offer_sent' THEN d.offer_author END) AS managerId
+FROM current_deals d
+LEFT JOIN latest_stage s ON s.deal_id=d.id AND s.stage=d.current_stage
+LEFT JOIN deal_history h ON h.id=s.activity_id"""
 
 
 def migrate(conn):
@@ -50,8 +67,10 @@ def record_offer_sent(conn, offer_id, actor_id, at, notes):
     if offer and offer["crm_client_id"] is not None:
         CrmAllocationRepository.require_client(conn, actor_id, offer["crm_client_id"])
     conn.execute("""INSERT INTO crm_deal_activity(deal_id,manager_id,stage,amount,reason,comment,at)
-        SELECT id,?,'offer_sent',amount,'',?,? FROM crm_deals WHERE offer_id=?
-        AND NOT EXISTS (SELECT 1 FROM crm_deal_activity WHERE deal_id=crm_deals.id AND stage='offer_sent' AND at=?)""",
+        SELECT id,?,CASE WHEN stage IN ('contacted','requested') THEN 'offer_sent' ELSE 'offer_notice' END,
+            amount,'',?,? FROM crm_deals WHERE offer_id=?
+        AND NOT EXISTS (SELECT 1 FROM crm_deal_activity
+            WHERE deal_id=crm_deals.id AND stage IN ('offer_sent','offer_notice') AND at=?)""",
         (actor_id, notes.strip(), at, offer_id, at))
 
 
@@ -95,21 +114,16 @@ class CrmPipelineRepository:
         return {"id": event.lastrowid}
 
     @staticmethod
-    def _deal(row, manager_id):
-        stage = row["stage"]
-        if row["sent_at"] and STAGES.index(stage) < STAGES.index("offer_sent"):
-            stage = "offer_sent"
-        return {"id": row["id"], "title": row["title"], "amount": row["amount"], "stage": stage,
-                "managerId": manager_id, "offerId": row["offer_id"], "invoiceAssetId": row["invoice_asset_id"],
+    def _deal(row):
+        return {"id": row["id"], "title": row["title"], "amount": row["amount"], "stage": row["current_stage"],
+                "managerId": row["managerId"], "offerId": row["offer_id"], "invoiceAssetId": row["invoice_asset_id"],
                 "invoiceNumber": row["invoice_number"], "version": row["version"]}
 
     def list_deals(self, actor_id, client_id):
         with self.db.transaction() as conn:
             CrmAllocationRepository.require_client(conn, actor_id, client_id)
-            manager_id = CrmAllocationRepository.current_manager(conn, client_id)
-            rows = conn.execute("""SELECT d.*, o.sent_at FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
-                WHERE d.client_id=? ORDER BY d.id DESC""", (client_id,))
-            items = [self._deal(row, manager_id) for row in rows]
+            rows = conn.execute(CURRENT_DEALS + " WHERE d.client_id=? ORDER BY d.id DESC", (client_id,))
+            items = [self._deal(row) for row in rows]
             options = {"offers": [dict(row) for row in conn.execute(
                 "SELECT id,number FROM commercial_offers WHERE crm_client_id=? ORDER BY id DESC", (client_id,))],
                 "invoices": [dict(row) for row in conn.execute("""SELECT id,original_filename AS name FROM client_document_assets
@@ -172,9 +186,8 @@ class CrmPipelineRepository:
             if not previous or stage != previous["stage"] or comment or reason:
                 conn.execute("INSERT INTO crm_deal_activity(deal_id,manager_id,stage,amount,reason,comment,at) VALUES(?,?,?,?,?,?,?)",
                              (deal_id, actor_id, stage, amount, reason, comment, utc_now()))
-            row = conn.execute("""SELECT d.*,o.sent_at FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
-                WHERE d.id=?""", (deal_id,)).fetchone()
-            return {"deal": self._deal(row, CrmAllocationRepository.current_manager(conn, client_id))}
+            row = conn.execute(CURRENT_DEALS + " WHERE d.id=?", (deal_id,)).fetchone()
+            return {"deal": self._deal(row)}
 
     @staticmethod
     def _validate_link(conn, client_id, deal_id, record_id, table, column, predicate):
@@ -205,24 +218,7 @@ class CrmPipelineRepository:
             assigned = dict(conn.execute("""SELECT a.manager_user_id,count(*) FROM crm_client_allocations a
                 JOIN crm_clients c ON c.id=a.client_id WHERE a.ended_at IS NULL AND a.manager_user_id IS NOT NULL
                 AND c.is_inactive=0 AND c.crm_archived_at IS NULL GROUP BY a.manager_user_id""").fetchall())
-            deals = [dict(row) for row in conn.execute("""WITH current_deals AS (
-                SELECT d.id,d.client_id AS clientId,d.amount,o.created_by_user_id AS offer_author,
-                    CASE WHEN o.sent_at IS NOT NULL AND d.stage IN ('contacted','requested')
-                        THEN 'offer_sent' ELSE d.stage END AS stage
-                FROM crm_deals d LEFT JOIN commercial_offers o ON o.id=d.offer_id
-            ), activity AS (
-                SELECT id,deal_id,stage,
-                    lag(stage) OVER (PARTITION BY deal_id ORDER BY id) AS previous_stage
-                FROM crm_deal_activity
-            ), latest_stage AS (
-                SELECT deal_id,stage,max(id) AS activity_id
-                FROM activity WHERE stage IS NOT previous_stage GROUP BY deal_id,stage
-            )
-                SELECT d.id,d.clientId,d.amount,d.stage,
-                    coalesce(a.manager_id, CASE WHEN d.stage='offer_sent' THEN d.offer_author END) AS managerId
-                FROM current_deals d
-                LEFT JOIN latest_stage s ON s.deal_id=d.id AND s.stage=d.stage
-                LEFT JOIN crm_deal_activity a ON a.id=s.activity_id""")]
+            deals = [dict(row) for row in conn.execute(CURRENT_DEALS)]
             names = [dict(row) for row in conn.execute("""SELECT id,COALESCE(NULLIF(full_name,''),username) AS name,
                 is_active AND role='user' AS activeManager FROM users ORDER BY name,id""")]
         by_manager = {}
@@ -256,38 +252,44 @@ class CrmPipelineRepository:
         if kind == "callbacks":
             return row["kind"] == "call" and bool(row["dueAt"])
         if kind == "refusals":
-            return row["outcome"] in ("refused", "lost")
+            return row["outcome"] in ("refused", "lost") and row["isTransition"]
         if kind == "deals":
             return row["dealId"] is not None
         if kind == "promised":
             return bool(row["promisedOffer"])
-        if kind in ("overdue", "completed", "won"):
+        if kind == "won":
+            return row["outcome"] == "won" and row["isTransition"]
+        if kind in ("overdue", "completed"):
             return row["outcome"] == kind
         return row["kind"] == kind
 
     @staticmethod
     def _activity(conn, lower, upper, now):
-        entries = conn.execute("""WITH activity AS (
+        entries = conn.execute(f"""WITH {DEAL_HISTORY}, activity AS (
             SELECT 'call' AS kind,e.id,e.crm_client_id AS clientId,e.author_user_id AS managerId,
                 e.created_at AS at,r.outcome,r.reason,r.comment,r.callback_at AS dueAt,r.promised_offer AS promisedOffer,
-                NULL AS dealId,NULL AS title,0 AS amount
+                NULL AS dealId,NULL AS title,0 AS amount,1 AS isTransition
             FROM crm_call_results r JOIN crm_events e ON e.id=r.event_id WHERE e.created_at>=? AND e.created_at<?
             UNION ALL
-            SELECT 'deal',h.id,d.client_id,h.manager_id,h.at,h.stage,h.reason,h.comment,NULL,0,d.id,d.title,h.amount
-            FROM crm_deal_activity h JOIN crm_deals d ON d.id=h.deal_id WHERE h.at>=? AND h.at<?
+            SELECT 'deal',h.id,d.client_id,h.manager_id,h.at,
+                CASE WHEN h.stage='offer_notice' THEN 'offer_sent' ELSE h.stage END,
+                h.reason,h.comment,NULL,0,d.id,d.title,h.amount,coalesce(transitions.is_transition,0)
+            FROM crm_deal_activity h JOIN crm_deals d ON d.id=h.deal_id
+            LEFT JOIN deal_history transitions ON transitions.id=h.id WHERE h.at>=? AND h.at<?
             UNION ALL
             SELECT 'offer',o.id,d.client_id,COALESCE(o.created_by_user_id,h.manager_id),o.sent_at,
-                'offer_sent','',COALESCE(o.notes,''),NULL,0,d.id,d.title,d.amount
+                'offer_sent','',COALESCE(o.notes,''),NULL,0,d.id,d.title,d.amount,0
             FROM crm_deals d JOIN commercial_offers o ON o.id=d.offer_id
             JOIN crm_deal_activity h ON h.id=(SELECT min(id) FROM crm_deal_activity WHERE deal_id=d.id)
             WHERE o.sent_at>=? AND o.sent_at<? AND NOT EXISTS (
-                SELECT 1 FROM crm_deal_activity sent WHERE sent.deal_id=d.id AND sent.stage='offer_sent' AND sent.at=o.sent_at
+                SELECT 1 FROM crm_deal_activity sent WHERE sent.deal_id=d.id
+                    AND sent.stage IN ('offer_sent','offer_notice') AND sent.at=o.sent_at
             )
             UNION ALL
             SELECT 'task',r.id,r.crm_client_id,r.owner_user_id,
                 CASE WHEN r.status='completed' THEN r.completed_at ELSE r.due_at END,
                 CASE WHEN r.status='active' AND r.due_at<? THEN 'overdue' ELSE r.status END,
-                '','',r.due_at,0,NULL,NULL,0
+                '','',r.due_at,0,NULL,NULL,0,1
             FROM crm_reminders r WHERE
                 (r.status='active' AND ((r.due_at>=? AND r.due_at<?) OR r.due_at<? OR (r.created_at>=? AND r.created_at<?))) OR
                 (r.status='completed' AND r.completed_at>=? AND r.completed_at<?)
@@ -303,17 +305,17 @@ class CrmPipelineRepository:
         conversations = [row for row in calls if row["outcome"] in ("reached", "refused")]
         contacts = {row["clientId"] for row in conversations}
         tasks = [row for row in items if row["kind"] == "task"]
-        won = {row["dealId"]: row for row in items if row["kind"] == "deal" and row["outcome"] == "won"}
+        won = {row["dealId"]: row for row in items if CrmPipelineRepository._matches(row, "won")}
         new_deals = {row["dealId"] for row in items if row["dealId"] is not None}
         converted = contacts & {deal["clientId"] for deal in won.values()}
         return {
             "assigned": assigned, "attempts": len(calls), "conversations": len(conversations), "contacts": len(contacts),
             "callbacks": sum(bool(row["dueAt"]) for row in calls),
             "promisedOffers": sum(bool(row["promisedOffer"]) for row in calls),
-            "refusals": sum(row["outcome"] in ("refused", "lost") for row in items),
+            "refusals": sum(CrmPipelineRepository._matches(row, "refusals") for row in items),
             "tasks": len(tasks), "completed": sum(row["outcome"] == "completed" for row in tasks),
             "overdue": sum(row["outcome"] == "overdue" for row in tasks),
             "deals": len(new_deals), "won": len(won), "wonAmount": sum(row["amount"] for row in won.values()),
             "conversion": round(100 * len(converted) / len(contacts), 1) if contacts else None,
-            "stages": {stage: sum(deal["stage"] == stage for deal in deals) for stage in STAGES},
+            "stages": {stage: sum(deal["current_stage"] == stage for deal in deals) for stage in STAGES},
         }
