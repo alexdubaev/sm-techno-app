@@ -1,6 +1,7 @@
 'use client';
 
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react';
+import { appUserRoleLabels } from '@/lib/types';
 import type { SettingsUser } from './users-settings';
 import styles from './users.module.css';
 
@@ -26,6 +27,7 @@ export function UserList({
   onRefresh,
   busy,
   hideCreate = false,
+  readOnly = false,
 }: {
   users: SettingsUser[];
   selectedId: number | null;
@@ -36,6 +38,7 @@ export function UserList({
   onRefresh: () => void;
   busy: boolean;
   hideCreate?: boolean;
+  readOnly?: boolean;
 }) {
   const search = query.trim().toLocaleLowerCase('ru');
   const filtered = users.filter((user) =>
@@ -94,7 +97,7 @@ export function UserList({
             key={user.id}
             type="button"
             className={`${styles.user} ${selectedId === user.id ? styles.selected : ''}`}
-            aria-label={`${user.fullName || user.username} ${user.username}, ${user.role === 'admin' ? 'Администратор' : 'Пользователь'}, ${user.isActive ? 'Активен' : 'Отключён'}, ${user.onecUsername && user.hasOnecPassword ? '1С настроена' : '1С не настроена'}`}
+            aria-label={`${user.fullName || user.username} ${user.username}, ${appUserRoleLabels[user.role]}, ${user.isActive ? 'Активен' : 'Отключён'}${readOnly ? '' : user.onecUsername && user.hasOnecPassword ? ', 1С настроена' : ', 1С не настроена'}`}
             aria-pressed={selectedId === user.id}
             disabled={busy}
             onClick={() => onSelect(user)}
@@ -107,18 +110,18 @@ export function UserList({
               <small>{user.username}</small>
               <span className={styles.badges}>
                 <span className={styles.badge}>
-                  {user.role === 'admin' ? 'Администратор' : 'Пользователь'}
+                  {appUserRoleLabels[user.role]}
                 </span>
                 <span
                   className={`${styles.badge} ${user.isActive ? styles.active : styles.inactive}`}
                 >
                   {user.isActive ? 'Активен' : 'Отключён'}
                 </span>
-                <span className={styles.badge}>
+                {!readOnly && <span className={styles.badge}>
                   {user.onecUsername && user.hasOnecPassword
                     ? '1С настроена'
                     : '1С не настроена'}
-                </span>
+                </span>}
               </span>
             </span>
             <ChevronRight size={17} aria-hidden="true" />
@@ -128,7 +131,7 @@ export function UserList({
           <p className={styles.empty}>
             {users.length
               ? 'Ничего не найдено. Измените запрос.'
-              : 'Пользователей пока нет. Создайте первую учётную запись.'}
+              : readOnly ? 'Пользователей пока нет.' : 'Пользователей пока нет. Создайте первую учётную запись.'}
           </p>
         ) : null}
         {busy && !users.length ? (

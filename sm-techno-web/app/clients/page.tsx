@@ -5,6 +5,7 @@ import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode, type SVGProps } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
 import { DocumentExtractionPanel } from '@/components/crm/document-extraction-panel';
 import { populateClientForm,clientFormToReviewedFields } from '@/lib/reviewed-requisites';
@@ -72,6 +73,7 @@ function createEmptyForm(): CreateClientPayload {
 }
 
 export default function ClientsPage() {
+  const { isObserver } = useAuth();
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [form, setForm] = useState<CreateClientPayload>(() => createEmptyForm());
   const [syncFilter, setSyncFilter] = useState<SyncFilter>("all");
@@ -217,14 +219,14 @@ export default function ClientsPage() {
               <MetricChip label="Локальные" value={String(summary.local)} />
               <MetricChip label="Синхр." value={String(summary.synced)} />
               <MetricChip label="Ошибки" value={String(summary.errors)} tone={summary.errors > 0 ? "error" : "default"} />
-              <button
+              {!isObserver && <button
                 type="button"
                 onClick={() => void handleSyncReferences()}
                 disabled={isLoading || isSyncingReferences}
                 className="app-action-button app-action-button--touch"
               >
                 {isSyncingReferences ? "Синхронизация..." : "Синхронизировать с 1С"}
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => void loadClients()}
@@ -240,6 +242,7 @@ export default function ClientsPage() {
         {error ? <Alert tone="error">{error}</Alert> : null}
         {notice ? <Alert tone="success">{notice}</Alert> : null}
         {documentClientId ? <Link className="text-sm font-semibold underline" href={withCompanyNavigation(`/crm?documents=${documentClientId}`)}>Открыть документы клиента</Link> : null}
+        {!isObserver && <>
         <DocumentExtractionPanel purpose="requisites" onConfirmed={(job) => {
           if(job.kind!=='requisites') return;
           setReviewedSource(job);setForm(populateClientForm(createEmptyForm(),job.result?.payload ?? {}));
@@ -486,6 +489,7 @@ export default function ClientsPage() {
             </section>
           </div>
         </form>
+        </>}
 
         <section className="app-work-table overflow-hidden rounded-[10px] border border-[var(--border-color)] bg-white shadow-[0_8px_20px_rgba(7,22,46,0.05)]">
           <div className="app-crm-sheet-header flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] bg-[#FAFBFD] px-3 py-2">
@@ -540,7 +544,7 @@ export default function ClientsPage() {
                 <tbody>
                   {filteredClients.map((client) => {
                     const localClientId = client.crmClientId ?? client.id;
-                    const canRetry = client.source === "local" && client.syncStatus !== "synced";
+                    const canRetry = !isObserver && client.source === "local" && client.syncStatus !== "synced";
                     return (
                       <tr key={`${client.source}:${client.id}`} className="border-t border-[var(--border-color)] text-[10px] text-[var(--text-primary)]">
                         <td className="px-3 py-1.5 align-top">

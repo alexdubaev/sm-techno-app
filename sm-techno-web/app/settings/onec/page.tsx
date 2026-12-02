@@ -14,13 +14,14 @@ import { SettingsAccessDenied } from '../settings-access';
 const testSavedOneCConnection = () => testOneCAccess();
 
 export default function OneCSettingsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver, company } = useAuth();
 
   return (
     <AppShell>
-      {isAdmin ? (
+      {isAdmin || isObserver && (company?.capabilities.onec ?? true) ? (
         <OneCSettings
           loadSettings={fetchSystemSettings}
+          readOnly={isObserver}
           loadOrganizations={fetchOrganizations}
           saveSettings={saveSystemSettings}
           testConnection={testSavedOneCConnection}

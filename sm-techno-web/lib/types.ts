@@ -69,10 +69,18 @@ export type AppMeta = {
   catalogCount: number;
 };
 
+export const appUserRoleLabels = {
+  admin: "Администратор",
+  user: "Пользователь",
+  observer: "Наблюдатель",
+} as const;
+
+export type AppUserRole = keyof typeof appUserRoleLabels;
+
 export type AppUser = {
   id: number;
   username: string;
-  role: "admin" | "user";
+  role: AppUserRole;
   fullName: string;
   onecUsername: string;
   hasOnecPassword: boolean;

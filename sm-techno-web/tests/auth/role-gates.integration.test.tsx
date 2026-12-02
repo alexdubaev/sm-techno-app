@@ -7,6 +7,7 @@ import SettingsPage from "@/app/settings/page";
 import UsersSettingsPage from "@/app/settings/users/page";
 import OneCSettingsPage from "@/app/settings/onec/page";
 import WorkWithPricePage from "@/app/work-with-price/page";
+import { LEGACY_COMPANY_ID } from "@/lib/company-context";
 import { AuthProvider } from "@/components/auth-provider";
 import { saveAuthSessionToStorage } from "@/lib/storage";
 import type { AppUser } from "@/lib/types";
@@ -86,6 +87,42 @@ describe("rendered role gates", () => {
     }
     expect(settingsRequest).not.toHaveBeenCalled();
     expect(usersRequest).not.toHaveBeenCalled();
+  });
+
+  test("observers can open settings and read the company roster without management controls", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const observer = installSession("observer");
+    const member = { ...account("user"), id: 8, username: "test-colleague", fullName: "Тестовый сотрудник" };
+    server.use(
+      ...commonHandlers(observer),
+      http.get("/api/companies", () => HttpResponse.json({
+        isOwner: false,
+        items: [{
+          id: LEGACY_COMPANY_ID,
+          name: "СМ ТЕХНО",
+          isLegacy: true,
+          role: "observer",
+          timezone: "Europe/Moscow",
+          capabilities: { onec: true },
+        }],
+      })),
+      http.get("/api/users", () => HttpResponse.json({ items: [member] })),
+    );
+    const settings = render(<AuthProvider><SettingsPage /></AuthProvider>);
+    expect(await screen.findByRole("link", { name: /Пользователи.*Учетные записи/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Команды iPhone" })).not.toBeInTheDocument();
+    settings.unmount();
+
+    render(<AuthProvider><UsersSettingsPage /></AuthProvider>);
+    expect(await screen.findByText("Тестовый сотрудник")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Тестовый сотрудник/ }));
+    expect(screen.getByRole("heading", { name: "Тестовый сотрудник" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /новый пользователь|показать пароль|удалить пользователя|сохранить изменения/i })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   test("administrators see guarded navigation and load the settings controls", async () => {

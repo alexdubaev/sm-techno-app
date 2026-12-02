@@ -247,7 +247,7 @@ export type AppUserPayload = {
   password: string;
   appPassword: string;
   fullName: string;
-  role: "admin" | "user";
+  role: AppUser["role"];
   onecUsername: string;
   onecPassword: string;
 };
@@ -255,7 +255,7 @@ export type AppUserPayload = {
 export type AppUserUpdatePayload = {
   fullName: string;
   appPassword?: string;
-  role: "admin" | "user";
+  role: AppUser["role"];
   isActive: boolean;
   onecUsername: string;
   onecPassword?: string;

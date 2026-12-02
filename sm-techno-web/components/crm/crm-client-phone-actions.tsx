@@ -18,10 +18,11 @@ type PhoneStatus = (typeof choices)[number][0];
 type PhoneStatuses = Record<string, Exclude<PhoneStatus, 'unmarked'>>;
 const errorMessage = 'Не удалось сохранить отметку. Попробуйте ещё раз.';
 
-export function CrmClientPhoneActions({ clientId, phones, className, onCall }: {
+export function CrmClientPhoneActions({ clientId, phones, className, readOnly = false, onCall }: {
   clientId: number;
   phones: CrmPhone[];
   className: string;
+  readOnly?: boolean;
   onCall?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -30,7 +31,7 @@ export function CrmClientPhoneActions({ clientId, phones, className, onCall }: {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger className={className} title={phones[0].number}>
         <Phone aria-hidden="true" className="size-4 shrink-0" />
-        <span>Позвонить{phones.length > 1 ? ' · ' + phones.length : ''}</span>
+        <span>{readOnly ? 'Телефоны' : 'Позвонить'}{phones.length > 1 ? ' · ' + phones.length : ''}</span>
       </DialogTrigger>
       <DialogContent
         showCloseButton={false}
@@ -40,9 +41,9 @@ export function CrmClientPhoneActions({ clientId, phones, className, onCall }: {
           <DialogTitle className="min-w-0 text-base font-bold">Телефоны клиента</DialogTitle>
           <DialogClose className="h-11 shrink-0 rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold">Закрыть</DialogClose>
         </div>
-        <DialogDescription className="sr-only">Выберите номер для звонка или измените его отметку.</DialogDescription>
+        <DialogDescription className="sr-only">{readOnly ? 'Номера телефонов и их отметки.' : 'Выберите номер для звонка или измените его отметку.'}</DialogDescription>
         {open ? (
-          <CrmPhoneList key={clientId} clientId={clientId} phones={phones} onCall={onCall && (() => {
+          <CrmPhoneList key={clientId} clientId={clientId} phones={phones} readOnly={readOnly} onCall={onCall && (() => {
             setOpen(false);
             onCall();
           })} />
@@ -52,7 +53,8 @@ export function CrmClientPhoneActions({ clientId, phones, className, onCall }: {
   );
 }
 
-function CrmPhoneList({ clientId, phones, onCall }: {
+function CrmPhoneList({ clientId, phones, readOnly, onCall }: {
+  readOnly: boolean;
   clientId: number;
   phones: CrmPhone[];
   onCall?: () => void;
@@ -109,11 +111,12 @@ function CrmPhoneList({ clientId, phones, onCall }: {
               <div className="col-span-2 min-w-0 break-words text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">
                 {phone.name || 'Телефон компании'}
               </div>
-              <a href={phone.href} onClick={onCall} className="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-[#174EA6] underline underline-offset-2">
+              {readOnly ? <span className="min-w-0 [overflow-wrap:anywhere]">{phone.number}</span> : <a href={phone.href} onClick={onCall} className="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-[#174EA6] underline underline-offset-2">
                 <Phone aria-hidden="true" className="size-4 shrink-0" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{phone.number}</span>
-              </a>
-              {statuses ? (
+              </a>}
+              {statuses && readOnly ? <span className={'rounded-lg px-2 py-1 text-xs ' + tone}>{choices.find(([value]) => value === status)?.[1]}</span> : null}
+              {statuses && !readOnly ? (
                 <select
                   aria-label={'Отметка телефона ' + phone.number}
                   value={status}

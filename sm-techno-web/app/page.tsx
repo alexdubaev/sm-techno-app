@@ -4,8 +4,8 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
 
 export default function HomePage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver } = useAuth();
   const router = useRouter();
-  useEffect(() => { router.replace(isAdmin ? '/dashboard' : '/manager'); }, [isAdmin, router]);
+  useEffect(() => { router.replace(isAdmin || isObserver ? '/dashboard' : '/manager'); }, [isAdmin, isObserver, router]);
   return <p>Открываем кабинет…</p>;
 }

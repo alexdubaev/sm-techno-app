@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import ClientsPage from '@/app/clients/page';
 import * as api from '@/lib/api';
 
+vi.mock('@/components/auth-provider', () => ({ useAuth: () => ({ isObserver: false }) }));
 vi.mock('@/components/app-shell',() => ({AppShell:({children}: {children: React.ReactNode}) => <main>{children}</main>}));
 vi.mock('@/lib/api',async (original) => ({...(await original<typeof import('@/lib/api')>()),fetchClients:vi.fn(async () => []),
   fetchDocumentAssistantJobs:vi.fn(),confirmDocumentAssistantJob:vi.fn(),createClient:vi.fn()}));

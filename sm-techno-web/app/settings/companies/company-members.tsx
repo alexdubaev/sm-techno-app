@@ -6,13 +6,15 @@ import { requestJsonWithInit } from '@/lib/api';
 import type { Company, CompanyRole } from '@/lib/company-context';
 import { fieldClass } from './company-fields';
 
-type Account = { userId: number; username: string; fullName: string; role: CompanyRole | null; isOwner: boolean };
+type Account = { userId: number; username: string; fullName: string; role: CompanyRole | null; isOwner: boolean; platformRole?: CompanyRole };
 type Accounts = { items: Account[] };
 
-const roleLabels = { admin: 'Администратор', manager: 'Менеджер' };
+const roleLabels = { admin: 'Администратор', manager: 'Менеджер', observer: 'Наблюдатель' };
 const accountsError = 'Не удалось загрузить список сотрудников.';
 
 export function CompanyMembers({ company, isOwner }: { company: Company; isOwner: boolean }) {
+  const readOnly = company.role === 'observer';
+  const canListCandidates = isOwner && !company.isLegacy && !readOnly;
   const url = `/api/companies/${company.id}`;
   const [members, setMembers] = useState<Account[] | null>(null);
   const [candidates, setCandidates] = useState<Account[]>([]);
@@ -30,7 +32,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
     const getAccounts = (path: string) => requestJsonWithInit<Accounts>(path, { signal: controller.signal }, accountsError);
     void Promise.all([
       getAccounts(`${url}/members`),
-      isOwner && !company.isLegacy ? getAccounts(`${url}/candidates`) : null,
+      canListCandidates ? getAccounts(`${url}/candidates`) : null,
     ]).then(([team, available]) => {
       if (controller.signal.aborted) return;
       setMembers(team.items);
@@ -39,12 +41,12 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : accountsError);
     });
     return () => controller.abort();
-  }, [company.isLegacy, isOwner, revision, url]);
+  }, [canListCandidates, revision, url]);
 
   const findCandidate = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const username = search.trim();
-    if (!username || pending) return;
+    if (readOnly || !username || pending) return;
     setPending(true);
     setError('');
     setNotice('');
@@ -54,10 +56,11 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       const { items } = await requestJsonWithInit<Accounts>(
         `${url}/candidates?${new URLSearchParams({ username })}`, {}, accountsError,
       );
-      setCandidates(items);
+      const available = company.isLegacy ? items.filter((item) => item.platformRole === 'observer') : items;
+      setCandidates(available);
       setExactUsername(username);
-      setCandidateId(items[0] ? String(items[0].userId) : '');
-      if (!items.length) setNotice('Сотрудник с таким логином не найден среди доступных для добавления.');
+      setCandidateId(available[0] ? String(available[0].userId) : '');
+      if (!available.length) setNotice('Сотрудник с таким логином не найден среди доступных для добавления.');
     } catch (error) {
       setError(error instanceof Error ? error.message : accountsError);
     } finally {
@@ -66,6 +69,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
   };
 
   const change = async (userId: number, nextRole: CompanyRole | null, username?: string) => {
+    if (readOnly) return;
     setPending(true);
     setError('');
     setNotice('');
@@ -79,7 +83,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       }, message);
       setNotice(removed ? 'Доступ сотрудника закрыт.' : 'Доступ сотрудника обновлён.');
       setCandidateId('');
-      if (!isOwner) {
+      if (!canListCandidates) {
         setCandidates([]);
         setSearch('');
       }
@@ -91,7 +95,9 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
     }
   };
 
-  const visibleCandidates = isOwner && search.trim()
+  const selectedCandidate = candidates.find(({ userId }) => String(userId) === candidateId);
+  const isObserverCandidate = selectedCandidate?.platformRole === 'observer';
+  const visibleCandidates = canListCandidates && search.trim()
     ? candidates.filter(({ fullName, username }) =>
       `${fullName} ${username}`.toLowerCase().includes(search.trim().toLowerCase()))
     : candidates;
@@ -106,7 +112,8 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       {members && members.length > 0 && (
         <ul className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)]">
           {members.map((member) => {
-            const canEdit = !company.isLegacy && !member.isOwner && (isOwner || member.role === 'manager');
+            const canRevoke = !readOnly && !member.isOwner && (member.role === 'observer' || !company.isLegacy && (isOwner || member.role === 'manager'));
+            const canChangeRole = canRevoke && isOwner && member.role !== 'observer';
             return (
               <li key={member.userId} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1 break-words">
@@ -114,7 +121,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                   {member.fullName && <p className="text-sm text-[var(--text-secondary)]">{member.username}</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {canEdit && isOwner ? (
+                  {canChangeRole ? (
                     <select className={`${fieldClass} w-auto`} value={member.role ?? ''} disabled={pending}
                       aria-label={`Роль: ${member.username}`}
                       onChange={(event) => void change(member.userId, event.target.value as CompanyRole)}>
@@ -122,7 +129,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                       <option value="admin">Администратор</option>
                     </select>
                   ) : <span className="text-sm">{member.isOwner ? 'Владелец' : member.role && roleLabels[member.role]}</span>}
-                  {canEdit && (
+                  {canRevoke && (
                     <button className="app-action-button app-action-button--secondary min-h-11" type="button" disabled={pending}
                       aria-label={`Закрыть доступ: ${member.username}`}
                       onClick={() => {
@@ -137,10 +144,10 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
           })}
         </ul>
       )}
-      {!company.isLegacy && (
+      {!readOnly && (
         <div className="space-y-3">
-          <h3 className="text-base font-semibold">Добавить сотрудника</h3>
-          {isOwner ? (
+          <h3 className="text-base font-semibold">{company.isLegacy ? 'Добавить наблюдателя' : 'Добавить сотрудника'}</h3>
+          {canListCandidates ? (
             <label className="grid gap-1 text-sm">
               Имя или логин
               <input className={fieldClass} value={search} disabled={pending}
@@ -158,12 +165,15 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
               </button>
             </form>
           )}
-          {isOwner && visibleCandidates.length === 0 && members !== null && <p className="text-sm text-[var(--text-secondary)]">Сотрудники для добавления не найдены.</p>}
+          {canListCandidates && visibleCandidates.length === 0 && members !== null && <p className="text-sm text-[var(--text-secondary)]">Сотрудники для добавления не найдены.</p>}
           {visibleCandidates.length > 0 && (
             <form className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end lg:flex lg:items-end"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (candidateId && !pending) void change(Number(candidateId), isOwner ? role : 'manager', isOwner ? undefined : exactUsername);
+                if (selectedCandidate && !pending) {
+                  const nextRole = isObserverCandidate ? 'observer' : canListCandidates ? role : 'manager';
+                  void change(selectedCandidate.userId, nextRole, canListCandidates ? undefined : exactUsername);
+                }
               }}>
               <label className="grid min-w-0 flex-1 gap-1 text-sm">
                 Сотрудник
@@ -174,7 +184,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                   ))}
                 </select>
               </label>
-              {isOwner && (
+              {canListCandidates && !isObserverCandidate && (
                 <label className="grid gap-1 text-sm">
                   Роль
                   <select className={fieldClass} value={role} disabled={pending} onChange={(event) => setRole(event.target.value as CompanyRole)}>
@@ -184,7 +194,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                 </label>
               )}
               <button className="app-action-button min-h-11" type="submit" disabled={!candidateId || pending}>
-                {isOwner ? 'Добавить сотрудника' : 'Добавить менеджера'}
+                {isObserverCandidate || company.isLegacy ? 'Добавить наблюдателя' : isOwner ? 'Добавить сотрудника' : 'Добавить менеджера'}
               </button>
             </form>
           )}

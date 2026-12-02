@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import Image from 'next/image';
 import {
@@ -43,6 +43,8 @@ import {
 type AuthContextValue = {
   user: AppUser;
   isAdmin: boolean;
+  isObserver: boolean;
+  canViewAdminData?: boolean;
   company: Company | null;
   companyId: string | null;
   companies: Company[];
@@ -346,9 +348,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const isAdmin = company.role === 'admin';
+  const isObserver = company.role === 'observer';
   const value: AuthContextValue = {
-    user: { ...session.user, role: isAdmin ? 'admin' : 'user' },
+    user: { ...session.user, role: company.role === 'manager' ? 'user' : company.role },
     isAdmin,
+    isObserver,
+    canViewAdminData: isAdmin || isObserver,
     company,
     companyId: company.id,
     companies: access?.items ?? [],
@@ -359,7 +364,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshUser,
   };
 
-  return <AuthContext.Provider key={`${session.user.id}:${company.id}`} value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider key={`${session.user.id}:${company.id}:${company.role}`} value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

@@ -29,7 +29,7 @@ function isStoredAuthSession(value: unknown): value is StoredAuthSession {
     && Number.isFinite(user.id)
     && typeof user.username === "string"
     && user.username.trim().length > 0
-    && (user.role === "admin" || user.role === "user")
+    && (user.role === "admin" || user.role === "user" || user.role === "observer")
     && typeof user.fullName === "string"
     && typeof user.isActive === "boolean"
   );

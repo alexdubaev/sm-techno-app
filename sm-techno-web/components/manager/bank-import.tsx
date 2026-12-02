@@ -4,6 +4,7 @@ import { getActiveCompanyId, LEGACY_COMPANY_ID } from '@/lib/company-context';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import {
   ApiRequestError,
+  fetchBankUpload,
   fetchBankUploads,
   refreshBankUpload,
   uploadBankStatement,
@@ -56,10 +57,12 @@ function readPending(key: string): PendingConfirmation | null {
 
 export function BankImport({
   userId,
+  readOnly = false,
   onClose,
   onChanged,
 }: {
   userId: number;
+  readOnly?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -80,9 +83,9 @@ export function BankImport({
             </button>
           </div>
           <DialogDescription className={styles.muted}>
-            Общий импорт по организации. Подтверждённые оплаты входят в общие продажи. Начисление менеджеру зависит от закрепления на дату поступления и условий месяца.
+            {readOnly ? 'История выписок и поступлений по организации.' : 'Общий импорт по организации. Подтверждённые оплаты входят в общие продажи. Начисление менеджеру зависит от закрепления на дату поступления и условий месяца.'}
           </DialogDescription>
-          <BankImportContent userId={userId} onChanged={onChanged} />
+          <BankImportContent userId={userId} readOnly={readOnly} onChanged={onChanged} />
         </DialogPopup>
       </DialogPortal>
     </Dialog>
@@ -91,16 +94,18 @@ export function BankImport({
 
 export function BankImportContent({
   userId,
+  readOnly = false,
   onChanged,
 }: {
   userId: number;
+  readOnly?: boolean;
   onChanged: () => void;
 }) {
   const companyId = getActiveCompanyId();
   const storageKey = companyId && companyId !== LEGACY_COMPANY_ID
     ? `smtechno-bank-confirm:${userId}:${companyId}`
     : `smtechno-bank-confirm:${userId}`;
-  const [pending, setPending] = useState(() => readPending(storageKey));
+  const [pending, setPending] = useState(() => readOnly ? null : readPending(storageKey));
   const pendingRef = useRef(pending);
   const committingRef = useRef(false);
   const [uploads, setUploads] = useState<BankUpload[]>([]);
@@ -132,9 +137,7 @@ export function BankImportContent({
 
   function acceptDetail(value: BankUploadDetail) {
     setDetail(value);
-    setSelected(
-      value.operations.filter(canSelectBankPayment).map((op) => op.id),
-    );
+    setSelected(readOnly ? [] : value.operations.filter(canSelectBankPayment).map((op) => op.id));
     setPreview(null);
   }
   async function action(work: () => Promise<void>) {
@@ -164,7 +167,7 @@ export function BankImportContent({
   }
   async function upload(event: SubmitEvent) {
     event.preventDefault();
-    if (!file) return;
+    if (readOnly || !file) return;
     await action(async () => {
       acceptDetail(await uploadBankStatement(null, file));
       setUploads((await fetchBankUploads()).items);
@@ -175,7 +178,7 @@ export function BankImportContent({
     });
   }
   async function calculatePreview() {
-    if (!detail) return;
+    if (readOnly || !detail) return;
     const items = detail.operations
       .filter((op) => selected.includes(op.id) && canSelectBankPayment(op))
       .map((op) => ({
@@ -188,7 +191,7 @@ export function BankImportContent({
     });
   }
   async function confirm() {
-    if (committingRef.current) return;
+    if (readOnly || committingRef.current) return;
     const attempt =
       pendingRef.current ??
       (preview && detail
@@ -268,7 +271,7 @@ export function BankImportContent({
           </button>
         </section>
       )}
-      <section className={styles.panel}>
+      {!readOnly && <section className={styles.panel}>
         <h3>Загрузить выписку</h3>
         <p className={styles.muted}>
           XLSX · рублёвый счёт · суммы поступлений полностью с НДС. Файл
@@ -297,7 +300,7 @@ export function BankImportContent({
             </button>
           </div>
         </form>
-      </section>
+      </section>}
       <section className={styles.panel}>
         <div className={styles.heading}>
           <h3>История загрузок</h3>
@@ -319,7 +322,7 @@ export function BankImportContent({
                   disabled={frozen}
                   onClick={() =>
                     void action(async () => {
-                      acceptDetail(await refreshBankUpload(item.id));
+                      acceptDetail(await (readOnly ? fetchBankUpload(item.id) : refreshBankUpload(item.id)));
                       setNotice('');
                     })
                   }
@@ -350,13 +353,13 @@ export function BankImportContent({
             <div className={styles.heading}>
               <h3>{detail.organizationName}</h3>
               <div className={styles.actions}>
-                <button
+                {!readOnly && <button
                   className={styles.button}
                   disabled={frozen}
                   onClick={() => void action(() => refresh(detail.id))}
                 >
                   Обновить проверки
-                </button>
+                </button>}
                 <button
                   className={styles.button}
                   disabled={busy}
@@ -433,7 +436,7 @@ export function BankImportContent({
           </section>
           <div className={styles.actions}>
             <h3>Входящие платежи</h3>
-            <button
+            {!readOnly && <button
               className={styles.button}
               disabled={frozen || detail.status === 'blocked'}
               onClick={() => {
@@ -446,7 +449,7 @@ export function BankImportContent({
               }}
             >
               Выбрать готовые
-            </button>
+            </button>}
           </div>
           <div className={styles.list}>
             {detail.operations.length === 0 && (
@@ -456,6 +459,7 @@ export function BankImportContent({
               <BankOperationCard
                 key={`${op.id}:${op.version}`}
                 operation={op}
+                readOnly={readOnly}
                 disabled={frozen}
                 selected={selected.includes(op.id)}
                 onSelect={(checked) => {
@@ -476,7 +480,7 @@ export function BankImportContent({
               />
             ))}
           </div>
-          {!preview && (
+          {!readOnly && !preview && (
             <div className={styles.actions}>
               <p className={styles.muted}>
                 Выбрано {selectedOps.length} оплат ·{' '}
@@ -499,7 +503,7 @@ export function BankImportContent({
               </button>
             </div>
           )}
-          {preview && (
+          {!readOnly && preview && (
             <section
               className={styles.confirmation}
               aria-label="Изменение продаж и вознаграждения"

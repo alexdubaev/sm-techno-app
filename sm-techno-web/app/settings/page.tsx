@@ -18,7 +18,7 @@ type UserCounts = {
 };
 
 export default function SettingsPage() {
-  const { isAdmin, company } = useAuth();
+  const { isAdmin, isObserver, company } = useAuth();
   const isLegacy = company?.isLegacy ?? true;
 
   return (
@@ -26,14 +26,14 @@ export default function SettingsPage() {
       <SettingsShell title="Настройки" description={isAdmin && isLegacy ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
         <div className="mb-6"><CompanySwitcher /></div>
         <AppearanceSettings />
-        {isLegacy && <StockShortcutsPanel />}
-        {isAdmin && isLegacy && <AdminSettingsLanding />}
+        {isLegacy && !isObserver && <StockShortcutsPanel />}
+        {(isAdmin && isLegacy || isObserver) && <AdminSettingsLanding showOneC={isLegacy} />}
       </SettingsShell>
     </AppShell>
   );
 }
 
-function AdminSettingsLanding() {
+function AdminSettingsLanding({ showOneC }: { showOneC: boolean }) {
   const [counts, setCounts] = useState<UserCounts>({ total: 0, active: 0 });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +78,7 @@ function AdminSettingsLanding() {
         totalUsersCount={counts.total}
         activeUsersCount={counts.active}
         usersHref="/settings/users"
-        onecHref="/settings/onec"
+        onecHref={showOneC ? "/settings/onec" : undefined}
       />
     </>
   );

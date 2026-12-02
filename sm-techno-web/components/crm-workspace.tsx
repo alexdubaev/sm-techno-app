@@ -145,7 +145,7 @@ function CrmWorkspaceEntry() {
 }
 
 function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDocuments: boolean}) {
-  const {user,isAdmin,company,companyId}=useAuth();
+  const {user,isAdmin,isObserver,company,companyId}=useAuth();
   const returnHref = withCompanyNavigation("/crm", companyId ?? undefined);
   const router=useRouter();
   const isMobile=useIsMobile();
@@ -159,21 +159,22 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
   if(!resolved.client && company?.isLegacy === false) return <div className="grid gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><p role="alert">Карточка недоступна.</p></div>;
   if(!resolved.client) return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><ClientDocumentsPanel clientId={clientId} isAdmin={isAdmin} /></div>;
   const client=resolved.client;
-  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,canEditWorkspace:true,canManageReminders:true,canResolveSyncConflicts:true,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined};
+  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined};
   const close=() => router.push(returnHref);
   return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail {...options} initialSection={showDocuments ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog {...options} initialDocumentsOpen={showDocuments} onClose={close} onChanged={() => {}} />}</div>;
 }
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
-  const { user, isAdmin, company } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, company } = useAuth();
   const isMobile = useIsMobile();
+  const canViewAllocation = usesAllocation && canViewAdminData;
   const isAllocationAdmin = usesAllocation && isAdmin;
-  const primaryLabel = usesAllocation ? (isAllocationAdmin ? "Общая база" : "Мои клиенты") : PRIMARY_TAB.name;
+  const primaryLabel = usesAllocation ? (canViewAllocation ? "Общая база" : "Мои клиенты") : PRIMARY_TAB.name;
   const pipelineCompanyId = company && !company.capabilities.onec ? company.id : undefined;
   const [initialWorkspaceCache] = useState(() => readCrmWorkspaceCache(user.id, "primary"));
   const [owners, setOwners] = useState<AppUser[]>([]);
   const [ownerId, setOwnerId] = useState(user.id);
-  const canEditWorkspace = ownerId === user.id;
+  const canEditWorkspace = !isObserver && ownerId === user.id;
   const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
   const [tabs, setTabs] = useState<CrmTab[]>(() => initialWorkspaceCache?.tabs ?? []);
   const [activeTab, setActiveTab] = useState<ActiveTab>("primary");
@@ -235,7 +236,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   // authoritative bypass-cache reads on every activation.
   const workspaceTabsCache = useRef(new Map<string, CrmTab[]>());
   const workspaceTabsGeneration = useRef(new Map<string, number>());
-  const workspaceTabsKey = useCallback((requestOwnerId: number) => `${user.id}:${isAdmin ? "admin" : "user"}:${requestOwnerId}`, [isAdmin, user.id]);
+  const workspaceTabsKey = useCallback((requestOwnerId: number) => `${user.id}:${isObserver ? "observer" : isAdmin ? "admin" : "user"}:${requestOwnerId}`, [isAdmin, isObserver, user.id]);
   const invalidateWorkspaceTabs = useCallback((requestOwnerId: number) => {
     const key = workspaceTabsKey(requestOwnerId);
     workspaceTabsCache.current.delete(key);
@@ -284,19 +285,24 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
   useEffect(() => {
     let active = true;
-    if (!isAdmin) {
+    if (!canViewAdminData) {
       setOwners([user]);
       setOwnerId(user.id);
       return () => { active = false; };
     }
     void fetchUsers()
-      .then((items) => { if (active) setOwners(items); })
+      .then((items) => {
+        if (!active) return;
+        setOwners(isObserver
+          ? [{ ...user, fullName: "Общий список" }, ...items.filter((item) => item.role !== "observer")]
+          : items);
+      })
       .catch((cause) => { if (active) setError(errorMessage(cause, "Не удалось загрузить список сотрудников.")); });
     return () => { active = false; };
-  }, [isAdmin, user]);
+  }, [canViewAdminData, isObserver, user]);
 
   const loadPrimaryArchive = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canViewAdminData) return;
     const id = ++primaryArchiveRequestId.current;
     setIsPrimaryArchiveLoading(true);
     setPrimaryArchiveError(null);
@@ -310,13 +316,13 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     } finally {
       if (id === primaryArchiveRequestId.current) setIsPrimaryArchiveLoading(false);
     }
-  }, [isAdmin]);
+  }, [canViewAdminData]);
 
   useEffect(() => {
-    if (isAdmin && activeTab === "primary") {
+    if (canViewAdminData && activeTab === "primary") {
       void Promise.resolve().then(loadPrimaryArchive);
     }
-  }, [activeTab, isAdmin, loadPrimaryArchive]);
+  }, [activeTab, canViewAdminData, loadPrimaryArchive]);
 
   const refreshReminders = useCallback(async (ownerId: number) => {
     const id = ++reminderRequestId.current;
@@ -342,7 +348,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   }, [ownerId, refreshReminders]);
 
   const refreshAllocationQueue = useCallback(async () => {
-    if (!isAllocationAdmin) return;
+    if (!canViewAllocation) return;
     const id = ++allocationRequestId.current;
     try {
       const queue = await fetchCrmAllocationQueue();
@@ -352,7 +358,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     } catch (cause) {
       if (id === allocationRequestId.current) setAllocationError(errorMessage(cause, "Не удалось обновить закрепления клиентов."));
     }
-  }, [isAllocationAdmin]);
+  }, [canViewAllocation]);
 
   const loadLocalWorkspace = useCallback(async (tab: ActiveTab, { silent = false, lastSyncAt }: { silent?: boolean; lastSyncAt?: string } = {}) => {
     const id = ++requestId.current;
@@ -447,7 +453,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   }, []);
 
   const syncAndReloadWorkspace = useCallback((tab: ActiveTab, { manual = false } = {}) => {
-    if (usesAllocation) return loadLocalWorkspace(tab, { silent: true });
+    if (usesAllocation || isObserver) return loadLocalWorkspace(tab, { silent: true });
     if (!manual && document.visibilityState !== "visible") return Promise.resolve();
     if (!isCurrentWorkspaceView(tab, ownerId)) return Promise.resolve();
     if (!manual && isLocalImportTransition(tab, ownerId)) return Promise.resolve();
@@ -488,10 +494,10 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       if (crmRefreshInFlight.current?.request === request) crmRefreshInFlight.current = null;
     });
     return request;
-  }, [invalidateWorkspaceTabs, isCurrentWorkspaceOwner, isCurrentWorkspaceView, isLocalImportTransition, loadLocalWorkspace, ownerId, refreshActivityTracker, syncCrmBeforeReload, usesAllocation]);
+  }, [invalidateWorkspaceTabs, isCurrentWorkspaceOwner, isCurrentWorkspaceView, isLocalImportTransition, loadLocalWorkspace, ownerId, refreshActivityTracker, syncCrmBeforeReload, usesAllocation, isObserver]);
 
   const checkWorkspaceFreshness = useCallback((tab: ActiveTab) => {
-    if (usesAllocation) return loadLocalWorkspace(tab, { silent: true });
+    if (usesAllocation || isObserver) return loadLocalWorkspace(tab, { silent: true });
     if (isLocalImportTransition(tab, ownerId)) {
       return Promise.resolve();
     }
@@ -525,7 +531,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       if (freshnessInFlight.current?.request === request) freshnessInFlight.current = null;
     });
     return request;
-  }, [isCurrentWorkspaceView, isLocalImportTransition, loadLocalWorkspace, ownerId, syncAndReloadWorkspace, usesAllocation]);
+  }, [isCurrentWorkspaceView, isLocalImportTransition, loadLocalWorkspace, ownerId, syncAndReloadWorkspace, usesAllocation, isObserver]);
 
   useEffect(() => {
     let active = true;
@@ -536,10 +542,10 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     initialLocalLoad.current = { ownerId, tab: activeTab, request };
     void request.then(() => {
       if (localImportGeneration !== null && settleLocalImportTransition(activeTab, ownerId, localImportGeneration, "activation")) return;
-      if (active && !usesAllocation) void checkWorkspaceFreshness(activeTab);
+      if (active && !usesAllocation && !isObserver) void checkWorkspaceFreshness(activeTab);
     });
     return () => { active = false; };
-  }, [activeTab, checkWorkspaceFreshness, loadLocalWorkspace, ownerId, settleLocalImportTransition, usesAllocation]);
+  }, [activeTab, checkWorkspaceFreshness, loadLocalWorkspace, ownerId, settleLocalImportTransition, usesAllocation, isObserver]);
 
   useEffect(() => {
     const refreshVisibleWorkspace = () => {
@@ -554,7 +560,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     };
   }, [activeTab, checkWorkspaceFreshness, usesAllocation]);
 
-  const canFilterOwnership = isAdmin && activeTab === "primary" && (!usesAllocation || Boolean(allocationQueue));
+  const canFilterOwnership = canViewAdminData && activeTab === "primary" && (!usesAllocation || Boolean(allocationQueue));
   const activeOwnershipFilters = canFilterOwnership ? ownershipFilters : undefined;
   const allocationById = useMemo(() => new Map(allocationQueue?.items.map((item) => [item.id, item])), [allocationQueue]);
   const allocationManagers = useMemo(() => {
@@ -568,7 +574,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     const managerId = allocationById.get(id)?.managerId;
     return managerId == null ? [] : [managerId];
   }, [allocationById]);
-  const getManagerIds = isAllocationAdmin && activeTab === "primary" ? getAllocationManagers : undefined;
+  const getManagerIds = canViewAllocation && activeTab === "primary" ? getAllocationManagers : undefined;
   const ownershipFilterOptions = useMemo(() => {
     if (!canFilterOwnership) return undefined;
     if (allocationQueue) return { managers: allocationManagers, locations: getCrmLocationOptions(allocationQueue.locations) };
@@ -1014,15 +1020,15 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     || owners.find((owner) => owner.id === ownerId)?.username
     || `сотрудник #${ownerId}`;
   const syncStatusText = usesAllocation
-    ? isAllocationAdmin && allocationQueue
+    ? canViewAllocation && allocationQueue
       ? `К распределению ${allocationQueue.items.filter((item) => item.managerId === null && !item.released).length}`
       : null
     : formatCrmSyncStatusText(syncStatus, isRefreshing);
-  const isPrimaryArchiveView = isAdmin && activeTab === "primary" && primaryArchiveMode === "archive";
+  const isPrimaryArchiveView = canViewAdminData && activeTab === "primary" && primaryArchiveMode === "archive";
   const primaryActiveCount = primaryArchive?.activeCount ?? clients.length;
   const primaryArchivedCount = primaryArchive?.archivedCount ?? 0;
-  const displayTabs = isAllocationAdmin ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
-  const isAllocationPrimary = isAllocationAdmin && activeTab === "primary";
+  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
+  const isAllocationPrimary = canViewAllocation && activeTab === "primary";
   const shownClients = isAllocationPrimary ? visibleClients.slice(0, primaryPageSize) : visibleClients;
   const showMore = isAllocationPrimary && visibleClients.length > primaryPageSize ? () => setPrimaryPageSize((size) => size + 50) : undefined;
   const allocationOwnership = ({ id }: CrmWorkspaceClient) => {
@@ -1058,7 +1064,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           renderCardExtras={isAllocationPrimary ? (client) => allocationById.has(client.id) ? (
             <div className="mt-3 border-t border-[var(--border-color)] pt-2">
               <p className="break-words text-xs text-[var(--text-secondary)]">{allocationOwnership(client)}</p>
-              {renderAllocation(client)}
+              {isAllocationAdmin && renderAllocation(client)}
             </div>
           ) : null : undefined}
           allocationReady={Boolean(allocationQueue)}
@@ -1068,6 +1074,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           isAdding={isAdding}
           importantReminders={importantReminders}
           isAdmin={isAdmin}
+          readOnly={isObserver}
           isExporting={isExporting}
           isLoading={isLoading}
           isLoadingReminders={reminderState?.ownerId !== ownerId && reminderError?.ownerId !== ownerId}
@@ -1142,7 +1149,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Клиенты, личные вкладки и быстрые действия менеджера.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin ? <label className="flex h-10 items-center gap-2 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[11px] font-semibold text-[var(--text-secondary)]"><span>CRM сотрудника</span><select value={ownerId} onChange={(event) => chooseOwner(Number(event.target.value))} className="min-w-28 bg-transparent text-[12px] font-semibold text-[var(--text-primary)] outline-none">{owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.fullName || owner.username}</option>)}</select></label> : null}
+          {canViewAdminData ? <label className="flex h-10 items-center gap-2 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[11px] font-semibold text-[var(--text-secondary)]"><span>CRM сотрудника</span><select value={ownerId} onChange={(event) => chooseOwner(Number(event.target.value))} className="min-w-28 bg-transparent text-[12px] font-semibold text-[var(--text-primary)] outline-none">{owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.fullName || owner.username}</option>)}</select></label> : null}
           {!isPrimaryArchiveView ? <details className="relative">
             <summary className="flex h-10 cursor-pointer list-none items-center rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD]">{isExporting ? "Выгружаем…" : "Выгрузить Excel"}</summary>
             <div className="absolute right-0 z-20 mt-1 grid w-52 gap-1 rounded-[12px] border border-[var(--border-color)] bg-white p-2 shadow-[0_12px_28px_rgba(7,22,46,0.16)]">
@@ -1173,12 +1180,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           {canEditWorkspace ? <button type="button" onClick={() => openTabEditor("new")} className="mb-1 h-8 shrink-0 rounded-[8px] border border-dashed border-[var(--border-color)] px-2.5 text-[11px] font-semibold text-[var(--brand-dark)] hover:bg-[#F6F8FB]">+ Новая вкладка</button> : null}
         </nav>
         {!usesAllocation ? <p className="px-2 pt-2 text-[10px] leading-4 text-[var(--text-secondary)]">«Клиенты 1С» и «В работе» — постоянные вкладки. Новые клиенты автоматически попадают в «В работе».</p> : null}
-        {isAdmin && activeTab === "primary" ? <PrimaryArchiveSwitch activeCount={primaryActiveCount} archivedCount={primaryArchivedCount} mode={primaryArchiveMode} disabled={isPrimaryArchiveLoading} onChange={setPrimaryArchiveMode} /> : null}
+        {canViewAdminData && activeTab === "primary" ? <PrimaryArchiveSwitch activeCount={primaryActiveCount} archivedCount={primaryArchivedCount} mode={primaryArchiveMode} disabled={isPrimaryArchiveLoading} onChange={setPrimaryArchiveMode} /> : null}
         <div className="mt-2 min-w-0">
           <div className="app-surface rounded-[20px] border border-[var(--border-color)] bg-white/90 p-3 shadow-[0_10px_24px_rgba(7,22,46,0.04)] sm:p-4">
             {isPrimaryArchiveView ? <>
               {primaryArchiveError ? <Message tone="error">{primaryArchiveError}</Message> : null}
-              {isPrimaryArchiveLoading && !primaryArchive ? <LoadingRows /> : <PrimaryArchiveList clients={primaryArchive?.items ?? []} onOpenClient={setSelectedArchivedClient} />}
+              {isPrimaryArchiveLoading && !primaryArchive ? <LoadingRows /> : <PrimaryArchiveList canRestore={isAdmin} clients={primaryArchive?.items ?? []} onOpenClient={setSelectedArchivedClient} />}
             </> : <>
             <div className="flex flex-col gap-2 md:flex-row">
               <label className="min-w-0 flex-1">
@@ -1200,11 +1207,11 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
                 <CrmOwnershipFilterFields values={ownershipFilters} options={ownershipFilterOptions} onChange={applyOwnershipFilters} disabled={isLoading} />
               </div>
             ) : null}
-            {!isManualOrderAvailable ? <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-[#F6F8FB] px-3 py-2 text-[11px] text-[var(--text-secondary)]"><span>Перемещение доступно только без поиска и фильтров в режиме «Ручной порядок».</span>{sortMode !== "manual" ? <button type="button" onClick={resetListControls} className="font-semibold text-[var(--brand-dark)] underline underline-offset-2">Вернуться к «Ручному порядку»</button> : null}</div> : null}
-            {error ? <><Message tone="error">{error}</Message>{error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
+            {!isObserver && !isManualOrderAvailable ? <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-[#F6F8FB] px-3 py-2 text-[11px] text-[var(--text-secondary)]"><span>Перемещение доступно только без поиска и фильтров в режиме «Ручной порядок».</span>{sortMode !== "manual" ? <button type="button" onClick={resetListControls} className="font-semibold text-[var(--brand-dark)] underline underline-offset-2">Вернуться к «Ручному порядку»</button> : null}</div> : null}
+            {error ? <><Message tone="error">{error}</Message>{!isObserver && error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
             {notice ? <Message tone="success">{notice}</Message> : null}
             {isAllocationPrimary && allocationError ? <Message tone="error">{allocationError}</Message> : null}
-            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
+            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList readOnly={isObserver} usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary && isAllocationAdmin ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
             {showMore ? <button type="button" className="mt-3 min-h-11 rounded-xl border border-[var(--border-color)] px-4 text-sm font-semibold" onClick={showMore}>Показать ещё</button> : null}
             </>}
           </div>
@@ -1224,8 +1231,8 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
         </Dialog>
       ) : null}
       <AlertDialog open={tabPendingDelete !== null} onOpenChange={(open) => { if (!open) setTabPendingDelete(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить вкладку</AlertDialogTitle><AlertDialogDescription>Карточки и история из вкладки «{tabPendingDelete?.name}» сохранятся. Выберите личную вкладку для переноса; по умолчанию выбрана «В работе».</AlertDialogDescription></AlertDialogHeader><label className="grid gap-1 text-[12px] font-medium"><span>Перенести карточки в</span><select value={replacementTabId ?? ""} onChange={(event) => setReplacementTabId(Number(event.target.value))} className="h-10 rounded-[9px] border border-[var(--border-color)] bg-white px-2">{tabs.filter((tab) => tab.id !== tabPendingDelete?.id).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select></label><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={() => void removeTab()} disabled={isSavingTab || replacementTabId === null}>{isSavingTab ? "Удаляем…" : "Удалить вкладку"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-      {selectedClient ? <ClientDetailDialog client={selectedClient} ownerId={ownerId} activeTab={activeTab} ownerName={ownerName} isAdmin={isAdmin} canEditWorkspace={canEditWorkspace} canManageReminders={canEditWorkspace} canResolveSyncConflicts={isAdmin || canEditWorkspace} pipelineCompanyId={pipelineCompanyId} onChanged={refreshAfterDetailChange} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedClient(null)} /> : null}
-      {selectedArchivedClient && !isMobile ? <ClientDetailDialog client={selectedArchivedClient} ownerId={ownerId} activeTab="primary" ownerName={ownerName} isAdmin={isAdmin} canEditWorkspace={false} canManageReminders={false} canResolveSyncConflicts={false} primaryArchiveMode onChanged={() => undefined} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedArchivedClient(null)} /> : null}
+      {selectedClient ? <ClientDetailDialog client={selectedClient} ownerId={ownerId} activeTab={activeTab} ownerName={ownerName} isAdmin={isAdmin} readOnly={isObserver} canEditWorkspace={canEditWorkspace} canManageReminders={canEditWorkspace} canResolveSyncConflicts={isAdmin || canEditWorkspace} pipelineCompanyId={pipelineCompanyId} onChanged={refreshAfterDetailChange} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedClient(null)} /> : null}
+      {selectedArchivedClient && !isMobile ? <ClientDetailDialog client={selectedArchivedClient} ownerId={ownerId} activeTab="primary" ownerName={ownerName} isAdmin={isAdmin} readOnly={isObserver} canEditWorkspace={false} canManageReminders={false} canResolveSyncConflicts={false} primaryArchiveMode onChanged={() => undefined} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedArchivedClient(null)} /> : null}
       </div>
       {isAllocationAdmin ? <CrmAllocationDialogs action={allocationAction} queue={allocationQueue} onClose={() => setAllocationAction(null)} onChanged={refreshAfterAllocation} finalFocus={isMobile ? mobileAllocationTrigger : desktopAllocationTrigger} /> : null}
     </section>
@@ -1239,16 +1246,16 @@ function PrimaryArchiveSwitch({ activeCount, archivedCount, mode, disabled, onCh
   </fieldset>;
 }
 
-function PrimaryArchiveList({ clients, onOpenClient }: { clients: CrmPrimaryArchiveClient[]; onOpenClient: (client: CrmPrimaryArchiveClient) => void }) {
+function PrimaryArchiveList({ canRestore, clients, onOpenClient }: { canRestore: boolean; clients: CrmPrimaryArchiveClient[]; onOpenClient: (client: CrmPrimaryArchiveClient) => void }) {
   if (!clients.length) return <div className="py-12 text-center"><p className="text-[14px] font-semibold">Архив пуст</p><p className="mt-1 text-[12px] text-[var(--text-secondary)]">Архивированные клиенты появятся здесь.</p></div>;
   return <>
     <div className="hidden overflow-x-auto lg:block">
       <Table unstyled className="min-w-[1120px] table-fixed border-separate border-spacing-0">
         <thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]"><th className="w-[22%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[11%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">ИНН</th><th className="w-[12%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Город</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Дата архивации</th><th className="w-[15%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Архивировал</th><th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Причина</th><th className="w-[12%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead>
-        <tbody>{clients.map((client) => <tr key={client.id} className="text-[10px] text-[var(--text-primary)]"><td className="border-t border-[var(--border-color)] px-3 py-2 font-semibold [overflow-wrap:anywhere]">{client.documentName || client.fullName || client.name}</td><td className="border-t border-[var(--border-color)] px-3 py-2 tabular-nums">{client.inn || "—"}</td><td className="border-t border-[var(--border-color)] px-3 py-2">{client.city || "—"}</td><td className="border-t border-[var(--border-color)] px-3 py-2"><time dateTime={client.archivedAt}>{formatDate(client.archivedAt)}</time></td><td className="border-t border-[var(--border-color)] px-3 py-2 [overflow-wrap:anywhere]">{client.archivedByFullName || "Неизвестно"}</td><td className="border-t border-[var(--border-color)] px-3 py-2 [overflow-wrap:anywhere]">{client.archiveReason || "Без причины"}</td><td className="border-t border-[var(--border-color)] px-3 py-2"><div className="flex flex-wrap gap-1"><button data-app-action="secondary" type="button" aria-label="Открыть" onClick={() => onOpenClient(client)} className="h-8 rounded-[8px] border border-[var(--border-color)] bg-white px-2 font-semibold hover:bg-[#F6F8FB]">Открыть</button><button data-app-action="primary" type="button" aria-label="Восстановить" onClick={() => onOpenClient(client)} className="h-8 rounded-[8px] bg-[var(--brand-yellow)] px-2 font-semibold text-[var(--brand-dark)]">Восстановить</button></div></td></tr>)}</tbody>
+        <tbody>{clients.map((client) => <tr key={client.id} className="text-[10px] text-[var(--text-primary)]"><td className="border-t border-[var(--border-color)] px-3 py-2 font-semibold [overflow-wrap:anywhere]">{client.documentName || client.fullName || client.name}</td><td className="border-t border-[var(--border-color)] px-3 py-2 tabular-nums">{client.inn || "—"}</td><td className="border-t border-[var(--border-color)] px-3 py-2">{client.city || "—"}</td><td className="border-t border-[var(--border-color)] px-3 py-2"><time dateTime={client.archivedAt}>{formatDate(client.archivedAt)}</time></td><td className="border-t border-[var(--border-color)] px-3 py-2 [overflow-wrap:anywhere]">{client.archivedByFullName || "Неизвестно"}</td><td className="border-t border-[var(--border-color)] px-3 py-2 [overflow-wrap:anywhere]">{client.archiveReason || "Без причины"}</td><td className="border-t border-[var(--border-color)] px-3 py-2"><div className="flex flex-wrap gap-1"><button data-app-action="secondary" type="button" aria-label="Открыть" onClick={() => onOpenClient(client)} className="h-8 rounded-[8px] border border-[var(--border-color)] bg-white px-2 font-semibold hover:bg-[#F6F8FB]">Открыть</button>{canRestore && <button data-app-action="primary" type="button" aria-label="Восстановить" onClick={() => onOpenClient(client)} className="h-8 rounded-[8px] bg-[var(--brand-yellow)] px-2 font-semibold text-[var(--brand-dark)]">Восстановить</button>}</div></td></tr>)}</tbody>
       </Table>
     </div>
-    <div className="grid gap-3 lg:hidden">{clients.map((client) => <article key={client.id} className="rounded-[14px] border border-[var(--border-color)] bg-white p-3"><h2 className="text-[13px] font-bold [overflow-wrap:anywhere]">{client.documentName || client.fullName || client.name}</h2><p className="mt-1 text-[11px] text-[var(--text-secondary)]">{client.city || "Город не указан"} · ИНН {client.inn || "не указан"}</p><dl className="mt-3 grid gap-2 text-[11px]"><div><dt className="font-semibold text-[var(--text-secondary)]">В архиве с</dt><dd>{formatDate(client.archivedAt)}</dd></div><div><dt className="font-semibold text-[var(--text-secondary)]">Архивировал</dt><dd>{client.archivedByFullName || "Неизвестно"}</dd></div><div><dt className="font-semibold text-[var(--text-secondary)]">Причина</dt><dd className="[overflow-wrap:anywhere]">{client.archiveReason || "Без причины"}</dd></div></dl><div className="mt-3 flex gap-2"><button type="button" onClick={() => onOpenClient(client)} className="h-9 rounded-[9px] border border-[var(--border-color)] px-3 text-[11px] font-semibold">Открыть</button><button data-app-action="primary" type="button" onClick={() => onOpenClient(client)} className="h-9 rounded-[9px] bg-[var(--brand-yellow)] px-3 text-[11px] font-semibold text-[var(--brand-dark)]">Восстановить</button></div></article>)}</div>
+    <div className="grid gap-3 lg:hidden">{clients.map((client) => <article key={client.id} className="rounded-[14px] border border-[var(--border-color)] bg-white p-3"><h2 className="text-[13px] font-bold [overflow-wrap:anywhere]">{client.documentName || client.fullName || client.name}</h2><p className="mt-1 text-[11px] text-[var(--text-secondary)]">{client.city || "Город не указан"} · ИНН {client.inn || "не указан"}</p><dl className="mt-3 grid gap-2 text-[11px]"><div><dt className="font-semibold text-[var(--text-secondary)]">В архиве с</dt><dd>{formatDate(client.archivedAt)}</dd></div><div><dt className="font-semibold text-[var(--text-secondary)]">Архивировал</dt><dd>{client.archivedByFullName || "Неизвестно"}</dd></div><div><dt className="font-semibold text-[var(--text-secondary)]">Причина</dt><dd className="[overflow-wrap:anywhere]">{client.archiveReason || "Без причины"}</dd></div></dl><div className="mt-3 flex gap-2"><button type="button" onClick={() => onOpenClient(client)} className="h-9 rounded-[9px] border border-[var(--border-color)] px-3 text-[11px] font-semibold">Открыть</button>{canRestore && <button data-app-action="primary" type="button" onClick={() => onOpenClient(client)} className="h-9 rounded-[9px] bg-[var(--brand-yellow)] px-3 text-[11px] font-semibold text-[var(--brand-dark)]">Восстановить</button>}</div></article>)}</div>
   </>;
 }
 
@@ -1256,7 +1263,7 @@ function TabButton({ active, label, onClick }: { active: boolean; label: string;
   return <button type="button" onClick={onClick} aria-current={active ? "page" : undefined} className={`relative -mb-px h-9 shrink-0 rounded-t-[10px] border border-b-0 px-3 text-left text-[11px] font-bold transition ${active ? "z-10 border-t-[3px] border-[var(--border-color)] border-t-[var(--brand-yellow)] bg-white text-[var(--text-primary)]" : "border-[#D8E0EA] bg-[#E9EEF5] text-[#526174] hover:bg-[#F6F8FB]"}`}>{label}</button>;
 }
 
-function ClientList({ usesAllocation, activeTab, clients, tabs, canEditWorkspace, manualOrderEnabled, onColor, onReorder, onMove, onOpenAssignment, onOpenClient, renderAllocation, ownership }: { usesAllocation: boolean; activeTab: ActiveTab; clients: CrmWorkspaceClient[]; tabs: CrmTab[]; canEditWorkspace: boolean; manualOrderEnabled: boolean; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onReorder: (clientId: number, insertionIndex: number) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void; renderAllocation?: (client: CrmWorkspaceClient) => ReactNode; ownership?: (client: CrmWorkspaceClient) => string | undefined }) {
+function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canEditWorkspace, manualOrderEnabled, onColor, onReorder, onMove, onOpenAssignment, onOpenClient, renderAllocation, ownership }: { readOnly: boolean; usesAllocation: boolean; activeTab: ActiveTab; clients: CrmWorkspaceClient[]; tabs: CrmTab[]; canEditWorkspace: boolean; manualOrderEnabled: boolean; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onReorder: (clientId: number, insertionIndex: number) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void; renderAllocation?: (client: CrmWorkspaceClient) => ReactNode; ownership?: (client: CrmWorkspaceClient) => string | undefined }) {
   const [drag, setDrag] = useState<{ clientId: number; insertionIndex: number } | null>(null);
   const startDrag = (clientId: number) => setDrag({ clientId, insertionIndex: clients.findIndex((client) => client.id === clientId) });
   const cancelDrag = () => setDrag(null);
@@ -1297,8 +1304,8 @@ function ClientList({ usesAllocation, activeTab, clients, tabs, canEditWorkspace
   if (!clients.length) return <div className="py-12 text-center"><p className="text-[14px] font-semibold">Клиентов пока нет</p><p className="mt-1 text-[12px] text-[var(--text-secondary)]">Добавьте локального клиента или выберите компанию из «Клиенты 1С».</p></div>;
   return <>
     {manualOrderEnabled ? <p id="crm-manual-order-help" className="sr-only" aria-live="polite">{drag ? "Перемещение активно. Стрелки меняют позицию, Enter сохраняет, Escape отменяет." : "Для перемещения используйте кнопку у строки."}</p> : null}
-    <div className="mt-2 hidden overflow-x-auto lg:block"><Table unstyled className="min-w-[1180px] table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[21%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[17%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
-    <div className="mt-2 grid gap-2 lg:hidden">{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionMarker /> : null}<ClientCard usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionMarker /> : null}</div>
+    <div className="mt-2 hidden overflow-x-auto lg:block"><Table unstyled className="min-w-[1180px] table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[21%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[17%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
+    <div className="mt-2 grid gap-2 lg:hidden">{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionMarker /> : null}<ClientCard readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionMarker /> : null}</div>
   </>;
 }
 
@@ -1308,13 +1315,13 @@ function InsertionMarker() { return <div aria-hidden="true" className="h-1 round
 function ClientTableRow(props: RowProps) {
   const { client, color } = props;
   const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
-  return <tr data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="text-[10px] text-[var(--text-primary)]">{props.dragControls ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><DragHandle client={client} controls={props.dragControls} /></td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Company client={client} onOpenAssignment={props.onOpenAssignment} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{contactSelection.selected?.position || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Contact contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className={props.usesAllocation ? "block [overflow-wrap:anywhere]" : "block truncate"}>{(props.usesAllocation ? getCrmClientLocation(client) : client.city) || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Status status={client.syncStatus} /></td>{props.activeTab === "primary" ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]">{props.usesAllocation ? props.ownerLabel ?? "Назначен" : <WorkOwnersStatus owners={client.workOwners} variant="desktop" />}</td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Actions {...props} /></td></tr>;
+  return <tr data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="text-[10px] text-[var(--text-primary)]">{props.dragControls ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><DragHandle client={client} controls={props.dragControls} /></td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Company client={client} onOpenAssignment={props.onOpenAssignment} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{contactSelection.selected?.position || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className={props.usesAllocation ? "block [overflow-wrap:anywhere]" : "block truncate"}>{(props.usesAllocation ? getCrmClientLocation(client) : client.city) || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Status status={client.syncStatus} /></td>{props.activeTab === "primary" ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]">{props.usesAllocation ? props.ownerLabel ?? "Назначен" : <WorkOwnersStatus owners={client.workOwners} variant="desktop" />}</td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Actions {...props} /></td></tr>;
 }
 
 function ClientCard(props: RowProps) {
   const { client, color } = props;
   const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
-  return <article data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="rounded-[14px] border border-[var(--border-color)] px-3 py-3"><div className="flex items-start justify-between gap-3">{props.dragControls ? <DragHandle client={client} controls={props.dragControls} /> : null}<Company client={client} onOpenAssignment={props.onOpenAssignment} location={props.usesAllocation ? getCrmClientLocation(client) || "Местоположение не указано" : undefined} /><Status status={client.syncStatus} /></div><div className="mt-2 grid gap-1.5 text-[11px] text-[var(--text-secondary)]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} />{contactSelection.selected?.position ? <span>{contactSelection.selected.position}</span> : null}<Contact contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} />{!props.usesAllocation ? <span>{client.city || "Город не указан"}</span> : null}{props.ownerLabel ?? (props.activeTab === "primary" && !props.usesAllocation ? <WorkOwnersStatus owners={client.workOwners} variant="mobile" /> : null)}</div><div className="mt-3"><Actions {...props} /></div></article>;
+  return <article data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="rounded-[14px] border border-[var(--border-color)] px-3 py-3"><div className="flex items-start justify-between gap-3">{props.dragControls ? <DragHandle client={client} controls={props.dragControls} /> : null}<Company client={client} onOpenAssignment={props.onOpenAssignment} location={props.usesAllocation ? getCrmClientLocation(client) || "Местоположение не указано" : undefined} /><Status status={client.syncStatus} /></div><div className="mt-2 grid gap-1.5 text-[11px] text-[var(--text-secondary)]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} />{contactSelection.selected?.position ? <span>{contactSelection.selected.position}</span> : null}<Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} />{!props.usesAllocation ? <span>{client.city || "Город не указан"}</span> : null}{props.ownerLabel ?? (props.activeTab === "primary" && !props.usesAllocation ? <WorkOwnersStatus owners={client.workOwners} variant="mobile" /> : null)}</div><div className="mt-3"><Actions {...props} /></div></article>;
 }
 
 function useWorkspaceContactSelection(client: CrmWorkspaceClient, usesAllocation: boolean) {
@@ -1330,7 +1337,7 @@ function useWorkspaceContactSelection(client: CrmWorkspaceClient, usesAllocation
 }
 
 type DragControls = { isGrabbed: boolean; onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void; onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void; onPointerUp: () => void; onPointerCancel: () => void; onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void };
-type RowProps = { usesAllocation: boolean; allocation?: ReactNode; ownerLabel?: string; activeTab: ActiveTab; client: CrmWorkspaceClient; color: string | null; tabs: CrmTab[]; canEditWorkspace: boolean; dragControls?: DragControls; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void };
+type RowProps = { readOnly: boolean; usesAllocation: boolean; allocation?: ReactNode; ownerLabel?: string; activeTab: ActiveTab; client: CrmWorkspaceClient; color: string | null; tabs: CrmTab[]; canEditWorkspace: boolean; dragControls?: DragControls; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void };
 
 function DragHandle({ client, controls }: { client: CrmWorkspaceClient; controls: DragControls }) { return <button type="button" aria-label={`Переместить ${client.documentName || client.name}`} aria-pressed={controls.isGrabbed} aria-describedby="crm-manual-order-help" onPointerDown={controls.onPointerDown} onPointerMove={controls.onPointerMove} onPointerUp={controls.onPointerUp} onPointerCancel={controls.onPointerCancel} onKeyDown={controls.onKeyDown} className="flex size-7 touch-none items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-white/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]" title="Переместить">⠿</button>; }
 
@@ -1342,7 +1349,7 @@ function ContactPerson({ client, contacts, selected, onSelect }: { client: CrmWo
   if (contacts.length > 1) return <select aria-label={`Контактное лицо ${client.documentName || client.name}`} value={selected?.key ?? ""} onChange={(event) => onSelect(event.target.value)} className="h-8 w-full min-w-0 rounded-[7px] border border-[var(--border-color)] bg-white/85 px-1.5 text-[10px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]">{contacts.map((contact) => <option key={contact.key} value={contact.key}>{[contact.name, contact.position].filter(Boolean).join(" — ")}</option>)}</select>;
   return <span className={`block [overflow-wrap:anywhere] ${selected ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{selected?.name || "—"}</span>;
 }
-function Contact({ contact, client }: { contact: CrmDisplayContact | null; client?: CrmWorkspaceClient }) {
+function Contact({ readOnly, contact, client }: { readOnly: boolean; contact: CrmDisplayContact | null; client?: CrmWorkspaceClient }) {
   if (client) {
     const phones = getCrmClientPhones(client, contact);
     const email = getCrmClientEmail(client, contact?.email);
@@ -1350,7 +1357,7 @@ function Contact({ contact, client }: { contact: CrmDisplayContact | null; clien
     if (!phones.length && !mailto) return <span className="text-[var(--text-secondary)]">Контакты не указаны</span>;
     return <div className="grid min-w-0 justify-items-start gap-1">
       {phones.length ? <span className="min-w-0 [overflow-wrap:anywhere]">{phones[0].number}</span> : null}
-      <CrmClientPhoneActions clientId={client.id} phones={phones} className="flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-[var(--border-color)] px-2 font-semibold text-[#174EA6]" />
+      <CrmClientPhoneActions clientId={client.id} phones={phones} readOnly={readOnly} className="flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-[var(--border-color)] px-2 font-semibold text-[#174EA6]" />
       {mailto ? <a href={mailto} title={email} className="min-w-0 [overflow-wrap:anywhere] text-[#174EA6] underline underline-offset-2">{email}</a> : null}
     </div>;
   }
@@ -1460,7 +1467,7 @@ function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompa
             <h2 id="crm-client-detail-title" className="mt-1 text-[20px] font-bold tracking-[-0.03em]">{currentClient.documentName || currentClient.fullName || currentClient.name}</h2>
             <p className="mt-1 text-[12px] text-[var(--text-secondary)]">{[pipelineCompanyId ? getCrmClientLocation(currentClient) : currentClient.city, currentClient.inn ? "ИНН " + currentClient.inn : "", currentClient.website].filter(Boolean).join(" · ") || "Реквизиты не указаны"}</p>
             {pipelineCompanyId ? <div className="mt-2 flex flex-wrap items-center gap-2">
-              <CrmClientPhoneActions clientId={currentClient.id} phones={getCrmClientPhones(contactClient, contacts.find((contact) => contact.isPrimary))} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[#174EA6]" />
+              <CrmClientPhoneActions clientId={currentClient.id} readOnly={controllerOptions.readOnly} phones={getCrmClientPhones(contactClient, contacts.find((contact) => contact.isPrimary))} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[#174EA6]" />
               {mailto ? <a href={mailto} className="inline-flex min-h-11 min-w-0 items-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[#174EA6]" title={email}>Написать</a> : null}
             </div> : null}
             <MessengerLinks telegram={currentClient.telegram} maxLink={currentClient.maxLink} className="mt-2" />
@@ -1470,7 +1477,7 @@ function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompa
         {error ? <Message tone="error">{error}</Message> : null}
         {notice ? <Message tone="success">{notice}</Message> : null}
         <div className="mt-4"><button type="button" aria-expanded={documentsOpen} className="min-h-10 rounded-lg border border-[var(--border-color)] px-3 text-sm font-semibold" onClick={() => setDocumentsOpen((open) => !open)}>Документы клиента</button>{documentsOpen ? <div className="mt-3"><ClientDocumentsPanel key={currentClient.id} clientId={currentClient.id} isAdmin={controllerOptions.isAdmin} /></div> : null}</div>
-        <ClientSalesPanel key={currentClient.id} clientId={currentClient.id} isAdmin={controllerOptions.isAdmin} />
+        <ClientSalesPanel key={currentClient.id} clientId={currentClient.id} isAdmin={controllerOptions.isAdmin || !!controllerOptions.readOnly} readOnly={controllerOptions.readOnly} />
         {pipelineCompanyId && <ClientDealsPanel key={`${pipelineCompanyId}:${currentClient.id}`} companyId={pipelineCompanyId} clientId={currentClient.id} editable={canEditWorkspace} />}
         {isLoading ? <div className="mt-5"><LoadingRows /></div> : (
           <div className="mt-5 grid gap-4 lg:grid-cols-3">

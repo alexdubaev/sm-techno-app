@@ -28,7 +28,7 @@ const DOCUMENTS_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function DocumentsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver } = useAuth();
   const [documents, setDocuments] = useState<GeneratedDocument[]>([]);
   const [documentSearch, setDocumentSearch] = useState("");
   const [isLoading, setIsLoading] = useState(true);
@@ -121,9 +121,9 @@ export default function DocumentsPage() {
             <MetricChip label="Договоры" value={String(summary.contracts)} />
             <MetricChip label="Спецификации" value={String(summary.specifications)} />
             <MetricChip label="Предупр." value={String(summary.warnings)} tone={summary.warnings > 0 ? "warning" : "default"} />
-            <Link href="/documents" className="app-action-button app-action-button--touch">
+            {!isObserver && <Link href="/documents" className="app-action-button app-action-button--touch">
               Сформировать
-            </Link>
+            </Link>}
             <button
               type="button"
               onClick={() => void loadDocuments()}

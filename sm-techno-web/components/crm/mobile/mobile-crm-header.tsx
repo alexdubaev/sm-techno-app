@@ -32,6 +32,7 @@ type MobileCrmHeaderProps = {
   usesAllocation?: boolean;
   canEditWorkspace: boolean;
   isAdmin: boolean;
+  readOnly?: boolean;
   isExporting: boolean;
   isRefreshing: boolean;
   ownerId: number;
@@ -66,6 +67,7 @@ export function MobileCrmHeader({
   usesAllocation = false,
   canEditWorkspace,
   isAdmin,
+  readOnly = false,
   isExporting,
   isRefreshing,
   ownerId,
@@ -117,7 +119,7 @@ export function MobileCrmHeader({
         ) : (
           <>
             {!archiveMode ? (
-              <MobileCrmRefresh usesAllocation={usesAllocation} isRefreshing={isRefreshing} onRefresh={onRefresh} />
+              <MobileCrmRefresh usesAllocation={usesAllocation || readOnly} isRefreshing={isRefreshing} onRefresh={onRefresh} />
             ) : null}
             {canEditWorkspace && (!usesAllocation || isAdmin) ? (
               <button data-app-action="primary"
@@ -130,7 +132,7 @@ export function MobileCrmHeader({
               </button>
             ) : null}
             <MobileCrmActionsMenu menuRef={menuRef} triggerRef={allocationActionTrigger}>
-                {isAdmin ? (
+                {isAdmin || readOnly ? (
                   <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>CRM сотрудника</span>
                     <select

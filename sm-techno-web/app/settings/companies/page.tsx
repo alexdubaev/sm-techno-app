@@ -13,7 +13,7 @@ import { fieldClass } from './company-fields';
 
 export default function CompaniesPage() {
   const { companies, companyId, isOwner, refreshCompanies } = useAuth();
-  const manageable = companies.filter((item) => isOwner || item.role === 'admin');
+  const manageable = companies.filter((item) => isOwner || item.role === 'admin' || item.role === 'observer');
   const [selected, setSelected] = useState(companyId ?? '');
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState('');
@@ -39,7 +39,7 @@ export default function CompaniesPage() {
           ) : company && (
             <>
               <label className="grid max-w-sm gap-1 text-sm font-medium">
-                Компания для управления
+                {company.role === 'observer' ? 'Компания' : 'Компания для управления'}
                 <select className={fieldClass} value={company.id} onChange={(event) => setSelected(event.target.value)}>
                   {manageable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>

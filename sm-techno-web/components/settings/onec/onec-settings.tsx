@@ -39,6 +39,7 @@ type OneCSettingsKey = (typeof SETTINGS_KEYS)[number];
 export type OneCSettingsValue = Pick<SystemSettings, OneCSettingsKey>;
 
 export type OneCSettingsProps = {
+  readOnly?: boolean;
   loadSettings: () => Promise<OneCSettingsValue>;
   loadOrganizations: () => Promise<Organization[]>;
   saveSettings: (settings: OneCSettingsValue) => Promise<unknown>;
@@ -129,6 +130,7 @@ const INPUT_CLASS =
   'min-h-11 w-full rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] text-[var(--text-primary)] outline-none transition placeholder:text-[#768397] hover:border-[#AEB9C8] focus:border-[var(--brand-yellow)] focus:ring-3 focus:ring-[rgba(255,196,0,0.18)]';
 
 export function OneCSettings({
+  readOnly = false,
   loadSettings,
   loadOrganizations,
   saveSettings,
@@ -219,7 +221,7 @@ export function OneCSettings({
   }, []);
 
   async function handleSave() {
-    if (!form) {
+    if (readOnly || !form) {
       return;
     }
 
@@ -241,6 +243,7 @@ export function OneCSettings({
   }
 
   async function handleTestConnection() {
+    if (readOnly) return;
     setIsTesting(true);
     setFeedback(null);
     try {
@@ -298,7 +301,8 @@ export function OneCSettings({
         </output>
       ) : form ? (
         <>
-          <div
+          <fieldset
+            disabled={readOnly}
             data-testid={
               isMobile ? 'onec-mobile-sections' : 'onec-desktop-sections'
             }
@@ -314,6 +318,7 @@ export function OneCSettings({
             >
               <ConnectionFields
                 baseUrl={form.base_url}
+                readOnly={readOnly}
                 isTesting={isTesting}
                 onChange={(value) => updateField('base_url', value)}
                 onTestConnection={handleTestConnection}
@@ -360,11 +365,11 @@ export function OneCSettings({
                 onModeChange={updateVatMode}
               />
             </SettingsSection>
-          </div>
+          </fieldset>
 
-          <AdvancedSettings form={form} updateField={updateField} />
+          <AdvancedSettings form={form} updateField={updateField} readOnly={readOnly} />
 
-          <div
+          {!readOnly && <div
             className={
               isMobile
                 ? 'sticky bottom-0 z-20 -mx-1 border-t border-[var(--border-color)] bg-[rgba(245,247,250,0.96)] px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur'
@@ -379,7 +384,7 @@ export function OneCSettings({
             >
               {isSaving ? 'Сохраняем…' : 'Сохранить настройки 1С'}
             </button>
-          </div>
+          </div>}
         </>
       ) : (
         <div className="rounded-[18px] border border-[var(--border-color)] bg-white p-6 text-[12px] text-[var(--text-secondary)]">
@@ -392,11 +397,13 @@ export function OneCSettings({
 
 function ConnectionFields({
   baseUrl,
+  readOnly,
   isTesting,
   onChange,
   onTestConnection,
 }: {
   baseUrl: string;
+  readOnly: boolean;
   isTesting: boolean;
   onChange: (value: string) => void;
   onTestConnection: () => Promise<void>;
@@ -415,6 +422,7 @@ function ConnectionFields({
           className={INPUT_CLASS}
         />
       </FieldLabel>
+      {!readOnly && <>
       <p className="text-[10px] leading-4 text-[var(--text-secondary)]">
         Проверяется сохранённый URL и доступ 1С текущего пользователя.
       </p>
@@ -430,6 +438,7 @@ function ConnectionFields({
         />
         {isTesting ? 'Проверяем…' : 'Проверить подключение'}
       </button>
+      </>}
     </div>
   );
 }
@@ -574,9 +583,11 @@ function VatModeOption({
 
 function AdvancedSettings({
   form,
+  readOnly,
   updateField,
 }: {
   form: OneCSettingsValue;
+  readOnly: boolean;
   updateField: (key: OneCSettingsKey, value: string) => void;
 }) {
   return (
@@ -602,7 +613,7 @@ function AdvancedSettings({
         />
       </summary>
 
-      <div className="grid gap-4 border-t border-[var(--border-color)] px-4 py-5 md:grid-cols-2">
+      <fieldset disabled={readOnly} className="grid gap-4 border-t border-[var(--border-color)] px-4 py-5 md:grid-cols-2">
         {ADVANCED_FIELDS.map((field) => (
           <FieldLabel
             key={field.key}
@@ -644,7 +655,7 @@ function AdvancedSettings({
             }
           />
         </fieldset>
-      </div>
+      </fieldset>
     </details>
   );
 }

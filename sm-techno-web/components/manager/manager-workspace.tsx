@@ -31,7 +31,7 @@ const ManagerChart = dynamic(() => import('./manager-chart'), {
 export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   initialManagerId?: number; initialMonth?: string;
 } = {}) {
-  const { user, isAdmin, companyId } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, companyId } = useAuth();
   const scope = companyId ? `${companyId}:${user.id}:${user.role}` : `${user.id}:${user.role}`;
   const [rememberedSelection] = useState(() => readManagerSelection(scope));
   const [month, setMonth] = useState(() =>
@@ -41,6 +41,7 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   );
   const [managerId, setManagerId] = useState<number | undefined>(initialManagerId ?? rememberedSelection?.managerId);
   const [managers, setManagers] = useState<ManagerChoice[]>([]);
+  const activeManagerId = isObserver && !managers.some((manager) => manager.id === managerId) ? managers[0]?.id : managerId;
   const [managerError, setManagerError] = useState('');
   const [managerRetry, setManagerRetry] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -55,7 +56,7 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   }), [initialMonth,initialManagerId]);
   useEffect(() => writeManagerSelection(scope,{month,managerId}),[scope,month,managerId]);
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canViewAdminData) return;
     let active = true;
     fetchCachedManagers()
       .then((items) => {
@@ -67,12 +68,12 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
     return () => {
       active = false;
     };
-  }, [isAdmin, user.id, managerRetry]);
+  }, [canViewAdminData, user.id, managerRetry]);
   return (
     <div className={styles.workspace}>
       <CompanySwitcher />
       <header className={`${styles.cabinetHeader} app-surface`}>
-        <h1>Мои продажи</h1>
+        <h1>{isObserver ? 'Продажи сотрудников' : 'Мои продажи'}</h1>
         <fieldset className={styles.toolbar} aria-label="Управление кабинетом">
           <div className={styles.period}>
             <button data-app-action="secondary"
@@ -105,7 +106,7 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
               <ChevronRight size={18} />
             </button>
           </div>
-          {isAdmin && (
+          {canViewAdminData && (
             <div className={styles.employeeFilter}>
               <label title="Выбрать сотрудника">
                 <span className={styles.employeeIcon} aria-hidden="true">
@@ -114,14 +115,14 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
                 <select
                   aria-label="Кабинет сотрудника"
                   title="Выбрать сотрудника"
-                  value={managers.some((m) => m.id === managerId && m.userId === user.id) ? '' : managerId ?? ''}
+                  value={managers.some((m) => m.id === activeManagerId && m.userId === user.id) ? '' : activeManagerId ?? ''}
                   onChange={(e) =>
                     setManagerId(
                       e.target.value ? Number(e.target.value) : undefined,
                     )
                   }
                 >
-                  <option value="">Мой кабинет</option>
+                  {!isObserver ? <option value="">Мой кабинет</option> : !managers.length ? <option value="">Нет сотрудников</option> : null}
                   {managers
                     .filter((m) => m.userId !== user.id)
                     .map((m) => (
@@ -150,15 +151,16 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
           )}
         </fieldset>
       </header>
-      <CabinetLoader
-        key={`${sessionRevision}:${scope}:${managerId ?? 'self'}:${month}`}
+      {(!isObserver || activeManagerId !== undefined) && <CabinetLoader
+        key={`${sessionRevision}:${scope}:${activeManagerId ?? 'self'}:${month}`}
         month={month}
-        managerId={isAdmin ? managerId : undefined}
+        managerId={canViewAdminData ? activeManagerId : undefined}
         admin={isAdmin}
+        canViewHistory={canViewAdminData}
         onRefresh={refreshDashboard}
         reloadKey={revision}
         scope={scope}
-      />
+      />}
     </div>
   );
 }
@@ -166,6 +168,7 @@ function CabinetLoader({
   month,
   managerId,
   admin,
+  canViewHistory,
   onRefresh,
   reloadKey,
   scope,
@@ -173,6 +176,7 @@ function CabinetLoader({
   month: string;
   managerId?: number;
   admin: boolean;
+  canViewHistory: boolean;
   onRefresh: () => void;
   reloadKey: number;
   scope: string;
@@ -220,16 +224,18 @@ function CabinetLoader({
   const visibleData = data;
   if (!visibleData)
     return <output className={`${styles.panel} app-surface`}>Загрузка кабинета…</output>;
-  return <Cabinet data={visibleData} admin={admin} onRefresh={onRefresh} onSaved={acceptSavedDashboard} />;
+  return <Cabinet data={visibleData} admin={admin} canViewHistory={canViewHistory} onRefresh={onRefresh} onSaved={acceptSavedDashboard} />;
 }
 function Cabinet({
   data,
   admin,
+  canViewHistory,
   onRefresh,
   onSaved,
 }: {
   data: ManagerDashboard;
   admin: boolean;
+  canViewHistory: boolean;
   onRefresh: () => void;
   onSaved: (dashboard: ManagerDashboard) => void;
 }) {
@@ -458,13 +464,13 @@ function Cabinet({
           onCancel={(s) => setEditor({ kind: 'cancel', sale: s })}
         />
       </section>
-      {admin && (
+      {canViewHistory && (
         <div className={styles.bottomActions}>
           <button data-app-action="secondary" className={styles.secondary} onClick={() => setHistory(true)}>
             <History size={16} />
             История изменений
           </button>
-          <button data-app-action="secondary"
+          {admin && <button data-app-action="secondary"
             className={styles.secondary}
             disabled={!terms && !data.closed}
             onClick={() =>
@@ -473,7 +479,7 @@ function Cabinet({
           >
             <LockKeyhole size={16} />
             {data.closed ? 'Открыть месяц' : 'Закрыть месяц'}
-          </button>
+          </button>}
         </div>
       )}
       {editor && (

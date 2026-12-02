@@ -2,7 +2,7 @@ export const LEGACY_COMPANY_ID = '00000000000000000000000000000001';
 
 export const COMPANY_SWITCH_REQUEST = 'sm-techno-company-switch-request';
 
-export type CompanyRole = 'admin' | 'manager';
+export type CompanyRole = 'admin' | 'manager' | 'observer';
 export type Company = {
   id: string;
   name: string;
