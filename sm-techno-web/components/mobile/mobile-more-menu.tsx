@@ -67,6 +67,7 @@ export function MobileMoreMenu({
                     <Link
                       className="flex min-h-[54px] items-center gap-3 border-b border-[var(--border-color)] px-3 last:border-b-0 active:bg-[#F4F8FE]"
                       href={withCompanyNavigation(item.href)}
+                      prefetch={false}
                       key={item.href}
                       onClick={() => onOpenChange(false)}
                     >

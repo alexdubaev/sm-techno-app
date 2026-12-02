@@ -77,7 +77,7 @@ function PrimaryLink({
       aria-current={active ? 'page' : undefined}
       className={navItemClass(active)}
       href={withCompanyNavigation(item.href)}
-      prefetch={item.href === '/stock' ? true : undefined}
+      prefetch={false}
     >
       <span className="grid size-7 shrink-0 place-items-center">
         <Image

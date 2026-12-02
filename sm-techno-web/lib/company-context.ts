@@ -31,8 +31,8 @@ export function withCompanyContext(href: string, companyId = activeCompanyId): s
   return url.pathname + url.search + url.hash;
 }
 
-export function withCompanyNavigation(href: string) {
-  return activeCompanyId === LEGACY_COMPANY_ID ? href : withCompanyContext(href);
+export function withCompanyNavigation(href: string, companyId = activeCompanyId) {
+  return companyId === LEGACY_COMPANY_ID ? href : withCompanyContext(href, companyId);
 }
 
 export function resolveTabCompany(items: Company[], userId: number) {

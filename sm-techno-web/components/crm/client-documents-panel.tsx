@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { withCompanyContext } from '@/lib/company-context';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import {
   deleteDocument, deleteDocumentAsset, downloadDocumentAsset, downloadDocumentFile,
@@ -68,7 +68,7 @@ export function ClientDocumentsPanel({clientId, isAdmin, manage=false, onChanged
     {error ? <p role="alert" className="app-notice app-notice--error">{error}</p> : null}
     {notice ? <output className="app-notice app-notice--success">{notice}</output> : null}
     {!data && !error ? <output className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)]"><span className="app-spinner" aria-hidden="true" />Загрузка документов…</output> : null}
-    {!manage ? <Link href={withCompanyContext(`/documents?clientId=${clientId}`)} className="text-sm font-semibold underline">Открыть в разделе документов</Link> : null}
+    {!manage ? <Link href={withCompanyNavigation(`/documents?clientId=${clientId}`)} className="text-sm font-semibold underline">Открыть в разделе документов</Link> : null}
     {manage ? <form onSubmit={(event) => void submit(event)} className="grid min-w-0 gap-3 rounded-[12px] border border-[var(--border-color)] bg-[var(--panel-muted)] p-3 sm:grid-cols-2">
       <label className={fieldLabel}>Назначение файла<select className={control} value={purpose} disabled={busy} onChange={(event) => setPurpose(event.target.value)}>
         <option value="attachment">Вложение</option><option value="requisites">Реквизиты</option><option value="source_invoice">Исходный счёт</option>

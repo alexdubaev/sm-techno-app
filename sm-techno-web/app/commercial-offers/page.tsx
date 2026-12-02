@@ -2,7 +2,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
-import { withCompanyContext } from '@/lib/company-context';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -108,7 +108,7 @@ export default function CommercialOffersPage() {
             <MetricChip label="Отправлено" value={String(summary.sent)} />
             <MetricChip label="Сумма" value={formatMoney(summary.amount)} />
             <Link
-              href={withCompanyContext("/commercial-offers/new")}
+              href={withCompanyNavigation("/commercial-offers/new")}
               className="app-action-button app-action-button--touch"
             >
               Создать КП
@@ -161,14 +161,14 @@ export default function CommercialOffersPage() {
                     {offers.map((offer) => (
                       <tr key={offer.id} className="border-t border-[var(--border-color)] text-[10px] text-[var(--text-primary)]">
                         <td className="px-3 py-1.5 font-semibold tabular-nums">
-                          <Link href={withCompanyContext(`/commercial-offers/${offer.id}`)} className="transition-colors hover:text-[var(--brand-dark)]">
+                          <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="transition-colors hover:text-[var(--brand-dark)]">
                             {offer.number}
                           </Link>
                         </td>
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatShortDate(offer.offerDate)}</td>
                         <td className="px-3 py-1.5">
                           <div className="line-clamp-2 text-[11px] font-medium leading-[15px]">{offer.clientName || "-"}</div>
-                          {offer.crmClientId ? <Link href={withCompanyContext(`/crm?documents=${offer.crmClientId}`)} className="text-[11px] underline">Документы клиента</Link> : null}
+                          {offer.crmClientId ? <Link href={withCompanyNavigation(`/crm?documents=${offer.crmClientId}`)} className="text-[11px] underline">Документы клиента</Link> : null}
                           <div className="mt-0.5 text-[9px] text-[var(--text-secondary)]">
                             {offer.clientSource === "onec" ? "Клиент из 1С" : "Локальный клиент"}
                           </div>
@@ -182,7 +182,7 @@ export default function CommercialOffersPage() {
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatDateTime(offer.createdAt)}</td>
                         <td className="px-3 py-1.5">
                           <div className="flex justify-center gap-1">
-                            <Link href={withCompanyContext(`/commercial-offers/${offer.id}`)} className="app-action-button app-action-button--xs app-action-button--secondary">
+                            <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="app-action-button app-action-button--xs app-action-button--secondary">
                               Открыть
                             </Link>
                             <button

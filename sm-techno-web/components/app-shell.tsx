@@ -113,16 +113,6 @@ export function AppShell({ children }: ShellProps) {
     };
   }, [router, user.id]);
 
-  useEffect(() => {
-    if (!user.id || pathname !== '/dashboard') return;
-
-    const isDesktop = window.matchMedia?.(glassyDesktopQuery).matches ?? false;
-    if (!isDesktop) return;
-
-    const timeout = window.setTimeout(() => router.prefetch(withCompanyNavigation('/stock')), 250);
-    return () => window.clearTimeout(timeout);
-  }, [pathname, router, user.id]);
-
   const visibleNavGroups = navigationGroups
     .map((group) => ({
       ...group,
@@ -234,7 +224,7 @@ export function AppShell({ children }: ShellProps) {
                     <div key={group.label}>
                       <Link
                         href={withCompanyNavigation(item.href)}
-                        prefetch={item.href === '/stock' ? true : undefined}
+                        prefetch={false}
                         aria-current={
                           isNavItemActive(item, pathname) ? 'page' : undefined
                         }
@@ -319,7 +309,7 @@ export function AppShell({ children }: ShellProps) {
                   </div>
                   {company && <div className="truncate text-[10px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
                 </div>
-                <Link href={withCompanyNavigation('/settings')} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
+                <Link href={withCompanyNavigation('/settings')} prefetch={false} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
                   <Settings size={20} aria-hidden="true" />
                 </Link>
               </div>
@@ -405,7 +395,7 @@ function SidebarLink({
   return (
     <Link
       href={withCompanyNavigation(item.href)}
-      prefetch={item.href === '/stock' ? true : undefined}
+      prefetch={false}
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={`app-nav-link flex h-[38px] items-center gap-2 rounded-[12px] border px-3 text-[12px] font-semibold transition-[background-color,border-color,color,transform] duration-200 ease-out active:scale-[.985] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(255,196,0,0.35)] motion-reduce:transition-none ${

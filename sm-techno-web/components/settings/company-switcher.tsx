@@ -21,7 +21,7 @@ export function CompanySwitcher() {
         </select>
       </label>
       {(isOwner || isAdmin) && (
-        <Link className="app-action-button app-action-button--secondary min-h-11" href={withCompanyContext('/settings/companies', company.id)}>
+        <Link className="app-action-button app-action-button--secondary min-h-11" href={withCompanyContext('/settings/companies', company.id)} prefetch={false}>
           Компании
         </Link>
       )}

@@ -30,7 +30,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { CrmAllocationWorkspace } from "@/components/crm/crm-allocation-workspace";
-import { withCompanyContext } from "@/lib/company-context";
+import { withCompanyNavigation } from "@/lib/company-context";
 import { ClientDocumentsPanel } from "@/components/crm/client-documents-panel";
 import { ClientSalesPanel } from "@/components/crm/client-sales-panel";
 import { ClientDealsPanel } from "@/components/crm/client-deals-panel";
@@ -142,7 +142,7 @@ function CrmWorkspaceEntry() {
 
 function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDocuments: boolean}) {
   const {user,isAdmin,company,companyId}=useAuth();
-  const returnHref = withCompanyContext("/crm", companyId ?? undefined);
+  const returnHref = withCompanyNavigation("/crm", companyId ?? undefined);
   const router=useRouter();
   const isMobile=useIsMobile();
   const [resolved,setResolved]=useState<{client:CrmWorkspaceClient | null} | null>(null);

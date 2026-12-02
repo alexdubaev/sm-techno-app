@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { control, fieldLabel, secondaryAction } from "@/components/documents/document-ui";
 import { fetchStockCatalog } from "@/lib/api";
-import { withCompanyContext } from "@/lib/company-context";
+import { withCompanyNavigation } from "@/lib/company-context";
 import type { CommercialOfferDraftLine, StockItem } from "@/lib/types";
 
 export type EditableOfferLine = Omit<CommercialOfferDraftLine, "qty" | "priceVat"> & {
@@ -58,7 +58,7 @@ export function CatalogOfferLines({ companyId, lines, onChange }: Props) {
     <section className="grid min-w-0 content-start gap-3 rounded-[14px] border border-[var(--border-color)] bg-[var(--page-bg)] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Позиции из каталога</h2>
-        <Link href={withCompanyContext("/stock", companyId)} className="text-sm underline underline-offset-2">Открыть каталог</Link>
+        <Link href={withCompanyNavigation("/stock", companyId)} className="text-sm underline underline-offset-2">Открыть каталог</Link>
       </div>
       <label className={fieldLabel}>Поиск позиции
         <input className={control} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Артикул или наименование" />

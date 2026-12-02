@@ -4,7 +4,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
-import { withCompanyContext } from '@/lib/company-context';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -244,7 +244,7 @@ export default function OrderDetailsPage() {
                 Назад к истории
               </Link>
               {order?.crmClientId ? (
-                <Link href={withCompanyContext(`/crm?documents=${order.crmClientId}`)} className="app-action-button app-action-button--xs">
+                <Link href={withCompanyNavigation(`/crm?documents=${order.crmClientId}`)} className="app-action-button app-action-button--xs">
                   Документы клиента
                 </Link>
               ) : null}

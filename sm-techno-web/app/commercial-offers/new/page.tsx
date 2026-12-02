@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LEGACY_COMPANY_ID, withCompanyContext } from '@/lib/company-context';
+import { LEGACY_COMPANY_ID, withCompanyNavigation } from '@/lib/company-context';
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -123,7 +123,7 @@ export default function NewCommercialOfferPage() {
         })
         : await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
 
-      router.push(withCompanyContext(`/commercial-offers/${result.offer.id}`, companyId));
+      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}`, companyId));
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось создать КП."));
     } finally {
@@ -233,7 +233,7 @@ export default function NewCommercialOfferPage() {
           </div>
           <div className="flex gap-1">
             <Link
-              href={withCompanyContext("/commercial-offers", companyId)}
+              href={withCompanyNavigation("/commercial-offers", companyId)}
               className="app-action-button app-action-button--xs"
             >
               Журнал КП

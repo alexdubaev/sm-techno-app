@@ -2,7 +2,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
-import { withCompanyContext } from '@/lib/company-context';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -198,7 +198,7 @@ export default function DocumentsPage() {
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatShortDate(document.documentDate)}</td>
                         <td className="px-3 py-1.5">
                           <div className="line-clamp-2 text-[11px] font-medium leading-[15px]">{document.clientName || "-"}</div>
-                          {document.crmClientId ? <Link href={withCompanyContext(`/crm?documents=${document.crmClientId}`)} className="text-[11px] underline">Документы клиента</Link> : null}
+                          {document.crmClientId ? <Link href={withCompanyNavigation(`/crm?documents=${document.crmClientId}`)} className="text-[11px] underline">Документы клиента</Link> : null}
                           <div className="mt-0.5 text-[9px] text-[var(--text-secondary)]">
                             {document.clientSource === "onec" ? "Клиент из 1С" : "Локальный клиент"}
                           </div>
