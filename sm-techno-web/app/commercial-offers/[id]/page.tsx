@@ -4,6 +4,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
+import { withCompanyContext } from '@/lib/company-context';
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 
@@ -148,7 +149,7 @@ export default function CommercialOfferDetailsPage() {
 
           <div className="flex flex-wrap items-center gap-1">
             {offer?.crmClientId ? (
-              <Link href={`/crm?documents=${offer.crmClientId}`} className="app-action-button app-action-button--xs">
+              <Link href={withCompanyContext(`/crm?documents=${offer.crmClientId}`)} className="app-action-button app-action-button--xs">
                 Документы клиента
               </Link>
             ) : null}

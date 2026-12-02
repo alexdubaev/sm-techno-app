@@ -13,12 +13,21 @@ import {
 
 import {
   ApiRequestError,
+  fetchCompanyAccess,
   fetchCurrentUser,
   invalidateApiCache,
   loginAppUser,
   logoutAppUser,
 } from '@/lib/api';
 import { bootstrapAuthSession } from '@/lib/auth-session';
+import {
+  rememberTabCompany,
+  resolveTabCompany,
+  setActiveCompanyId,
+  withCompanyContext,
+  type Company,
+  type CompanyAccess,
+} from '@/lib/company-context';
 import type { AppUser } from '@/lib/types';
 import {
   AUTH_SESSION_STORAGE_KEY,
@@ -32,6 +41,12 @@ import {
 type AuthContextValue = {
   user: AppUser;
   isAdmin: boolean;
+  company: Company | null;
+  companyId: string | null;
+  companies: Company[];
+  isOwner: boolean;
+  selectCompany: (companyId: string) => void;
+  refreshCompanies: () => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 };
@@ -43,13 +58,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isBooting, setIsBooting] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [access, setAccess] = useState<CompanyAccess | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [companyError, setCompanyError] = useState<string | null>(null);
   const sessionRevisionRef = useRef(0);
+
+  const loadCompanies = useCallback(async (userId: number, isCurrent: () => boolean) => {
+    try {
+      const nextAccess = await fetchCompanyAccess();
+      if (!isCurrent()) return;
+      const nextCompany = resolveTabCompany(nextAccess.items, userId);
+      setActiveCompanyId(nextCompany?.id ?? null);
+      if (nextCompany) rememberTabCompany(userId, nextCompany.id);
+      setAccess(nextAccess);
+      setCompany(nextCompany);
+      setCompanyError(null);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setActiveCompanyId(null);
+      setAccess(null);
+      setCompany(null);
+      setCompanyError(error instanceof Error ? error.message : 'Не удалось загрузить список компаний.');
+    }
+  }, []);
 
   const resetSession = useCallback((message?: string) => {
     sessionRevisionRef.current += 1;
     invalidateApiCache();
     clearCurrentUserSessionData();
     clearAuthSessionFromStorage();
+    setActiveCompanyId(null);
+    setAccess(null);
+    setCompany(null);
+    setCompanyError(null);
     setSession(null);
     setIsBooting(false);
     setLoginError(message ?? null);
@@ -70,14 +111,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
+        const isCurrent = () => isActive && sessionRevisionRef.current === revision;
         await bootstrapAuthSession({
           fetchCurrentUser,
-          isActive: () => isActive && sessionRevisionRef.current === revision,
+          isActive: isCurrent,
           resetSession,
           savedSession,
           saveAuthSession: saveAuthSessionToStorage,
           setSession,
         });
+        if (isCurrent()) await loadCompanies(savedSession.user.id, isCurrent);
       } finally {
         if (isActive && sessionRevisionRef.current === revision) {
           setIsBooting(false);
@@ -89,7 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       isActive = false;
     };
-  }, [resetSession]);
+  }, [loadCompanies, resetSession]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -109,6 +152,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!savedSession) {
         clearCurrentUserSessionData();
+        setActiveCompanyId(null);
+        setAccess(null);
+        setCompany(null);
+        setCompanyError(null);
         setSession(null);
         setLoginError(null);
         setIsBooting(false);
@@ -117,13 +164,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setIsBooting(true);
       setLoginError(null);
+      const isCurrent = () => isActive && sessionRevisionRef.current === revision;
       void bootstrapAuthSession({
         fetchCurrentUser,
-        isActive: () => isActive && sessionRevisionRef.current === revision,
+        isActive: isCurrent,
         resetSession,
         savedSession,
         saveAuthSession: saveAuthSessionToStorage,
         setSession,
+      }).then(async () => {
+        if (isCurrent()) await loadCompanies(savedSession.user.id, isCurrent);
       }).finally(() => {
         if (isActive && sessionRevisionRef.current === revision) {
           setIsBooting(false);
@@ -136,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isActive = false;
       window.removeEventListener('storage', handleStorage);
     };
-  }, [resetSession]);
+  }, [loadCompanies, resetSession]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -151,11 +201,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       'sm-techno-auth-expired',
       handleExpired as EventListener,
     );
+    const handlePageRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', handlePageRestore);
     return () => {
       window.removeEventListener(
         'sm-techno-auth-expired',
         handleExpired as EventListener,
       );
+      window.removeEventListener('pageshow', handlePageRestore);
     };
   }, [resetSession]);
 
@@ -174,6 +229,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionRevisionRef.current += 1;
         saveAuthSessionToStorage(nextSession);
         setSession(nextSession);
+        setIsBooting(true);
+        const loginRevision = sessionRevisionRef.current;
+        await loadCompanies(nextSession.user.id, () => sessionRevisionRef.current === loginRevision);
       } catch (error: unknown) {
         if (
           sessionRevisionRef.current === revision ||
@@ -193,7 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [],
+    [loadCompanies],
   );
 
   const handleLogout = async () => {
@@ -230,6 +288,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     saveAuthSessionToStorage(nextSession);
     setSession(nextSession);
+    await loadCompanies(user.id, () => sessionRevisionRef.current === revision);
+  };
+
+  const refreshCompanies = async () => {
+    const revision = sessionRevisionRef.current;
+    if (session) await loadCompanies(session.user.id, () => sessionRevisionRef.current === revision);
+  };
+
+  const selectCompany = (companyId: string) => {
+    if (!session || !access?.items.some((item) => item.id === companyId) || companyId === company?.id) return;
+    // A fresh document cancels in-flight page work and resets data held outside React.
+    window.location.assign(withCompanyContext('/manager', companyId));
   };
 
   if (isBooting) {
@@ -246,14 +316,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  if (!company) {
+    return (
+      <main className="mx-auto max-w-lg space-y-4 p-6 text-[var(--text-primary)]">
+        <h1 className="text-xl font-semibold">Доступ к компании</h1>
+        <output className="block">{companyError ?? 'Компания недоступна. Выберите доступную компанию или обратитесь к администратору.'}</output>
+        {access?.items.map((item) => (
+          <a className="app-action-button app-action-button--secondary mr-2" key={item.id} href={withCompanyContext('/manager', item.id)}>
+            {item.name}
+          </a>
+        ))}
+        <div className="flex flex-wrap gap-2">
+          {companyError && <button className="app-action-button" type="button" onClick={() => void refreshCompanies()}>Повторить</button>}
+          <button className="app-action-button app-action-button--secondary" type="button" onClick={() => void handleLogout()}>Выйти</button>
+        </div>
+      </main>
+    );
+  }
+
+  const isAdmin = company.role === 'admin';
   const value: AuthContextValue = {
-    user: session.user,
-    isAdmin: session.user.role === 'admin',
+    user: { ...session.user, role: isAdmin ? 'admin' : 'user' },
+    isAdmin,
+    company,
+    companyId: company.id,
+    companies: access?.items ?? [],
+    isOwner: access?.isOwner ?? false,
+    selectCompany,
+    refreshCompanies,
     logout: handleLogout,
     refreshUser,
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider key={`${session.user.id}:${company.id}`} value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 
 import { AuthProvider, useAuth } from '@/components/auth-provider';
 import { fetchOrders } from '@/lib/api';
+import { LEGACY_COMPANY_ID } from '@/lib/company-context';
 import {
   AUTH_SESSION_STORAGE_KEY,
   loadAuthSessionFromStorage,
@@ -90,6 +91,36 @@ function Identity({ onActionDone }: { onActionDone?: () => void } = {}) {
 }
 
 describe('AuthProvider', () => {
+  test('a direct company link uses its role and scopes business requests', async () => {
+    const operator = account(7, 'operator');
+    const tenantId = 'c'.repeat(32);
+    window.history.replaceState(null, '', `/manager?companyId=${tenantId}`);
+    window.sessionStorage.setItem('sm-techno-active-company:7', LEGACY_COMPANY_ID);
+    saveAuthSessionToStorage(session('test-company-session', operator));
+    const orderScopes: (string | null)[] = [];
+    server.use(
+      http.get('/api/auth/me', () => HttpResponse.json({ user: operator })),
+      http.get('/api/companies', () => HttpResponse.json({
+        isOwner: false,
+        items: [
+          { id: LEGACY_COMPANY_ID, name: 'СМ ТЕХНО', role: 'manager', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } },
+          { id: tenantId, name: 'SIRNICE', role: 'admin', isLegacy: false, timezone: 'Europe/Moscow', capabilities: { onec: false } },
+        ],
+      })),
+      http.get('/api/orders', ({ request }) => {
+        orderScopes.push(new URL(request.url).searchParams.get('companyId'));
+        return HttpResponse.json({ detail: 'Forbidden' }, { status: 403 });
+      }),
+    );
+
+    render(<AuthProvider><Identity /></AuthProvider>);
+    expect(await screen.findByText('operator:admin')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Запросить заказы' }));
+    expect(await screen.findByText('Доступ запрещён без завершения сессии')).toBeVisible();
+    expect(orderScopes).toEqual([tenantId]);
+    expect(loadAuthSessionFromStorage()?.user.role).toBe('user');
+  });
+
   test('renders a compact login without marketing copy', async () => {
     render(
       <AuthProvider>

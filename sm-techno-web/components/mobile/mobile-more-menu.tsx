@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { withCompanyNavigation } from '@/lib/company-context';
 
 import type { AppNavGroup } from '@/components/navigation/app-navigation';
 import {
@@ -65,7 +66,7 @@ export function MobileMoreMenu({
                   {group.items.map((item) => (
                     <Link
                       className="flex min-h-[54px] items-center gap-3 border-b border-[var(--border-color)] px-3 last:border-b-0 active:bg-[#F4F8FE]"
-                      href={item.href}
+                      href={withCompanyNavigation(item.href)}
                       key={item.href}
                       onClick={() => onOpenChange(false)}
                     >

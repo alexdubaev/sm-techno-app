@@ -7,6 +7,7 @@ import { BarChart3, CalendarDays, Expand, Upload, UserRound, X } from 'lucide-re
 import { useAuth } from '@/components/auth-provider';
 import { useUiTheme } from '@/hooks/use-ui-theme';
 import { fetchAdminBalance, fetchAdminSales, fetchAdminUsage, getApiCacheGeneration, subscribeApiCacheInvalidation } from '@/lib/api';
+import { withCompanyContext } from '@/lib/company-context';
 import type { Balance, PeriodKind, SalesOverview, UsageOverview } from '@/lib/admin-dashboard-types';
 import { claimSalesChartAnimation, clearSalesSnapshot, isSalesSnapshotUsable, readDashboardSelection, readSalesSnapshot, writeDashboardSelection, writeSalesSnapshot } from '@/lib/sales-memory';
 import { BankImport } from '@/components/manager/bank-import';
@@ -27,9 +28,10 @@ function shift(value: string, kind: PeriodKind, direction: number) {
 
 type Load<T> = {data: T | null; error: boolean; key: string; savedAt: number | null};
 export function Dashboard() {
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, user, companyId } = useAuth();
   const glassy = useUiTheme() === 'glassy';
-  const scope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
+  const userScope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
+  const scope = companyId ? `${companyId}:${userScope}` : userScope;
   const [initialSelection] = useState(() => readDashboardSelection(scope));
   const [period, setPeriod] = useState<PeriodKind>((initialSelection?.period as PeriodKind | undefined) ?? 'month');
   const [bankImportOpen, setBankImportOpen] = useState(false);
@@ -192,7 +194,7 @@ function ManagerPlans({ sales, glassy = false }: { sales: SalesOverview; glassy?
     const share = sales.totals.salesTotal ? manager.salesTotal / sales.totals.salesTotal * 100 : 0;
     const progress = plan?.progress;
     const status = manager.archived ? 'Архив' : !manager.active ? 'Неактивен' : '';
-    const href = `/manager?managerId=${manager.id}&month=${sales.monthlyPlans.month}`;
+    const href = withCompanyContext(`/manager?managerId=${manager.id}&month=${sales.monthlyPlans.month}`);
     const label = `Открыть кабинет: ${manager.name}`;
     const planDescription = !plan || plan.status === 'unset' ? 'Условия не заданы' : 'Без плана';
 

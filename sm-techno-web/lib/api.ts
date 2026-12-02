@@ -35,6 +35,7 @@
   Warehouse,
 } from "@/lib/types";
 import { loadAuthTokenFromStorage } from "@/lib/storage";
+import { getActiveCompanyId, LEGACY_COMPANY_ID, withCompanyContext, type CompanyAccess } from "@/lib/company-context";
 
 
 export class ApiRequestError extends Error {
@@ -438,7 +439,15 @@ export function buildApiUrl(path: string) {
   // proxy route (app/api/[...path]/route.ts, BACKEND_API_BASE_URL) forwards
   // /api/* to the backend, and in production the reverse proxy routes /api/*
   // to the backend container.
-  return path;
+  const companyId = getActiveCompanyId();
+  if (!companyId || companyId === LEGACY_COMPANY_ID || /^\/api\/(auth|companies)(\/|\?|$)/.test(path)) {
+    return path;
+  }
+  return withCompanyContext(path, companyId);
+}
+
+export function fetchCompanyAccess() {
+  return requestJson<CompanyAccess>("/api/companies", { bypassCache: true });
 }
 
 function buildClientPriceFilename() {

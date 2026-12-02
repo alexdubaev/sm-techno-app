@@ -1,5 +1,6 @@
 'use client';
 import { Table } from '@/components/ui/table';
+import { getActiveCompanyId, LEGACY_COMPANY_ID } from '@/lib/company-context';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import {
   ApiRequestError,
@@ -95,7 +96,10 @@ export function BankImportContent({
   userId: number;
   onChanged: () => void;
 }) {
-  const storageKey = `smtechno-bank-confirm:${userId}`;
+  const companyId = getActiveCompanyId();
+  const storageKey = companyId && companyId !== LEGACY_COMPANY_ID
+    ? `smtechno-bank-confirm:${userId}:${companyId}`
+    : `smtechno-bank-confirm:${userId}`;
   const [pending, setPending] = useState(() => readPending(storageKey));
   const pendingRef = useRef(pending);
   const committingRef = useRef(false);

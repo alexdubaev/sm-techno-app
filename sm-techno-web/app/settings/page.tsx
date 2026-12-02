@@ -10,6 +10,7 @@ import { SettingsLanding } from "@/components/settings/shared/settings-landing";
 import { SettingsShell } from "@/components/settings/shared/settings-shell";
 import { fetchUsers } from "@/lib/api";
 import { StockShortcutsPanel } from "@/components/stock/stock-shortcuts-panel";
+import { CompanySwitcher } from "@/components/settings/company-switcher";
 
 type UserCounts = {
   total: number;
@@ -17,14 +18,16 @@ type UserCounts = {
 };
 
 export default function SettingsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, company } = useAuth();
+  const isLegacy = company?.isLegacy ?? true;
 
   return (
     <AppShell>
-      <SettingsShell title="Настройки" description={isAdmin ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
+      <SettingsShell title="Настройки" description={isAdmin && isLegacy ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
+        <div className="mb-6"><CompanySwitcher /></div>
         <AppearanceSettings />
-        <StockShortcutsPanel />
-        {isAdmin && <AdminSettingsLanding />}
+        {isLegacy && <StockShortcutsPanel />}
+        {isAdmin && isLegacy && <AdminSettingsLanding />}
       </SettingsShell>
     </AppShell>
   );

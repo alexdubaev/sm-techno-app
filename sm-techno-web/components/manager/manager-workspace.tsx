@@ -10,6 +10,7 @@ import {
   History,
 } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
+import { CompanySwitcher } from '@/components/settings/company-switcher';
 import { fetchCachedManagerDashboard, fetchCachedManagers, fetchManagerDashboard, getApiCacheGeneration, subscribeApiCacheInvalidation } from '@/lib/api';
 import { clearSalesSnapshot, isSalesSnapshotUsable, readManagerSelection, readSalesSnapshot, writeManagerSelection, writeSalesSnapshot } from '@/lib/sales-memory';
 import type {
@@ -30,8 +31,8 @@ const ManagerChart = dynamic(() => import('./manager-chart'), {
 export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   initialManagerId?: number; initialMonth?: string;
 } = {}) {
-  const { user, isAdmin } = useAuth();
-  const scope = `${user.id}:${user.role}`;
+  const { user, isAdmin, companyId } = useAuth();
+  const scope = companyId ? `${companyId}:${user.id}:${user.role}` : `${user.id}:${user.role}`;
   const [rememberedSelection] = useState(() => readManagerSelection(scope));
   const [month, setMonth] = useState(() =>
     initialMonth ?? rememberedSelection?.month ?? new Date()
@@ -69,6 +70,7 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   }, [isAdmin, user.id, managerRetry]);
   return (
     <div className={styles.workspace}>
+      <CompanySwitcher />
       <header className={`${styles.cabinetHeader} app-surface`}>
         <h1>Мои продажи</h1>
         <fieldset className={styles.toolbar} aria-label="Управление кабинетом">

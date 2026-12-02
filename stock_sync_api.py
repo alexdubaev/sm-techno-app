@@ -39,6 +39,7 @@ from stock_sync_web.company_context import (
     CompanyRegistry,
 )
 from stock_sync_web.crm_export import build_crm_export_xlsx
+from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
@@ -715,6 +716,7 @@ def _get_admin_user(current_user: dict[str, Any] = Depends(_get_current_user)) -
     return current_user
 
 
+app.include_router(create_company_router(_get_platform_user, get_company_registry))
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
 app.include_router(create_bank_router(

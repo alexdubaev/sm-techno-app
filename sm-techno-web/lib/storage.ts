@@ -1,5 +1,7 @@
 ﻿import type { AppUser, CommercialOfferDraftLine, DraftLine } from "@/lib/types";
 
+import { getActiveCompanyId, LEGACY_COMPANY_ID } from "@/lib/company-context";
+
 export const DRAFT_STORAGE_KEY = "sm-techno-current-invoice";
 export const STOCK_DRAFT_STORAGE_KEY = "sm-techno-stock-invoice-draft";
 export const COMMERCIAL_OFFER_DRAFT_STORAGE_KEY = "sm-techno-commercial-offer-draft";
@@ -73,7 +75,10 @@ function getScopedStorageKey(key: string) {
     const parsed = JSON.parse(raw) as Partial<StoredAuthSession>;
     const userId = parsed.user?.id;
     if (typeof userId === "number" && Number.isFinite(userId)) {
-      return `${key}:user:${userId}`;
+      const companyId = getActiveCompanyId();
+      return companyId && companyId !== LEGACY_COMPANY_ID
+        ? `${key}:user:${userId}:company:${companyId}`
+        : `${key}:user:${userId}`;
     }
   } catch {
     // Ignore corrupted auth data and keep the shared key.

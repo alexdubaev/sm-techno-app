@@ -9,6 +9,7 @@ const requestHeaderNames = [
   "authorization",
   "content-type",
   "range",
+  "x-company-id",
 ] as const;
 
 const hopByHopResponseHeaders = new Set([

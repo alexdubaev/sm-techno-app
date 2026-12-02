@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { Ellipsis, House } from 'lucide-react';
 
 import {
@@ -75,7 +76,7 @@ function PrimaryLink({
     <Link
       aria-current={active ? 'page' : undefined}
       className={navItemClass(active)}
-      href={item.href}
+      href={withCompanyNavigation(item.href)}
       prefetch={item.href === '/stock' ? true : undefined}
     >
       <span className="grid size-7 shrink-0 place-items-center">

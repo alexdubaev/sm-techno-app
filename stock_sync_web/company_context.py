@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from dataclasses import dataclass
@@ -37,6 +38,16 @@ _MEMBERSHIPS = """CREATE TABLE IF NOT EXISTS platform_company_memberships (
 
 class CompanyAccessDenied(PermissionError):
     pass
+
+
+_SELLER_SETTINGS_KEY = "local_seller_requisites"
+
+
+def get_seller_requisites(service: WebStockSyncService) -> dict[str, str] | None:
+    if service.onec_enabled:
+        return None
+    stored = service.db.get_settings().get(_SELLER_SETTINGS_KEY)
+    return json.loads(stored) if stored else None
 
 
 @dataclass(frozen=True)
@@ -288,11 +299,17 @@ class CompanyRegistry:
                 self._project_account(service, owner, "admin")
                 if organization:
                     key = f"local-{company_id}"
+                    document_name = organization.get("document_name") or organization.get("full_name") or organization.get("name") or name
                     service.db.upsert_organizations([{
-                        "onec_key": key, "name": organization.get("name") or name,
+                        "onec_key": key, "name": document_name,
                         "inn": organization.get("inn"), "kpp": organization.get("kpp"),
                     }])
-                    service.db.save_settings({"default_organization_key": key})
+                    service.db.save_settings({
+                        "default_organization_key": key,
+                        _SELLER_SETTINGS_KEY: json.dumps(
+                            {**organization, "document_name": document_name}, ensure_ascii=False,
+                        ),
+                    })
                 conn.execute(
                     """INSERT INTO platform_companies (id, name, created_by, operation_key)
                        VALUES (?, ?, ?, ?)""", (company_id, name, owner["id"], operation_key),

@@ -441,6 +441,10 @@ async function loadCrmApiForContractTest() {
     window: { setTimeout, clearTimeout },
     module: commonJsModule,
     exports: commonJsModule.exports,
+    require(name) {
+      if (name === "@/lib/company-context") return { getActiveCompanyId: () => null };
+      throw new Error(`Unexpected import ${name}`);
+    },
   });
   return commonJsModule.exports;
 }

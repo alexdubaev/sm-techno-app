@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { withCompanyContext } from '@/lib/company-context';
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -86,7 +87,7 @@ export default function NewCommercialOfferPage() {
         notes: notes.trim(),
       });
 
-      router.push(`/commercial-offers/${result.offer.id}`);
+      router.push(withCompanyContext(`/commercial-offers/${result.offer.id}`));
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось создать КП."));
     } finally {
