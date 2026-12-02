@@ -331,13 +331,14 @@ def _require_import_number(value: Any, *, label: str, source_row: int) -> float:
     return number
 
 
-def read_stock_import_bundle(path: str | Path) -> dict[str, list[dict[str, Any]]]:
+def read_stock_import_bundle(path: str | Path, *, catalog_only: bool = False) -> dict[str, list[dict[str, Any]]]:
     file_path = Path(path)
+    dtype = str if catalog_only else None
     if file_path.suffix.lower() == ".csv":
         read_error: UnicodeDecodeError | None = None
         for encoding in ("utf-8", "utf-8-sig", "cp1251"):
             try:
-                frame = pd.read_csv(file_path, encoding=encoding, keep_default_na=False)
+                frame = pd.read_csv(file_path, encoding=encoding, keep_default_na=False, dtype=dtype)
                 break
             except UnicodeDecodeError as exc:
                 read_error = exc
@@ -367,7 +368,7 @@ def read_stock_import_bundle(path: str | Path) -> dict[str, list[dict[str, Any]]
                 )
         finally:
             formula_book.close()
-        frame = pd.read_excel(file_path, sheet_name=sheet_name, keep_default_na=False)
+        frame = pd.read_excel(file_path, sheet_name=sheet_name, keep_default_na=False, dtype=dtype)
 
     normalized_map: dict[str, str] = {}
     for original in frame.columns:
@@ -388,7 +389,8 @@ def read_stock_import_bundle(path: str | Path) -> dict[str, list[dict[str, Any]]
             raise ValueError("Импортируемая таблица пустая или не содержит валидных строк.")
         return {"stock_rows": [], "location_rows": location_rows}
 
-    missing = [column for column in ("name", "quantity") if column not in frame.columns]
+    required_columns = ("name",) if catalog_only else ("name", "quantity")
+    missing = [column for column in required_columns if column not in frame.columns]
     if missing:
         raise ValueError(
             "В таблице не хватает обязательных колонок: " + ", ".join(missing)
@@ -409,11 +411,10 @@ def read_stock_import_bundle(path: str | Path) -> dict[str, list[dict[str, Any]]
         if not normalized_sku:
             raise ValueError(f"Строка {source_row}: артикул не может быть пустым.")
         warehouse_name = _clean_string(row.get("warehouse_name")) or "Основной склад"
-        duplicate_key = (normalized_sku, normalize_stock_sku(warehouse_name))
+        duplicate_key = (normalized_sku, "" if catalog_only else normalize_stock_sku(warehouse_name))
         if duplicate_key in seen_stock_rows:
-            raise ValueError(
-                f"Строка {source_row}: дубликат артикула на одном складе в импортируемой таблице."
-            )
+            scope = "в каталоге" if catalog_only else "на одном складе"
+            raise ValueError(f"Строка {source_row}: дубликат артикула {scope} в импортируемой таблице.")
         seen_stock_rows.add(duplicate_key)
 
         cleaned_row = {
@@ -426,10 +427,10 @@ def read_stock_import_bundle(path: str | Path) -> dict[str, list[dict[str, Any]]
                 row.get("price"), label="Цена", source_row=source_row
             ),
             "warehouse_name": warehouse_name,
-            "quantity": _require_import_number(
+            "quantity": 0 if catalog_only else _require_import_number(
                 row.get("quantity"), label="Остаток", source_row=source_row
             ),
-            "onec_key": _clean_string(row.get("onec_key")),
+            "onec_key": "" if catalog_only else _clean_string(row.get("onec_key")),
             "unit_key": _clean_string(row.get("unit_key")),
             "unit_name": _clean_string(row.get("unit_name")),
             "source_row": source_row,

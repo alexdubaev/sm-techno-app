@@ -29,6 +29,11 @@ from stock_sync_web.vps_integrity import STORAGE_STAGING_DIR_NAME, storage_opera
 CLIENT_PRICE_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "assets" / "templates" / "client_price_template.xlsx"
 ROOT_DIR = Path(__file__).resolve().parent.parent
 COMMERCIAL_OFFER_TEMPLATE_PATH = ROOT_DIR / "assets" / "templates" / "commercial_offer_template.xlsx"
+COMPANY_TEMPLATE_DIR = ROOT_DIR / "assets" / "templates"
+COMPANY_DOCUMENT_TEMPLATE_PATHS = {
+    key: COMPANY_TEMPLATE_DIR / f"company_{key}_template.docx"
+    for key in ("contract", "specification", "specification_invoice")
+}
 COMMERCIAL_OFFER_STORAGE_DIR = ROOT_DIR / "storage" / "commercial_offers"
 DOCUMENT_TEMPLATE_PATHS = {
     "contract": ROOT_DIR / "assets" / "templates" / "contract_template.docx",
@@ -60,7 +65,7 @@ class WebStockSyncService:
         self,
         db: WebDatabase | None = None,
         *,
-        commercial_offer_template_path: Path | str = COMMERCIAL_OFFER_TEMPLATE_PATH,
+        commercial_offer_template_path: Path | str | None = None,
         commercial_offer_storage_dir: Path | str = COMMERCIAL_OFFER_STORAGE_DIR,
         document_template_paths: dict[str, Path | str] | None = None,
         document_storage_dir: Path | str = DOCUMENT_STORAGE_DIR,
@@ -69,13 +74,17 @@ class WebStockSyncService:
         self.db = db or WebDatabase()
         self.onec_enabled = onec_enabled
         self.db.crm_allocation_enabled = not onec_enabled
-        self.commercial_offer_template_path = Path(commercial_offer_template_path)
+        default_offer_template = (
+            COMMERCIAL_OFFER_TEMPLATE_PATH if onec_enabled
+            else COMPANY_TEMPLATE_DIR / "company_commercial_offer_template.xlsx"
+        )
+        self.commercial_offer_template_path = Path(commercial_offer_template_path or default_offer_template)
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
         self.commercial_offer_exports_dir = self.commercial_offer_storage_dir / "exports"
         self.commercial_offer_uploads_dir.mkdir(parents=True, exist_ok=True)
         self.commercial_offer_exports_dir.mkdir(parents=True, exist_ok=True)
-        template_paths = document_template_paths or DOCUMENT_TEMPLATE_PATHS
+        template_paths = document_template_paths or (DOCUMENT_TEMPLATE_PATHS if onec_enabled else COMPANY_DOCUMENT_TEMPLATE_PATHS)
         self.document_template_paths = {key: Path(value) for key, value in template_paths.items()}
         self.document_storage_dir = Path(document_storage_dir)
         self.document_exports_dir = self.document_storage_dir / "exports"
@@ -592,11 +601,11 @@ class WebStockSyncService:
     def import_stock_excel(self, path: str | Path) -> dict[str, int]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         created = 0
         updated = 0
         if import_bundle["stock_rows"]:
-            created, updated = self.db.import_stock_rows(import_bundle["stock_rows"])
+            created, updated = self.db.import_stock_rows(import_bundle["stock_rows"], catalog_only=not self.onec_enabled)
         location_result = {"updated": 0, "skipped": 0}
         if import_bundle["location_rows"]:
             location_result = self.db.import_storage_location_rows(import_bundle["location_rows"])
@@ -610,7 +619,7 @@ class WebStockSyncService:
     def preview_stock_excel(self, path: str | Path) -> dict[str, Any]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         stock_rows = import_bundle["stock_rows"]
         created, updated = self.db.preview_stock_import_rows(stock_rows)
         plan_hash = self._stock_import_plan_hash(import_bundle)
@@ -621,12 +630,14 @@ class WebStockSyncService:
             "unchanged": 0,
             "locationUpdated": len(import_bundle["location_rows"]),
             "errors": [],
+            **({"warnings": [f"Артикулы уже есть в каталоге: {updated}. Их данные будут обновлены."] if updated else []}
+               if not self.onec_enabled else {}),
         }
 
     def commit_stock_excel(self, path: str | Path, expected_plan_hash: str) -> dict[str, int]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         if self._stock_import_plan_hash(import_bundle) != expected_plan_hash:
             raise ValueError("Импортируемый файл изменился после проверки. Проверьте его заново.")
         return self.import_stock_excel(path)
@@ -1394,6 +1405,14 @@ class WebStockSyncService:
             "is_linked_to_onec": bool(row.get("linked_counterparty_id")),
         }
 
+    def _document_seller(self) -> dict[str, str] | None:
+        from stock_sync_web.company_context import get_seller_requisites
+
+        seller = get_seller_requisites(self)
+        if not self.onec_enabled and not (seller and seller.get("document_name") and seller.get("inn")):
+            raise ValueError("Проверьте наименование и ИНН продавца в настройках компании.")
+        return seller
+
     def create_commercial_offer_from_excel(
         self,
         *,
@@ -1439,6 +1458,7 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
+                seller=self._document_seller(),
             )
             with storage_operation_lock(self._storage_operation_root()):
                 offer_id = self.db.create_commercial_offer(
@@ -1504,6 +1524,7 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
+                seller=self._document_seller(),
             )
             with storage_operation_lock(self._storage_operation_root()):
                 offer_id = self.db.create_commercial_offer(
@@ -1707,6 +1728,7 @@ class WebStockSyncService:
             document_number=document_number,
             document_date=normalized_date,
             lines=lines,
+            seller=self._document_seller(),
         )
         missing_fields = find_missing_client_fields(
             context,
@@ -1721,6 +1743,7 @@ class WebStockSyncService:
             document_type=normalized_type,
             client_name=context["client"]["document_name"],
             document_number=document_number,
+            seller_name=(context.get("seller") or {}).get("document_name"),
         )
         output_path = self.document_exports_dir / f"{file_id}_{document_filename}"
         staged_output = self._document_staging_path(output_path)
@@ -1794,6 +1817,8 @@ class WebStockSyncService:
                     from stock_sync_web.assistant_service import DocumentAssistantService
                     DocumentAssistantService(self).read_asset({"id": user_id, "role": "admin" if is_admin else "user"}, asset["id"])
                     return path, asset["original_filename"]
+        if not self.onec_enabled:
+            return path, self._safe_filename(path.name.partition("_")[2] or path.name)
         filename = self._build_document_filename(
             document_type=str(document.get("document_type") or ""),
             client_name=str(document.get("client_name") or document.get("client_name_snapshot") or ""),
@@ -2027,11 +2052,14 @@ class WebStockSyncService:
         }
 
     @staticmethod
-    def _build_document_filename(*, document_type: str, client_name: str, document_number: str) -> str:
+    def _build_document_filename(
+        *, document_type: str, client_name: str, document_number: str, seller_name: str | None = None,
+    ) -> str:
         normalized_type = str(document_type or "").strip().lower()
         number = str(document_number or "").strip()
         if normalized_type == "contract":
-            parts = ["Договор", "ООО", "СМ", "ТЕХНО", str(client_name or "").strip(), number]
+            seller_parts = seller_name.split() if seller_name else ["ООО", "СМ", "ТЕХНО"]
+            parts = ["Договор", *seller_parts, str(client_name or "").strip(), number]
             stem = "_".join(part for part in parts if part)
             return WebStockSyncService._safe_filename(f"{stem}.docx")
 

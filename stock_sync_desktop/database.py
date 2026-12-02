@@ -1046,7 +1046,7 @@ class Database:
     def _normalize_stock_sku(value: Any) -> str:
         return unicodedata.normalize("NFKC", str(value or "")).strip().casefold()
 
-    def import_stock_rows(self, rows: list[dict[str, Any]]) -> tuple[int, int]:
+    def import_stock_rows(self, rows: list[dict[str, Any]], *, catalog_only: bool = False) -> tuple[int, int]:
         validated_rows: list[dict[str, Any]] = []
         for raw_row in rows:
             row = dict(raw_row)
@@ -1057,7 +1057,8 @@ class Database:
             )
             validated_rows.append(row)
 
-        self._validate_unique_storage_locations(validated_rows)
+        if not catalog_only:
+            self._validate_unique_storage_locations(validated_rows)
         created = 0
         updated = 0
         now = utc_now()
@@ -1147,6 +1148,8 @@ class Database:
                     item_id = cursor.lastrowid
                     created += 1
 
+                if catalog_only:
+                    continue
                 warehouse_id, _warehouse_name = self._resolve_warehouse(
                     conn,
                     warehouse_name=str(row.get("warehouse_name") or "").strip(),
@@ -1567,6 +1570,7 @@ class Database:
                 "warehouse_id": int(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
                 "warehouse_name": str(row.get("warehouse_name") or ""),
                 "quantity": float(row["physical_quantity"] or 0),
+                "catalog_price": float(row["catalog_price"] or 0),
                 "price": float(row["warehouse_price"] if row.get("warehouse_price") is not None else row["catalog_price"] or 0),
             })
         return result

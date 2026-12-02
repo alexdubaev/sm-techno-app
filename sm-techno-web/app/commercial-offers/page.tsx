@@ -43,8 +43,8 @@ export default function CommercialOffersPage() {
   }, []);
 
   const summary = useMemo(() => {
-    const sent = offers.filter((offer) => offer.status === "sent").length;
-    const draft = offers.filter((offer) => offer.status !== "sent").length;
+    const sent = offers.filter((offer) => offer.status === "sent" || Boolean(offer.sentAt)).length;
+    const draft = offers.length - sent;
     const amount = offers.reduce((sum, offer) => sum + offer.totalAmount, 0);
     return { total: offers.length, sent, draft, amount };
   }, [offers]);
@@ -108,7 +108,7 @@ export default function CommercialOffersPage() {
             <MetricChip label="Отправлено" value={String(summary.sent)} />
             <MetricChip label="Сумма" value={formatMoney(summary.amount)} />
             <Link
-              href="/commercial-offers/new"
+              href={withCompanyContext("/commercial-offers/new")}
               className="app-action-button app-action-button--touch"
             >
               Создать КП

@@ -2554,11 +2554,15 @@ def generate_client_specification(client_id: int,payload: dict[str,Any],current_
 def generate_client_article_offer(client_id: int,payload: dict[str,Any],current_user: dict[str,Any]=Depends(_get_current_user)):
     try:
         _document_assistant()._require_assigned_client(current_user, client_id)
-        if set(payload)-{'articlesJobId','operationKey'}:raise ValueError('Неизвестные поля запроса коммерческого предложения.')
-        result=_document_assistant().generate_article_offer(current_user,client_id,payload.get('articlesJobId'),payload.get('operationKey'))
+        if set(payload)-{'articlesJobId','operationKey','preview'}:raise ValueError('Неизвестные поля запроса коммерческого предложения.')
+        preview = payload.get('preview', False)
+        if type(preview) is not bool:
+            raise ValueError('Выберите режим предпросмотра.')
+        result=_document_assistant().generate_article_offer(current_user,client_id,payload.get('articlesJobId'),payload.get('operationKey'),preview=preview)
         return {'offer':_serialize_commercial_offer(result['offer']) if result['offer'] else None,
             'lines':[_serialize_commercial_offer_line(line) for line in result['lines']],
-            'articleResolution':result['articleResolution'],'replayed':result['replayed']}
+            'articleResolution':result['articleResolution'],'replayed':result['replayed'],
+            **({'draftLines': result['draftLines']} if 'draftLines' in result else {})}
     except Exception as exc:_document_error(exc)
 
 

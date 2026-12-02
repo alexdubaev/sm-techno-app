@@ -107,9 +107,7 @@ class CompanyRegistry:
         root = self._storage_path(company_id)
         return WebStockSyncService(
             db=WebDatabase(self._database_path(company_id)),
-            commercial_offer_template_path=self.platform_service.commercial_offer_template_path,
             commercial_offer_storage_dir=root / "commercial_offers",
-            document_template_paths=self.platform_service.document_template_paths,
             document_storage_dir=root / "documents",
             onec_enabled=False,
         )

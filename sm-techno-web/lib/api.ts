@@ -1647,6 +1647,7 @@ export type PriceImportPreview = {
   unchanged: number;
   locationUpdated: number;
   errors: string[];
+  warnings?: string[];
 };
 
 export async function previewPriceImport(file: File): Promise<PriceImportPreview> {
@@ -1861,7 +1862,7 @@ export function generateClientSpecification(clientId: number,payload: {invoiceJo
   },'Не удалось сформировать спецификацию.',{timeoutMs:420_000});
 }
 
-export function generateClientArticleOffer(clientId: number,payload: {articlesJobId: string;operationKey: string}) {
+export function generateClientArticleOffer(clientId: number,payload: {articlesJobId: string;operationKey?: string;preview?: boolean}) {
   return requestJsonWithInit<import('@/lib/types').ArticleOfferResult>(`/api/crm/clients/${clientId}/article-offers`,{
     method:'POST',headers:createHeaders({'Content-Type':'application/json'}),body:JSON.stringify(payload),
   },'Не удалось сформировать коммерческое предложение.',{timeoutMs:420_000});

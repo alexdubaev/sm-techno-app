@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { withCompanyContext } from '@/lib/company-context';
+import { LEGACY_COMPANY_ID, withCompanyContext } from '@/lib/company-context';
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -14,21 +14,46 @@ import {
 } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { useAuth } from "@/components/auth-provider";
+import { DocumentExtractionPanel } from "@/components/crm/document-extraction-panel";
+import { CatalogOfferLines, type EditableOfferLine } from "./catalog-offer-lines";
 import {
+  createCommercialOfferFromDraft,
   createCommercialOfferFromExcel,
+  generateClientArticleOffer,
   fetchClients,
 } from "@/lib/api";
-import type { CrmClient } from "@/lib/types";
+import type { ArticleOfferResolution, CrmClient, DocumentAssistantJob } from "@/lib/types";
+
+const resolutionLabel: Record<ArticleOfferResolution["status"], string> = {
+  matched: "Найден в каталоге",
+  not_found: "Артикул не найден",
+  ambiguous: "Неоднозначное совпадение",
+  duplicate: "Дубликат строки",
+  zero_stock: "Нет остатка",
+  not_evaluated: "Не проверен",
+};
 
 const MANUAL_CLIENT_VALUE = "manual";
 const MANUAL_CLIENT_LABEL = "Новый локальный клиент";
 
 export default function NewCommercialOfferPage() {
   const router = useRouter();
+  const { companyId, isAdmin } = useAuth();
+  const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
+  const canUseManualClient = !companyCatalog || isAdmin;
+  const [mode, setMode] = useState<"catalog" | "excel">("catalog");
+  const isCatalog = companyCatalog && mode === "catalog";
+  const [offerLines, setOfferLines] = useState<EditableOfferLine[]>([]);
+  const [resolution, setResolution] = useState<ArticleOfferResolution[]>([]);
+  const [isMatching, setIsMatching] = useState(false);
+  const requestSelection = useRef(0);
+  const requestLineIds = useRef(new Set<string>());
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [clients, setClients] = useState<CrmClient[]>([]);
-  const [clientValue, setClientValue] = useState(MANUAL_CLIENT_VALUE);
-  const [clientSearch, setClientSearch] = useState(MANUAL_CLIENT_LABEL);
+  const [clientValue, setClientValue] = useState(canUseManualClient ? MANUAL_CLIENT_VALUE : "");
+  const [clientSearch, setClientSearch] = useState(canUseManualClient ? MANUAL_CLIENT_LABEL : "");
   const [isClientPickerOpen, setIsClientPickerOpen] = useState(false);
   const [manualClientName, setManualClientName] = useState("");
   const [notes, setNotes] = useState("");
@@ -36,6 +61,8 @@ export default function NewCommercialOfferPage() {
   const [isLoadingClients, setIsLoadingClients] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const localClient = clients.find((client) => client.source === "local" && buildClientValue(client) === clientValue);
 
   useEffect(() => {
     void fetchClients()
@@ -53,7 +80,7 @@ export default function NewCommercialOfferPage() {
         setError(getErrorMessage(requestError, "Не удалось загрузить клиентов."));
       })
       .finally(() => setIsLoadingClients(false));
-  }, []);
+  }, [companyId]);
 
   const filteredClients = useMemo(() => {
     const query = normalizeClientSearch(clientSearch);
@@ -70,28 +97,64 @@ export default function NewCommercialOfferPage() {
 
     const clientPayload = resolveClientPayload(clientValue, manualClientName, clients);
     if (!clientPayload) {
-      setError("Выберите клиента или введите название локального клиента.");
+      setError(canUseManualClient ? "Выберите клиента или введите его название." : "Выберите назначенного вам клиента.");
       return;
     }
 
-    if (!excelFile) {
+    if (!isCatalog && !excelFile) {
       setError("Выберите Excel-файл .xlsx для создания КП.");
+      return;
+    }
+
+    if (isCatalog && (!offerLines.length || offerLines.some((line) => !line.priceVat.trim() ||
+        !Number.isFinite(Number(line.priceVat)) || Number(line.priceVat) < 0 ||
+        !Number.isFinite(Number(line.qty)) || Number(line.qty) <= 0))) {
+      setError("Добавьте позиции, укажите количество больше нуля и цену для каждой строки.");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const result = await createCommercialOfferFromExcel({
-        ...clientPayload,
-        file: excelFile,
-        notes: notes.trim(),
-      });
+      const offer = { ...clientPayload, notes: notes.trim() };
+      const result = isCatalog
+        ? await createCommercialOfferFromDraft({
+          ...offer,
+          lines: offerLines.map((line) => ({ ...line, qty: Number(line.qty), priceVat: Number(line.priceVat) })),
+        })
+        : await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
 
-      router.push(withCompanyContext(`/commercial-offers/${result.offer.id}`));
+      router.push(withCompanyContext(`/commercial-offers/${result.offer.id}`, companyId));
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось создать КП."));
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function matchRequest(job: DocumentAssistantJob) {
+    if (!localClient || job.clientId !== localClient.id || isMatching) return;
+    const selection = requestSelection.current;
+    setIsMatching(true);
+    setResolution([]);
+    setError(null);
+    try {
+      const result = await generateClientArticleOffer(localClient.id, { articlesJobId: job.id, preview: true });
+      if (selection !== requestSelection.current) return;
+      setResolution(result.articleResolution);
+      const draft = (result.draftLines ?? []).map((line) => ({
+        ...line, lineId: crypto.randomUUID(), qty: String(line.qty), priceVat: line.priceVat ? String(line.priceVat) : "",
+        deliveryTime: line.deliveryTime ?? "", note: line.note ?? "",
+      }));
+      for (const line of draft) requestLineIds.current.add(line.lineId);
+      setOfferLines((current) => [
+        ...current,
+        ...draft.filter((line) => !current.some((item) => item.itemId === line.itemId)),
+      ]);
+    } catch (requestError: unknown) {
+      if (selection === requestSelection.current)
+        setError(getErrorMessage(requestError, "Не удалось подобрать позиции по заявке."));
+    } finally {
+      if (selection === requestSelection.current) setIsMatching(false);
     }
   }
 
@@ -107,31 +170,47 @@ export default function NewCommercialOfferPage() {
     }
   }
 
+  function resetRequest(nextClientValue: string) {
+    if (nextClientValue === clientValue) return;
+    requestSelection.current += 1;
+    setIsMatching(false);
+    setResolution([]);
+    const previousRequestLines = requestLineIds.current;
+    requestLineIds.current = new Set();
+    setOfferLines((current) => current.filter((line) => !previousRequestLines.has(line.lineId)));
+  }
+
   function handleClientSearchChange(value: string) {
     setClientSearch(value);
     setIsClientPickerOpen(true);
-    if (normalizeClientSearch(value) === normalizeClientSearch(MANUAL_CLIENT_LABEL)) {
+    if (canUseManualClient && normalizeClientSearch(value) === normalizeClientSearch(MANUAL_CLIENT_LABEL)) {
+      resetRequest(MANUAL_CLIENT_VALUE);
       setClientValue(MANUAL_CLIENT_VALUE);
       return;
     }
 
     const matchedClient = clients.find((client) => formatClientSearchValue(client) === value);
-    setClientValue(matchedClient ? buildClientValue(matchedClient) : "");
+    const next = matchedClient ? buildClientValue(matchedClient) : "";
+    resetRequest(next);
+    setClientValue(next);
   }
 
   function handleClientSelect(client: CrmClient) {
+    resetRequest(buildClientValue(client));
     setClientValue(buildClientValue(client));
     setClientSearch(formatClientSearchValue(client));
     setIsClientPickerOpen(false);
   }
 
   function handleManualClientSelect() {
+    resetRequest(MANUAL_CLIENT_VALUE);
     setClientValue(MANUAL_CLIENT_VALUE);
     setClientSearch(MANUAL_CLIENT_LABEL);
     setIsClientPickerOpen(false);
   }
 
   function handleClientSearchClear() {
+    resetRequest("");
     setClientValue("");
     setClientSearch("");
     setIsClientPickerOpen(true);
@@ -154,14 +233,14 @@ export default function NewCommercialOfferPage() {
           </div>
           <div className="flex gap-1">
             <Link
-              href="/commercial-offers"
+              href={withCompanyContext("/commercial-offers", companyId)}
               className="app-action-button app-action-button--xs"
             >
               Журнал КП
             </Link>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isMatching}
               className="app-action-button app-action-button--xs"
             >
               {isSubmitting ? "Формируем..." : "Сформировать"}
@@ -175,6 +254,13 @@ export default function NewCommercialOfferPage() {
           </div>
         ) : null}
 
+        {companyCatalog ? (
+          <fieldset className="flex flex-wrap gap-3 px-2 py-1 text-sm">
+            <legend className="sr-only">Источник позиций</legend>
+            <label className="flex items-center gap-2"><input type="radio" name="offer-source" checked={isCatalog} onChange={() => setMode("catalog")} />Из каталога</label>
+            <label className="flex items-center gap-2"><input type="radio" name="offer-source" checked={!isCatalog} onChange={() => setMode("excel")} />Из Excel</label>
+          </fieldset>
+        ) : null}
         <section className="grid gap-2 lg:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.15fr)]">
           <div className="rounded-[14px] border border-[var(--border-color)] bg-[var(--page-bg)] p-2">
             <div className="grid gap-2">
@@ -215,7 +301,7 @@ export default function NewCommercialOfferPage() {
                   <div
                     className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-[214px] overflow-x-hidden overflow-y-auto rounded-[10px] border border-[var(--border-color)] bg-white p-1 shadow-[0_14px_30px_rgba(15,23,42,0.18)]"
                   >
-                    <button
+                    {canUseManualClient ? <button
                       type="button"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={handleManualClientSelect}
@@ -226,7 +312,7 @@ export default function NewCommercialOfferPage() {
                       }`}
                     >
                       <span className="block truncate font-semibold">{MANUAL_CLIENT_LABEL}</span>
-                    </button>
+                    </button> : null}
                     {filteredClients.length > 0 ? (
                       <div className="grid min-w-0 gap-1">
                         {filteredClients.map((client) => {
@@ -263,7 +349,7 @@ export default function NewCommercialOfferPage() {
                 ) : null}
               </div>
 
-              {clientValue === MANUAL_CLIENT_VALUE ? (
+              {canUseManualClient && clientValue === MANUAL_CLIENT_VALUE ? (
                 <label>
                   <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
                     Название клиента
@@ -293,7 +379,9 @@ export default function NewCommercialOfferPage() {
             </div>
           </div>
 
-          <div className="rounded-[14px] border border-[var(--border-color)] bg-white p-2">
+          {isCatalog ? (
+            <CatalogOfferLines companyId={companyId} lines={offerLines} onChange={setOfferLines} />
+          ) : <div className="rounded-[14px] border border-[var(--border-color)] bg-white p-2">
             <div
               onDragOver={(event) => event.preventDefault()}
               onDrop={handleExcelDrop}
@@ -325,9 +413,26 @@ export default function NewCommercialOfferPage() {
                 </span>
               ) : null}
             </div>
-          </div>
+          </div>}
         </section>
       </form>
+      {isCatalog && localClient ? (
+        <div className="mt-3 grid gap-2">
+          <DocumentExtractionPanel key={localClient.id} clientId={localClient.id} purpose="articles"
+            onConfirmed={(job) => void matchRequest(job)} />
+          {isMatching ? <output className="app-notice">Подбираем позиции…</output> : null}
+          {resolution.length ? (
+            <section aria-label="Результат подбора" className="app-notice grid gap-1">
+              <h2 className="font-semibold">Результат подбора</h2>
+              <ul>
+                {resolution.map((row, index) => (
+                  <li key={index} className="break-words">Строка {row.sourceRow} · {row.article} · {resolutionLabel[row.status]}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
     </AppShell>
   );
 }

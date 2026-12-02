@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
@@ -6,6 +6,7 @@ import { Table } from "@/components/ui/table";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SVGProps } from "react";
 import { createPortal } from "react-dom";
 
+import { LEGACY_COMPANY_ID } from "@/lib/company-context";
 import { useAuth } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
 import { WarehouseClientPriceToggle } from "@/components/stock/warehouse-client-price-toggle";
@@ -98,7 +99,8 @@ const PRICE_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function WorkWithPricePage() {
-  const { isAdmin } = useAuth();
+  const { companyId, isAdmin } = useAuth();
+  const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
   if (!isAdmin) {
     return (
       <AppShell>
@@ -114,10 +116,10 @@ export default function WorkWithPricePage() {
     );
   }
 
-  return <WorkWithPriceAdminPage />;
+  return <WorkWithPriceAdminPage companyCatalog={companyCatalog} />;
 }
 
-function WorkWithPriceAdminPage() {
+function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean }) {
   const isAdmin = true;
   const [items, setItems] = useState<StockItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -700,7 +702,8 @@ function WorkWithPriceAdminPage() {
       if (!importPreview) {
         const preview = await previewPriceImport(importFile);
         setImportPreview(preview);
-        setMessage(`Проверка: будет создано ${preview.created}, обновлено ${preview.updated}.`);
+        setMessage([`Проверка: будет создано ${preview.created}, обновлено ${preview.updated}.`,
+          ...(preview.warnings ?? [])].join(" "));
         return;
       }
       const result = await importPriceFile(importFile, importPreview.planHash);
@@ -999,10 +1002,12 @@ function WorkWithPriceAdminPage() {
         <header className="app-feature-heading flex flex-wrap items-start justify-between gap-2">
           <div className="max-w-[42rem]">
             <h1 className="text-[var(--text-primary)]">
-              Работа с прайсом
+              {companyCatalog ? "Каталог товаров" : "Работа с прайсом"}
             </h1>
             <p className="mt-0.5 max-w-[62ch] text-[var(--text-secondary)]">
-              {isAdmin
+              {companyCatalog
+                ? "Импортируйте артикулы, наименования и цены. Импорт каталога не меняет остатки на складах."
+                : isAdmin
                 ? "Тот же локальный каталог, что и в остатках: здесь можно импортировать позиции, добавлять их вручную, менять цену и остаток, а также удалять карточки по одной."
                 : "Просмотр локального прайса в режиме пользователя. Изменение каталога доступно только администратору."}
             </p>

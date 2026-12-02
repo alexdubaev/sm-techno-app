@@ -426,12 +426,12 @@ class DocumentAssistantService:
         canonical=self.repository.get_document(state['contract_document_id'],client_id) if state['contract_document_id'] else None
         if canonical and (canonical['number'],canonical['document_date'])!=(number,document_date):
             raise DocumentConflict('Новая версия сохраняет номер и дату действующего договора.')
-        context=build_document_context(client=legal,document_number=number,document_date=document_date)
+        context=build_document_context(client=legal,document_number=number,document_date=document_date,seller=self.service._document_seller())
         missing=find_missing_client_fields(context,self.service._required_document_fields('contract'))
         if len(legal['inn'])==12: missing=[field for field in missing if field!='kpp']
         template=self.service.document_template_paths.get('contract')
         if not template or not template.is_file(): raise ValueError('Шаблон договора не найден.')
-        filename=self.service._build_document_filename(document_type='contract',client_name=legal['document_name'],document_number=number)
+        filename=self.service._build_document_filename(document_type='contract',client_name=legal['document_name'],document_number=number,seller_name=(context.get('seller') or {}).get('document_name'))
         with tempfile.TemporaryDirectory(prefix='sm-techno-contract-') as directory:
             output=Path(directory)/'contract.docx'
             generate_document_docx(template_path=template,output_path=output,context=context)
@@ -595,12 +595,14 @@ class DocumentAssistantService:
             if buyer_inn!=legal['inn']:
                 raise DocumentConflict(f"ИНН покупателя в счёте ({buyer_inn}) не совпадает с ИНН в договоре ({legal['inn']}).")
             self._validate_document_client_identity(client_id,{'inn':buyer_inn,'kpp':'','legal_type':'individual_entrepreneur' if len(buyer_inn)==12 else 'legal_entity'},check_kpp=False)
-            template=Path(__file__).resolve().parent.parent/'assets/templates/specification_invoice_template.docx'
+            template=self.service.document_template_paths.get('specification_invoice')
+            if template is None and self.service.onec_enabled:
+                template=Path(__file__).resolve().parent.parent/'assets/templates/specification_invoice_template.docx'
             number=state['next_spec_number'];document_date=spec_date.isoformat()
             filename=self.service._build_document_filename(document_type='specification',client_name=legal['document_name'],document_number=str(number))
             with tempfile.TemporaryDirectory(prefix='sm-techno-specification-') as directory:
                 output=Path(directory)/'specification.docx'
-                generate_invoice_specification(template_path=template,output_path=output,number=number,document_date=document_date,contract=contract,invoice=invoice)
+                generate_invoice_specification(template_path=template,output_path=output,number=number,document_date=document_date,contract=contract,invoice=invoice,seller=self.service._document_seller())
                 with output.open('rb') as source:staged=self.store.stage_upload(source,filename,'',self.limits)
                 key=self.store.new_key();published=False;metadata_committed=False
                 try:
@@ -616,8 +618,8 @@ class DocumentAssistantService:
                     raise
                 finally:staged.path.unlink(missing_ok=True)
 
-    def generate_article_offer(self,actor,client_id,articles_job_id,operation_key):
-        """Resolve a reviewed article request against a fresh read-only stock snapshot."""
+    def generate_article_offer(self,actor,client_id,articles_job_id,operation_key,*,preview=False):
+        """Resolve reviewed articles against the current company catalogue or stock."""
         from stock_sync_web.assistant_extraction import validate_payload
         require_document_reader(actor)
         if type(articles_job_id) is not str or not articles_job_id:
@@ -636,7 +638,8 @@ class DocumentAssistantService:
         rows=payload.get('rows') or []
         if not rows:
             raise ValueError('В проверенном файле не найдено артикулов.')
-        self.repository.get_operation(operation_key)  # validates the caller-provided idempotency key
+        if not preview:
+            self.repository.get_operation(operation_key)  # validates the caller-provided idempotency key
         from stock_sync_web.assistant_repository import DocumentConflict
         from stock_sync_web.vps_integrity import storage_operation_lock
         from decimal import Decimal
@@ -644,7 +647,7 @@ class DocumentAssistantService:
         # This shared storage lock serializes retries across processes. A crashed
         # pending operation remains blocked instead of risking duplicate КП records.
         with storage_operation_lock(self.service._storage_operation_root()):
-            existing=self.repository.get_operation(operation_key)
+            existing=None if preview else self.repository.get_operation(operation_key)
             if existing:
                 existing=self.repository.begin_operation(operation_key,int(actor['id']),articles_job_id,'generate_article_offer')
                 if existing['status']=='completed':
@@ -660,7 +663,7 @@ class DocumentAssistantService:
                 quantity=Decimal(row['requested_qty']) if row.get('requested_qty') not in (None,'') else None
                 if key in request_quantities and request_quantities[key][0]!=quantity:conflicting.add(key)
                 else:request_quantities.setdefault(key,(quantity,row['source_row']))
-            if conflicting:
+            if conflicting and self.service.onec_enabled:
                 return {'offer':None,'lines':[],'articleResolution':[{'sourceRow':row['source_row'],'article':row['article'],
                     'status':'ambiguous' if self.service.db._normalize_stock_sku(row['article']) in conflicting else 'not_evaluated','variants':[]} for row in rows],'replayed':False}
             catalog=self.service.db.lookup_stock_articles(request_articles)
@@ -668,6 +671,9 @@ class DocumentAssistantService:
             for source_row in rows:
                 article=str(source_row['article'])
                 normalized=self.service.db._normalize_stock_sku(article)
+                if normalized in conflicting:
+                    resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'ambiguous','variants':[]})
+                    continue
                 if normalized in seen:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'duplicate','variants':[]})
                     continue
@@ -681,11 +687,25 @@ class DocumentAssistantService:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'ambiguous','variants':[]})
                     continue
                 item_rows=[row for row in matches if int(row['item_id'])==item_ids[0]]
+                requested=Decimal(source_row['requested_qty']) if source_row.get('requested_qty') not in (None,'') else None
+                if not self.service.onec_enabled:
+                    item = item_rows[0]
+                    quantity = float(requested) if requested is not None else 1.0
+                    lines.append({
+                        'itemId': item['item_id'], 'article': item['sku'], 'name': item['name'],
+                        'brand': item['category_name'], 'qty': quantity, 'priceVat': item['catalog_price'],
+                        'warehouseId': None, 'warehouseName': '',
+                    })
+                    resolution.append({
+                        'sourceRow': source_row['source_row'], 'article': article, 'status': 'matched',
+                        'variants': [{'warehouseId': None, 'warehouseName': '', 'physicalStock': 0,
+                                      'price': item['catalog_price'], 'offerQty': quantity}],
+                    })
+                    continue
                 variants=[row for row in item_rows if row['warehouse_id'] is not None and row['quantity']>0]
                 if not variants:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'zero_stock','variants':[]})
                     continue
-                requested=Decimal(source_row['requested_qty']) if source_row.get('requested_qty') not in (None,'') else None
                 line_variants=[]
                 for variant in variants:
                     quantity=min(requested,Decimal(str(variant['quantity']))) if requested is not None else Decimal(str(variant['quantity']))
@@ -697,6 +717,8 @@ class DocumentAssistantService:
                         'qty':float(quantity),'priceVat':float(price),'warehouseId':variant['warehouse_id'],'warehouseName':variant['warehouse_name'],'note':note})
                     line_variants.append({'warehouseId':variant['warehouse_id'],'warehouseName':variant['warehouse_name'],'physicalStock':variant['quantity'],'price':float(price),'offerQty':float(quantity)})
                 resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'matched','variants':line_variants})
+            if preview or not self.service.onec_enabled:
+                return {'offer':None,'lines':[],'draftLines':lines,'articleResolution':resolution,'replayed':False}
             if not lines:
                 return {'offer':None,'lines':[],'articleResolution':resolution,'replayed':False}
 

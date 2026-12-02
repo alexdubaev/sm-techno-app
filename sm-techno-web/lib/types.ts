@@ -426,13 +426,17 @@ export type ArticleOfferResolution = {
   sourceRow: number;
   article: string;
   status: 'matched' | 'not_found' | 'ambiguous' | 'zero_stock' | 'duplicate' | 'not_evaluated';
-  variants: {warehouseId: number; warehouseName: string; physicalStock: number; price: number; offerQty: number}[];
+  variants: {warehouseId: number | null; warehouseName: string; physicalStock: number; price: number; offerQty: number}[];
 };
 
 export type ArticleOfferResult = {
   offer: CommercialOffer | null;
   lines: CommercialOfferLine[];
   articleResolution: ArticleOfferResolution[];
+  draftLines?: (Omit<CommercialOfferDraftLine, "lineId" | "deliveryTime" | "note"> & {
+    deliveryTime?: string;
+    note?: string;
+  })[];
   replayed: boolean;
 };
 

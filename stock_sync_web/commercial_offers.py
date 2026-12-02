@@ -292,6 +292,7 @@ def generate_commercial_offer_workbook(
     client_name: str,
     offer_date: date,
     stateless: bool = False,
+    seller: dict[str, str] | None = None,
 ) -> None:
     if not lines:
         raise ValueError("Нельзя сформировать КП без позиций.")
@@ -301,6 +302,24 @@ def generate_commercial_offer_workbook(
         raise ValueError("В шаблоне КП не найден лист 'КП'.")
 
     ws = workbook["КП"]
+    if seller:
+        fields = (
+            seller["document_name"],
+            " / ".join(f"{label} {seller[key]}" for label, key in
+                (("ИНН", "inn"), ("КПП", "kpp"), ("ОГРН", "ogrn")) if seller.get(key)),
+            seller.get("legal_address"),
+            " | ".join(seller[key] for key in ("phone", "email") if seller.get(key)),
+            ", ".join(part for part in (
+                seller.get("bank_name"),
+                *(f"{label} {seller[key]}" for label, key in
+                    (("р/с", "bank_account"), ("к/с", "correspondent_account"), ("БИК", "bank_bik")) if seller.get(key)),
+            ) if part),
+        )
+        for row, value in enumerate(fields, start=1):
+            cell = ws[f"E{row}"]
+            cell.value = value or None
+            if value:
+                cell.data_type = "s"
     first_row = 13
     max_col = 9
     columns = {
@@ -347,7 +366,7 @@ def generate_commercial_offer_workbook(
         ws[_cell(columns["delivery_time"], row)] = line.delivery_time
         ws[_cell(columns["note"], row)] = line.note
         _set_cell_alignment(ws[_cell(columns["note"], row)], wrap_text=True, vertical="top")
-        if stateless:
+        if stateless or seller:
             for column in ("article", "name", "brand", "delivery_time", "note"):
                 cell = ws[_cell(columns[column], row)]
                 if isinstance(cell.value, str):
