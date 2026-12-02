@@ -2,6 +2,7 @@
 
 import type { SubmitEvent } from 'react';
 import type { DetailController } from '@/components/crm/use-crm-client-detail';
+import { CallResultForm } from '@/components/crm/call-result-form';
 import {
   MobileSheet,
   MobileSubmit,
@@ -82,9 +83,11 @@ export function MobileClientHistory({
 export function MobileEventSheet({
   controller,
   onClose,
+  companyId,
 }: {
   controller: DetailController;
   onClose: () => void;
+  companyId?: string;
 }) {
   const { eventForm, setEventForm, isSaving, error, saveEvent } = controller;
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
@@ -93,12 +96,15 @@ export function MobileEventSheet({
   return (
     <MobileSheet
       title="Результат звонка"
-      description="Зафиксируйте итог разговора после звонка."
+      description="Зафиксируйте итог звонка."
       error={error}
       busy={isSaving !== null}
       onClose={onClose}
     >
-      <form onSubmit={submit} className="grid gap-4">
+      {companyId ? <CallResultForm companyId={companyId} clientId={controller.currentClient.id} onSaved={() => {
+        controller.refreshCallHistory();
+        onClose();
+      }} /> : <form onSubmit={submit} className="grid gap-4">
         <label className="grid gap-1.5 text-sm font-medium">
           <span>Описание</span>
           <textarea
@@ -117,7 +123,7 @@ export function MobileEventSheet({
         >
           Сохранить результат
         </MobileSubmit>
-      </form>
+      </form>}
     </MobileSheet>
   );
 }

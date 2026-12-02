@@ -48,6 +48,7 @@ type ActiveTab = 'primary' | number;
 export type MobileCrmWorkspaceProps = {
   activeTab: ActiveTab;
   usesAllocation?: boolean;
+  pipelineCompanyId?: string;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
   initialDetailSection: MobileDetailSection;
@@ -117,6 +118,7 @@ export type MobileCrmWorkspaceProps = {
 type DragState = { clientId: number; insertionIndex: number };
 
 export function MobileCrmWorkspace({
+  pipelineCompanyId,
   activeTab,
   usesAllocation = false,
   canEditWorkspace,
@@ -349,6 +351,7 @@ export function MobileCrmWorkspace({
         />
       ) : selectedClient ? (
         <MobileClientDetail
+          pipelineCompanyId={pipelineCompanyId}
           client={selectedClient}
           ownerId={ownerId}
           activeTab={activeTab}
@@ -539,6 +542,7 @@ export function MobileCrmWorkspace({
                   <MobileClientCard
                     activeActionsClientId={activeActionsClientId}
                     activeTab={activeTab}
+                    usesAllocation={usesAllocation}
                     canEditWorkspace={canEditWorkspace}
                     client={client}
                     color={

@@ -509,6 +509,7 @@ class WebDatabase(Database):
         ("2026-11-07-bank-statements-v1", "_add_bank_statements"),
         ("2026-11-07-bank-company-sales-v1", "_add_bank_company_sales"),
         ("2026-12-02-crm-allocation-v1", "_add_crm_allocation"),
+        ("2026-12-02-crm-pipeline-v1", "_add_crm_pipeline"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH) -> None:
@@ -518,6 +519,11 @@ class WebDatabase(Database):
     @staticmethod
     def _add_crm_allocation(conn: sqlite3.Connection) -> None:
         from stock_sync_web.crm_allocation import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_crm_pipeline(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.crm_pipeline import migrate
         migrate(conn)
 
     def initialize(self) -> None:
@@ -609,6 +615,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-02-crm-pipeline-v1":
+            tables = {"crm_deals", "crm_call_results", "crm_deal_activity"}
+            return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if version == "2026-12-02-crm-allocation-v1":
             tables = {"crm_client_allocations", "crm_allocation_commits"}
             existing = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -2699,12 +2708,15 @@ class WebDatabase(Database):
             "lines": self._rows_to_dicts(lines),
         }
 
-    def mark_commercial_offer_sent(self, offer_id: int, *, sent_to: str, notes: str) -> None:
+    def mark_commercial_offer_sent(self, offer_id: int, *, sent_to: str, notes: str, actor_id: int | None = None) -> None:
         now = utc_now()
         with self.transaction() as conn:
             existing = conn.execute("SELECT id FROM commercial_offers WHERE id = ?", (offer_id,)).fetchone()
             if not existing:
                 raise ValueError("КП не найдено.")
+            if self.crm_allocation_enabled and actor_id is not None:
+                from stock_sync_web.crm_pipeline import record_offer_sent
+                record_offer_sent(conn, offer_id, actor_id, now, notes)
             if notes.strip():
                 conn.execute(
                     """

@@ -23,6 +23,7 @@ import {
 import { ClientDocumentsPanel } from '@/components/crm/client-documents-panel';
 import { MobileClientOverview } from '@/components/crm/mobile/mobile-client-overview';
 import { ClientSalesPanel } from '@/components/crm/client-sales-panel';
+import { ClientDealsPanel } from '@/components/crm/client-deals-panel';
 import { MobileClientNote } from '@/components/crm/mobile/mobile-client-note';
 import {
   MobileClientHistory,
@@ -56,6 +57,7 @@ type MobileClientDetailProps = Omit<
   onClose: () => void;
   onDetailChanged: CrmClientDetailControllerOptions['onChanged'];
   renderMore?: (controller: DetailController) => ReactNode;
+  pipelineCompanyId?: string;
 };
 type ActiveSheet =
   | { kind: 'contact' | 'event' | 'requisites' }
@@ -297,10 +299,12 @@ function MobileClientDetailContent({
   onClose,
   onDetailChanged,
   renderMore,
+  pipelineCompanyId,
   ...options
 }: MobileClientDetailProps) {
   const controller = useCrmClientDetailController({
     ...options,
+    localCompany: Boolean(pipelineCompanyId),
     onChanged: onDetailChanged,
   });
   const {
@@ -535,6 +539,7 @@ function MobileClientDetailContent({
                 }}
               />
               <ClientSalesPanel key={client.id} clientId={client.id} isAdmin={options.isAdmin} />
+              {pipelineCompanyId && <ClientDealsPanel key={`${pipelineCompanyId}:${client.id}`} companyId={pipelineCompanyId} clientId={client.id} editable={canEditWorkspace} />}
             </>) : null}
             {section === 'history' ? (
               <MobileClientHistory
@@ -567,7 +572,7 @@ function MobileClientDetailContent({
           <MobileRequisitesSheet controller={controller} onClose={closeSheet} />
         ) : null}
         {sheet?.kind === 'event' ? (
-          <MobileEventSheet controller={controller} onClose={closeSheet} />
+          <MobileEventSheet controller={controller} onClose={closeSheet} companyId={pipelineCompanyId} />
         ) : null}
         {sheet?.kind === 'reminder' ? (
           <MobileReminderSheet

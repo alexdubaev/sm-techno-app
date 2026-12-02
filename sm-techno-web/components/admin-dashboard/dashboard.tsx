@@ -12,6 +12,7 @@ import type { Balance, PeriodKind, SalesOverview, UsageOverview } from '@/lib/ad
 import { claimSalesChartAnimation, clearSalesSnapshot, isSalesSnapshotUsable, readDashboardSelection, readSalesSnapshot, writeDashboardSelection, writeSalesSnapshot } from '@/lib/sales-memory';
 import { BankImport } from '@/components/manager/bank-import';
 import { CompanySales } from './company-sales';
+import { ManagerActivityPanel } from './manager-activity';
 import { GlassySalesArea, GlassySalesBreakdown } from './glassy-sales-charts';
 import styles from './dashboard.module.css';
 
@@ -28,7 +29,7 @@ function shift(value: string, kind: PeriodKind, direction: number) {
 
 type Load<T> = {data: T | null; error: boolean; key: string; savedAt: number | null};
 export function Dashboard() {
-  const { isAdmin, user, companyId } = useAuth();
+  const { isAdmin, user, companyId, company } = useAuth();
   const glassy = useUiTheme() === 'glassy';
   const userScope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
   const scope = companyId ? `${companyId}:${userScope}` : userScope;
@@ -93,6 +94,7 @@ export function Dashboard() {
       <h1>Обзор</h1>
       <p>Ключевые показатели продаж и выполнение планов</p>
     </header>
+    {companyId && company && !company.capabilities.onec && <ManagerActivityPanel key={scope} companyId={companyId} />}
     <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}><div className={styles.toolbar}>
       <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label="Загрузить выписку"><Upload size={18}/><span className={styles.uploadLabel}>Загрузить выписку</span></button><Link data-app-action="secondary" className={styles.link} href="/manager" aria-label="Мои продажи →"><BarChart3 size={18}/><span className={styles.desktopOnly}>Мои продажи</span></Link></div>
       <section className={styles.controls} aria-label="Период"><div className={styles.tabs}>{periods.map(([key,label]) => <button key={key} aria-pressed={period===key} onClick={() => selectDateAndPeriod(key,date)}>{label}</button>)}</div><div className={styles.dates}><DialogTrigger data-app-action="secondary" aria-label="Выбрать дату"><CalendarDays size={18}/></DialogTrigger><button data-app-action="secondary" className={styles.todayButton} onClick={() => selectDateAndPeriod(period,today())}>Сегодня</button></div><p className={styles.periodInfo}>{currentSales ? `${formatDate(currentSales.period.start)} — ${formatDate(currentSales.period.end)}` : formatDate(date)} · Сегодня: {formatDate(today())}</p></section>

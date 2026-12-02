@@ -1577,7 +1577,7 @@ class WebStockSyncService:
         notes: str,
     ) -> dict[str, Any]:
         self.get_commercial_offer_for_user(offer_id=offer_id, user_id=user_id, is_admin=is_admin)
-        self.db.mark_commercial_offer_sent(offer_id, sent_to=sent_to, notes=notes)
+        self.db.mark_commercial_offer_sent(offer_id, sent_to=sent_to, notes=notes, actor_id=user_id)
         return self.db.get_commercial_offer_bundle(offer_id)
 
     def delete_commercial_offer_for_admin(self, *, offer_id: int) -> None:

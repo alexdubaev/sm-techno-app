@@ -11,7 +11,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import quote
@@ -42,6 +42,7 @@ from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
+from stock_sync_web.crm_pipeline import ActivityKind
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -2032,6 +2033,53 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
         return {"event": _serialize_crm_event(event)}
     except Exception as exc:
         _crm_error(exc)
+
+
+def _crm_pipeline(method, current_user, *args, **kwargs):
+    from stock_sync_web.crm_pipeline import CrmPipelineRepository
+
+    service = _company_service()
+    if service.onec_enabled:
+        raise HTTPException(404, "Воронка CRM недоступна для этой компании.")
+    try:
+        return getattr(CrmPipelineRepository(service.db), method)(int(current_user["id"]), *args, **kwargs)
+    except (PermissionError, ValueError) as exc:
+        _crm_error(exc)
+
+
+@app.post("/api/crm/clients/{client_id}/calls", status_code=201)
+def save_crm_call(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_call", current_user, client_id, payload)
+
+
+@app.get("/api/crm/clients/{client_id}/deals")
+def list_crm_deals(client_id: int, current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("list_deals", current_user, client_id)
+
+
+@app.post("/api/crm/clients/{client_id}/deals", status_code=201)
+def create_crm_deal(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_deal", current_user, client_id, payload)
+
+
+@app.put("/api/crm/clients/{client_id}/deals/{deal_id}")
+def update_crm_deal(client_id: int, deal_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_deal", current_user, client_id, payload, deal_id)
+
+
+@app.get("/api/crm/manager-activity")
+def get_crm_manager_activity(
+    start: date | None = None,
+    end: date | None = None,
+    manager_id: int | None = Query(None, alias="managerId", ge=1),
+    kind: ActivityKind = "all",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, alias="pageSize", ge=1, le=100),
+    include_items: bool = Query(True, alias="includeItems"),
+    context: CompanyContext = Depends(_get_company_context),
+):
+    return _crm_pipeline("report", context.actor, context.timezone, start, end,
+                         manager_id=manager_id, kind=kind, page=page, page_size=page_size, include_items=include_items)
 
 
 @app.get("/api/crm/clients/{client_id}/events")

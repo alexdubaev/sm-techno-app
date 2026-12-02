@@ -49,6 +49,7 @@ export type CrmClientDetailControllerOptions = {
   canResolveSyncConflicts: boolean;
   onChanged: (ownerId: number, activeTab: ActiveTab) => void;
   primaryArchiveMode?: boolean;
+  localCompany?: boolean;
   onPrimaryArchiveChanged?: () => void | Promise<void>;
 };
 
@@ -102,6 +103,7 @@ export type DetailController = {
   editContact: (contact: CrmContact) => void;
   deleteContact: () => Promise<void>;
   saveEvent: (event: SubmitEvent<HTMLFormElement>) => Promise<boolean | void>;
+  refreshCallHistory: () => void;
   saveClientNote: (body: string) => Promise<boolean | void>;
   saveReminder: (event: SubmitEvent<HTMLFormElement>) => Promise<boolean | void>;
   transitionReminder: (reminder: CrmReminder, action: "complete" | "cancel") => Promise<void>;
@@ -156,11 +158,12 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     canResolveSyncConflicts: requestedCanResolveSyncConflicts,
     onChanged,
     primaryArchiveMode = false,
+    localCompany = false,
     onPrimaryArchiveChanged,
   } = options;
   const canEditWorkspace = requestedCanEditWorkspace && !primaryArchiveMode;
   const canManageReminders = requestedCanManageReminders && !primaryArchiveMode;
-  const canResolveSyncConflicts = requestedCanResolveSyncConflicts && !primaryArchiveMode;
+  const canResolveSyncConflicts = requestedCanResolveSyncConflicts && !primaryArchiveMode && !localCompany;
   const [currentClient, setCurrentClient] = useState(client);
   const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [events, setEvents] = useState<CrmEvent[]>([]);
@@ -213,6 +216,14 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     setReminders(items.filter((reminder) => reminder.clientId === currentClient.id && reminder.status === "active"));
   }, [currentClient.id, ownerId]);
 
+  const refreshCallHistory = () => {
+    void Promise.all([fetchCrmEvents(currentClient.id, ownerId), refreshReminders()]).then(
+      ([nextEvents]) => setEvents(nextEvents),
+      () => setError("Звонок сохранён. Откройте карточку снова, чтобы обновить историю."),
+    );
+    notifyChanged();
+  };
+
   useEffect(() => {
     let active = true;
     if (primaryArchiveMode) {
@@ -229,10 +240,10 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
       fetchCrmClientNote(currentClient.id, ownerId),
       fetchCrmReminders(ownerId),
       fetchCrmAudit(currentClient.id, ownerId),
-      currentClient.linkedCounterpartyId === null
+      !localCompany && currentClient.linkedCounterpartyId === null
         ? fetchCrmLinkCandidates(currentClient.id, ownerId)
         : Promise.resolve<CrmLinkCandidate[]>([]),
-      fetchCrmSyncConflicts(currentClient.id, ownerId),
+      localCompany ? Promise.resolve<CrmSyncConflict[]>([]) : fetchCrmSyncConflicts(currentClient.id, ownerId),
     ])
       .then(([nextContacts, nextEvents, nextNote, nextReminders, nextAudit, nextCandidates, nextConflicts]) => {
         if (!active) return;
@@ -253,7 +264,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     return () => {
       active = false;
     };
-  }, [currentClient.id, currentClient.linkedCounterpartyId, ownerId, primaryArchiveMode]);
+  }, [currentClient.id, currentClient.linkedCounterpartyId, localCompany, ownerId, primaryArchiveMode]);
 
   const saveContact = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -635,7 +646,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
 
   const canManageLocalClient = !primaryArchiveMode && isAdmin && currentClient.linkedCounterpartyId === null;
   const canRemoveAssignment = !primaryArchiveMode && isAdmin && currentClient.linkedCounterpartyId !== null && currentClient.assignment !== null && currentClient.assignment.archivedAt === null;
-  const canConfirmExistingLink = canEditWorkspace && currentClient.linkedCounterpartyId === null && currentClient.syncStatus !== "archived";
+  const canConfirmExistingLink = !localCompany && canEditWorkspace && currentClient.linkedCounterpartyId === null && currentClient.syncStatus !== "archived";
   const canArchivePrimaryClient = isAdmin && activeTab === "primary" && !primaryArchiveMode && currentClient.linkedCounterpartyId !== null;
   const canRestorePrimaryClient = isAdmin && activeTab === "primary" && primaryArchiveMode;
 
@@ -689,6 +700,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     editContact,
     deleteContact,
     saveEvent,
+    refreshCallHistory,
     saveClientNote,
     saveReminder,
     transitionReminder,

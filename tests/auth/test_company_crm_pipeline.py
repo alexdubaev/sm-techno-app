@@ -1,0 +1,82 @@
+from tests.auth.test_company_context import _owner
+
+
+def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, monkeypatch):
+    from tests.test_crm_import import workbook
+
+    http = auth_api.client
+    owner, legacy_headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key="test-crm-pipeline")
+    tenant = {"X-Company-Id": company["id"]}
+    admin_headers = {**legacy_headers, **tenant}
+    members = []
+    for username in ("first-crm-manager", "second-crm-manager"):
+        auth_api.service.create_user(username=username, password="synthetic-test-password", role="user", full_name=username)
+        user = auth_api.service.db.get_user_by_username(username)
+        registry.set_membership(owner, company["id"], user["id"], "manager")
+        headers = auth_api.bearer(auth_api.login(username, "synthetic-test-password"))
+        members.append((user["id"], {**headers, **tenant}))
+    (first, first_headers), (second, second_headers) = members
+    data = workbook([{"Компания": "Новая компания", "Город": "Казань", "Телефон": "555-0101"}],
+                    [{"Компания": "Новая компания", "Контактное лицо": "Мария", "Телефон": "555-0101"}])
+    upload = {"file": ("sample.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    assert http.post("/api/crm/import", headers=first_headers, files=upload).status_code == 403
+    response = http.post("/api/crm/import", headers=admin_headers, files=upload)
+    assert response.status_code == 200, response.text
+    rows = http.get("/api/crm/queue", headers=admin_headers).json()["items"]
+    assert len(rows) == 1 and rows[0]["managerId"] is None
+    client_id = rows[0]["id"]
+    path = f"/api/crm/clients/{client_id}"
+    assert http.get("/api/crm/queue", headers=first_headers).status_code == 403
+    assert http.get("/api/crm/queue", headers=legacy_headers).status_code == 404
+    assert http.get(path, headers=first_headers).status_code == 403
+    assert http.get("/api/clients", headers=first_headers).json()["items"] == []
+    assert http.put(f"{path}/allocation", headers=admin_headers, json={"managerId": first, "expectedManagerId": None}).status_code == 200
+
+
+    calls = f"{path}/calls"
+    report_url = "/api/crm/manager-activity"
+    assert http.get(report_url, headers=first_headers).status_code == 403
+    assert http.get(report_url, headers=legacy_headers).status_code == 404
+    for payload in [
+        {"outcome": "no_answer"},
+        {"outcome": "reached", "comment": "Обещали КП", "followUpAt": "2022-01-02T10:00:00Z"},
+        {"outcome": "refused", "reason": "Цена", "comment": "Дороже бюджета"},
+    ]:
+        response = http.post(calls, headers=first_headers, json=payload)
+        assert response.status_code == 201, response.text
+    deal_path = f"{path}/deals"
+    created = http.post(deal_path, headers=first_headers, json={"title": "Станок", "amount": 125000})
+    assert created.status_code == 201, created.text
+    deal = created.json()["deal"]
+    assert http.put(f"{deal_path}/{deal['id']}", headers=first_headers,
+                    json={"stage": "won", "expectedVersion": deal["version"]}).status_code == 200
+    assert http.put(f"{path}/allocation", headers=admin_headers,
+                    json={"managerId": second, "expectedManagerId": first}).status_code == 200
+    assert http.post(calls, headers=first_headers, json={"outcome": "no_answer"}).status_code == 403
+    assert http.get(deal_path, headers=first_headers).status_code == 403
+    assert http.get(deal_path, headers=second_headers).json()["items"][0]["stage"] == "won"
+    response = http.get(report_url, headers=admin_headers)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert {key: report["totals"][key] for key in ("attempts", "contacts", "refusals", "won", "wonAmount")} == {
+        "attempts": 3, "contacts": 1, "refusals": 1, "won": 1, "wonAmount": 125000,
+    }
+    assert all(row["managerId"] == first for row in report["items"] if row["kind"] == "call")
+    refusal = next(row for row in report["items"] if row["outcome"] == "refused")
+    assert refusal["reason"] == "Цена" and refusal["comment"] == "Дороже бюджета"
+    assert report["totals"]["overdue"] == 1
+    detail = {"managerId": first, "kind": "call", "pageSize": 2}
+    page_one = http.get(report_url, headers=admin_headers, params=detail).json()
+    page_two = http.get(report_url, headers=admin_headers, params={**detail, "page": 2}).json()
+    assert page_one["totals"] == page_two["totals"] == report["totals"]
+    assert page_one["page"] == {"number": 1, "size": 2, "hasNext": True}
+    assert page_two["page"] == {"number": 2, "size": 2, "hasNext": False}
+    items = page_one["items"] + page_two["items"]
+    assert len({item["id"] for item in items}) == 3
+    assert all(item["kind"] == "call" and item["managerId"] == first for item in items)
+    assert http.get(report_url, headers=first_headers, params=detail).status_code == 403
+    assert http.get(report_url, headers=admin_headers, params={**detail, "managerId": second}).json()["items"] == []
+    assert http.get(report_url, headers=admin_headers, params={"includeItems": "false"}).json()["items"] == []
+    assert any("Обещали КП" in row["body"] for row in http.get(f"{path}/events", headers=second_headers).json()["items"])

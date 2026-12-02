@@ -37,6 +37,7 @@ type MobileClientCardProps = {
   activeActionsClientId: number | null;
   activeTab: 'primary' | number;
   canEditWorkspace: boolean;
+  usesAllocation?: boolean;
   client: CrmWorkspaceClient;
   color: string | null;
   dragControls?: MobileDragControls;
@@ -52,6 +53,7 @@ export function MobileClientCard({
   activeActionsClientId,
   activeTab,
   canEditWorkspace,
+  usesAllocation,
   client,
   color,
   dragControls,
@@ -129,7 +131,7 @@ export function MobileClientCard({
               ].join(' · ')}
             </p>
           </button>
-          {activeTab === 'primary' ? (
+          {activeTab === 'primary' && !usesAllocation ? (
             <div className="app-crm-client-inset app-crm-client-inset--owners mt-2 min-w-0 rounded-[9px] border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-1.5 text-[11px] font-semibold leading-4 text-[#0F766E] [overflow-wrap:anywhere]">
               <WorkOwnersStatus owners={client.workOwners} variant="mobile" />
             </div>

@@ -989,6 +989,11 @@ class CrmRepository:
     def list_events_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
             self._require_personal_access(conn, actor_id, owner_id, client_id)
+            if self.db.crm_allocation_enabled:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "e.crm_client_id")
+                return [dict(row) for row in conn.execute(
+                    f"""SELECT e.* FROM crm_events e WHERE e.crm_client_id=? AND e.kind='call' AND ({scope})
+                    ORDER BY e.created_at,e.id""", (client_id, *params))]
         return self._list_events(owner_id, client_id)
 
     def get_client_note_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> dict[str, Any] | None:
