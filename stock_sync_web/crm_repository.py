@@ -1313,6 +1313,8 @@ class CrmRepository:
             )
 
     def _require_primary_client(self, conn: sqlite3.Connection, client_id: int) -> None:
+        if self.db.crm_allocation_enabled:
+            raise PermissionError("Основная вкладка 1С недоступна для этой компании.")
         self._require_row(
             conn,
             "SELECT id FROM crm_clients WHERE id = ? AND linked_counterparty_id IS NOT NULL AND COALESCE(is_inactive, 0) = 0 AND crm_archived_at IS NULL",

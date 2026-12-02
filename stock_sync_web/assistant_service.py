@@ -340,7 +340,8 @@ class DocumentAssistantService:
         result['missing_fields']=[key for key in result.get('missing_fields',[]) if not legal.get(key)]
         # Filesystem lock is also cross-process. The DB claim survives a process dying while a POST is in flight.
         with storage_operation_lock(self.service._storage_operation_root()):
-            existing_id,_=self.repository.match_document_identity(card)
+            self._require_assigned_client(actor, job['clientId'])
+            existing_id,_=self._match_reviewed_identity(actor, card)
             if job['clientId'] is not None:
                 self._validate_document_client_identity(job['clientId'],card)
                 if existing_id is not None and existing_id!=job['clientId']: raise DocumentConflict('Реквизиты относятся к другой карточке клиента.')
@@ -386,11 +387,28 @@ class DocumentAssistantService:
         if inn and inn!=card['inn'] or card['legal_type']=='legal_entity' and kpp and kpp!=card['kpp']:
             raise DocumentConflict('ИНН/КПП реквизитов не совпадают с клиентом. Выберите правильную карточку.')
 
+    def _match_reviewed_identity(self, actor, card):
+        restricted = not getattr(self.service, "onec_enabled", True) and actor.get("role") != "admin"
+        try:
+            # Keep the full identity checks so a hidden duplicate cannot be
+            # treated as a new client or silently merged into a visible card.
+            client_id, cached = self.repository.match_document_identity(card)
+        except DocumentConflict:
+            if restricted:
+                raise DocumentPermissionError("Нет доступа к карточке клиента.") from None
+            raise
+        if restricted:
+            if client_id is None:
+                raise DocumentPermissionError("Нет доступа к карточке клиента.")
+            self._require_assigned_client(actor, client_id)
+        return client_id, cached
+
     def _resolve_reviewed_client(self,actor,job,card):
         from stock_sync_desktop.onec_api import OneCIdentityConflictError
         if job['crm_client_id'] is not None:
+            self._require_assigned_client(actor, job['crm_client_id'])
             return job['crm_client_id'],{'status':'existing'}
-        client_id,cached=self.repository.match_document_identity(card)
+        client_id,cached=self._match_reviewed_identity(actor, card)
         if client_id is not None:
             self._require_assigned_client(actor, client_id)
             return client_id,{'status':'existing'}

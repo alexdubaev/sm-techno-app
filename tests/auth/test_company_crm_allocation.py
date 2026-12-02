@@ -64,3 +64,55 @@ def test_assignment_controls_crm_pickers_documents_and_reminders(auth_api, monke
     assert http.post("/api/crm/distribution/preview", headers=admin_headers, json=params).json()["available"] == 0
     assert http.post("/api/crm/distribution/preview", headers=admin_headers, json={**params, "includeReleased": True}).json()["available"] == 1
     assert len(http.get(f"{path}/allocation", headers=admin_headers).json()["items"]) == 3
+
+def _unassigned_manager(auth_api, monkeypatch, operation_key):
+    owner, _ = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key=operation_key)
+    manager_id = auth_api.service.create_user(
+        username="review-manager", password="synthetic-test-password", role="user", full_name="Review manager",
+    )
+    registry.set_membership(owner, company["id"], manager_id, "manager")
+    headers = auth_api.bearer(auth_api.login("review-manager", "synthetic-test-password"))
+    return registry._service(company["id"]).db, manager_id, {**headers, "X-Company-Id": company["id"]}
+
+
+def test_unassigned_client_contract_is_indistinguishable_from_no_accessible_match(auth_api, monkeypatch):
+    db, manager_id, headers = _unassigned_manager(auth_api, monkeypatch, "review-contract-access")
+    client = db.create_crm_client_card(dict(document_name="Synthetic client", inn="1000000001", kpp="000001001"))
+    with db.transaction() as conn:
+        contract_id = conn.execute("""INSERT INTO documents(document_type,number,crm_client_id,client_name_snapshot,
+            document_date,output_path,created_at,updated_at) VALUES ('contract','SYN-121',?,'Synthetic client','2026-11-06','','t','t')""",
+            (client["id"],)).lastrowid
+        conn.execute("INSERT INTO client_document_state(crm_client_id,contract_document_id) VALUES (?,?)",
+                     (client["id"], contract_id))
+        conn.execute("""INSERT INTO document_assistant_jobs(id,actor_user_id,kind,input_asset_ids,status,result_json,created_at,updated_at)
+            VALUES ('synthetic-review',?,'requisites','[]','review','{"payload":{}}','2026-11-05','2026-11-05')""",
+            (manager_id,))
+    base = "/api/document-assistant/jobs/synthetic-review"
+    fields = dict(document_name="Synthetic client", full_name="Synthetic client", inn="1000000001", kpp="000001001")
+    preview = auth_api.client.post(f"{base}/client-match", headers=headers, json=dict(version=1, fields=fields))
+    assert preview.status_code == 200 and preview.json() == {"status": "not_found", "candidates": []}
+    denied = []
+    for inn, number in (("1000000001", "SYN-121"), ("1000000001", "DIFFERENT"), ("1000000002", "DIFFERENT")):
+        confirmation = dict(version=1, fields=dict(fields, inn=inn, contract_number=number, contract_date="2026-11-06"),
+                            operationKey="review-confirmation", action="generate_contract")
+        denied.append(auth_api.client.post(f"{base}/confirm", headers=headers, json=confirmation))
+    assert [response.status_code for response in denied] == [403, 403, 403], [response.text for response in denied]
+    assert denied[0].json() == denied[1].json() == denied[2].json()
+
+
+def test_company_manager_cannot_edit_or_enumerate_linked_primary_rows(auth_api, monkeypatch):
+    db, _, headers = _unassigned_manager(auth_api, monkeypatch, "review-primary-permissions")
+    with db.transaction() as conn:
+        for index in range(2):
+            counterparty_id = conn.execute("""INSERT INTO counterparties(onec_key,name,updated_at)
+                VALUES (?, 'Synthetic counterparty', 't')""", (f"synthetic-{index}",)).lastrowid
+            conn.execute("""INSERT INTO crm_clients(name,linked_counterparty_id,created_at,updated_at)
+                VALUES ('Synthetic client',?,'t','t')""", (counterparty_id,))
+    http = auth_api.client
+    preference = http.put("/api/crm/clients/1/primary-row-preference", headers=headers,
+                          json={"colorKey": "blue", "expectedOrderVersion": 0})
+    reorder = http.post("/api/crm/primary/reorder", headers=headers,
+                        json={"clientId": 2, "beforeClientId": 1, "expectedOrderVersion": 0})
+    assert (preference.status_code, reorder.status_code) == (403, 403), (preference.text, reorder.text)
