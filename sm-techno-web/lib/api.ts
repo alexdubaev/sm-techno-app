@@ -48,6 +48,8 @@ export class ApiRequestError extends Error {
   }
 }
 
+export const COMPANY_ACCESS_LOST_EVENT = "sm-techno-company-access-lost";
+
 const transientResponseStatuses = new Set([502, 503, 504]);
 const retryDelaysMs = [500, 1500];
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -115,7 +117,16 @@ async function fetchWithRetry(
         continue;
       }
 
-      responseGenerations.set(response, requestGeneration);
+      const context: ResponseContext = { generation: requestGeneration };
+      if (response.status === 403) {
+        const headers = new Headers(scopedInit.headers);
+        const [pathname, query] = input.split("?", 2);
+        context.companyId = new URLSearchParams(query).get("companyId")
+          ?? headers.get("X-Company-Id")
+          ?? /^\/api\/companies\/([^/]+)\//.exec(pathname)?.[1];
+        context.authorization = headers.get("Authorization");
+      }
+      responseContexts.set(response, context);
       return response;
     } catch (error: unknown) {
       if (timedOut) {
@@ -147,7 +158,8 @@ type GetCacheEntry = {
 // кэш целиком. Существует только в браузере, на сервере кэширование выключено.
 const getCache = new Map<string, GetCacheEntry>();
 const inflightGetRequests = new Map<string, Promise<unknown>>();
-const responseGenerations = new WeakMap<Response, number>();
+type ResponseContext = { generation: number; companyId?: string; authorization?: string | null };
+const responseContexts = new WeakMap<Response, ResponseContext>();
 let cacheGeneration = 0;
 type ApiCacheInvalidationListener = (reason: 'data' | 'session') => void;
 const apiCacheInvalidationListeners = new Set<ApiCacheInvalidationListener>();
@@ -255,7 +267,7 @@ export type AppUserPayload = {
 export type AppUserUpdatePayload = {
   fullName: string;
   appPassword?: string;
-  role: AppUser["role"];
+  role?: AppUser["role"];
   isActive: boolean;
   onecUsername: string;
   onecPassword?: string;
@@ -372,7 +384,8 @@ async function parseJsonResponse<T>(response: Response, fallbackMessage: string)
       // Keep fallback if the response body is not JSON.
     }
 
-    const responseGeneration = responseGenerations.get(response) ?? cacheGeneration;
+    const responseContext = responseContexts.get(response);
+    const responseGeneration = responseContext?.generation ?? cacheGeneration;
     if (
       response.status === 401
       && responseGeneration === cacheGeneration
@@ -380,6 +393,17 @@ async function parseJsonResponse<T>(response: Response, fallbackMessage: string)
     ) {
       invalidateApiCache('session');
       window.dispatchEvent(new CustomEvent("sm-techno-auth-expired"));
+    }
+
+    if (
+      response.status === 403
+      && detail === "Компания недоступна."
+      && responseContext?.companyId
+      && responseGeneration === cacheGeneration
+      && responseContext.authorization === `Bearer ${loadAuthTokenFromStorage()}`
+      && typeof window !== "undefined"
+    ) {
+      window.dispatchEvent(new CustomEvent(COMPANY_ACCESS_LOST_EVENT, { detail: responseContext.companyId }));
     }
 
     throw new ApiRequestError(message, response.status, detail);

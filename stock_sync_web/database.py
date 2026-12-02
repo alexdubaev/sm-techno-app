@@ -1211,7 +1211,7 @@ class WebDatabase(Database):
         self,
         user_id: int,
         *,
-        role: str,
+        role: str | None,
         is_active: bool,
         full_name: str | None = None,
         onec_username: str | None = None,
@@ -1219,7 +1219,6 @@ class WebDatabase(Database):
         new_password: str | None = None,
     ) -> None:
         """Update an account and its session policy in one transaction."""
-        normalized_role = self._normalize_role(role)
         password_change = bool(new_password and new_password.strip())
         if password_change and len(new_password or "") < 6:
             raise ValueError("Пароль должен содержать минимум 6 символов.")
@@ -1241,6 +1240,7 @@ class WebDatabase(Database):
             if existing is None:
                 raise ValueError("Пользователь не найден.")
 
+            normalized_role = self._normalize_role(existing["role"] if role is None else role)
             if (
                 str(existing["role"] or "") == "admin"
                 and bool(existing["is_active"])

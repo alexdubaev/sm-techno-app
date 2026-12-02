@@ -7,7 +7,7 @@ import { describe, expect, test } from 'vitest';
 import { CompanySwitcher } from '@/components/settings/company-switcher';
 import { useSettingsDirtyState } from '@/components/settings/users/use-settings-dirty-state';
 import { AuthProvider, useAuth } from '@/components/auth-provider';
-import { fetchOrderDetails, fetchOrders } from '@/lib/api';
+import { fetchOrderDetails, fetchOrders, requestJsonWithInit } from '@/lib/api';
 import { LEGACY_COMPANY_ID } from '@/lib/company-context';
 import {
   AUTH_SESSION_STORAGE_KEY,
@@ -171,6 +171,78 @@ describe('AuthProvider', () => {
     expect(await screen.findByText(context)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Прочитать заказ' }));
     expect(await screen.findByText(explicit ? 'Заказ SIRNICE' : 'Заказ СМ ТЕХНО')).toBeVisible();
+  });
+
+  test('a revoked observer loses mounted company records after an explicit current-company denial', async () => {
+    const observer = account(23, 'investor', 'observer');
+    const companyId = 'c'.repeat(32);
+    const refresh = deferred<void>();
+    const legacy = { id: LEGACY_COMPANY_ID, name: 'СМ ТЕХНО', role: 'observer', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } };
+    let accessRevoked = false;
+    let unrelatedDenied = false;
+    saveAuthSessionToStorage(session('observer-session', observer));
+    window.history.replaceState(null, '', '/crm');
+    server.use(
+      http.get('/api/auth/me', () => HttpResponse.json({ user: observer })),
+      http.get('/api/companies', async () => {
+        if (accessRevoked) {
+          await refresh.promise;
+          return HttpResponse.json({ items: [legacy], isOwner: false });
+        }
+        return HttpResponse.json({ isOwner: false, items: [
+          { id: companyId, name: 'SIRNICE', role: 'observer', isLegacy: false, timezone: 'Europe/Moscow', capabilities: { onec: false } },
+          legacy,
+        ] });
+      }),
+      http.get('/api/crm/clients', ({ request }) => {
+        if (request.headers.get('x-company-id') !== companyId
+            || request.headers.get('authorization') !== 'Bearer observer-session' || accessRevoked) {
+          return HttpResponse.json({ detail: 'Компания недоступна.' }, { status: 403 });
+        }
+        if (unrelatedDenied) return HttpResponse.json({ detail: 'Недостаточно прав.' }, { status: 403 });
+        return HttpResponse.json({ items: ['Доступная карточка клиента'] });
+      }),
+    );
+
+    function ClientRecords() {
+      const [items, setItems] = useState<string[]>([]);
+      const [failed, setFailed] = useState(0);
+      const load = (headers?: HeadersInit) => {
+        void requestJsonWithInit<{ items: string[] }>('/api/crm/clients', { headers }, 'Ошибка CRM')
+          .then((result) => setItems(result.items), () => setFailed((count) => count + 1));
+      };
+      return (
+        <div>
+          <button type="button" onClick={() => load()}>Обновить CRM</button>
+          <button type="button" onClick={() => load({ 'X-Company-Id': LEGACY_COMPANY_ID })}>Проверить другую компанию</button>
+          <button type="button" onClick={() => load({ Authorization: 'Bearer old-observer-session' })}>Проверить другую сессию</button>
+          {items.map((item) => <p key={item}>{item}</p>)}
+          <output>{failed}</output>
+        </div>
+      );
+    }
+
+    render(<AuthProvider><ClientRecords /></AuthProvider>);
+    const update = await screen.findByRole('button', { name: 'Обновить CRM' });
+    await userEvent.click(update);
+    expect(await screen.findByText('Доступная карточка клиента')).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Проверить другую компанию' }));
+    expect(await screen.findByText('1')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Проверить другую сессию' }));
+    expect(await screen.findByText('2')).toBeVisible();
+    unrelatedDenied = true;
+    await userEvent.click(update);
+    expect(await screen.findByText('3')).toBeVisible();
+    expect(screen.getByText('Доступная карточка клиента')).toBeVisible();
+
+    accessRevoked = true;
+    await userEvent.click(update);
+    expect(await screen.findByRole('heading', { name: 'Доступ к компании' })).toBeVisible();
+    expect(screen.queryByText('Доступная карточка клиента')).not.toBeInTheDocument();
+    await act(async () => refresh.resolve());
+    expect(await screen.findByRole('link', { name: 'СМ ТЕХНО' })).toBeVisible();
+    expect(loadAuthSessionFromStorage()?.token).toBe('observer-session');
   });
 
   test('canceling a switch with unsaved edits keeps the tab and its requests in the original company', async () => {

@@ -173,7 +173,7 @@ export function UsersSettings({
         : selected
           ? await updateUser(selected.id, {
               fullName: draft.fullName.trim(),
-              role: draft.role,
+              ...(draft.role !== selected.role ? { role: draft.role } : {}),
               isActive: draft.isActive,
               onecUsername: draft.onecUsername.trim(),
               ...(draft.appPassword ? { appPassword: draft.appPassword } : {}),

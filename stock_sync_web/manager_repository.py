@@ -188,9 +188,12 @@ class ManagerRepository:
         return dict(id=row['id'], userId=row['user_id'], name=row['display_name'],
                     archived=row['user_id'] is None, avatarVersion=row['avatar_version'], hasAvatar=bool(row['has_avatar']))
 
-    def managers(self, actor):
+    def _require_admin_read(self, actor):
         if not can_view_admin_data(actor):
             self._admin(actor)
+
+    def managers(self, actor):
+        self._require_admin_read(actor)
         with self._read() as conn:
             return [dict(id=r['id'], userId=r['user_id'], name=r['display_name'],
                          archived=r['user_id'] is None, active=bool(r['is_active']))
@@ -710,7 +713,7 @@ class ManagerRepository:
         return response
 
     def history(self, actor, manager_id, month, page=1):
-        self._admin(actor)
+        self._require_admin_read(actor)
         month_key(month)
         with self._read() as conn:
             account = self._account(conn, actor, manager_id)
@@ -725,7 +728,7 @@ class ManagerRepository:
             return dict(items=items, total=total)
 
     def snapshots(self, actor, manager_id, month):
-        self._admin(actor)
+        self._require_admin_read(actor)
         month_key(month)
         with self._read() as conn:
             account = self._account(conn, actor, manager_id)
@@ -733,7 +736,7 @@ class ManagerRepository:
                     for r in conn.execute('SELECT id,at,actor_name,version FROM manager_snapshots WHERE manager_id=? AND month=? ORDER BY id DESC LIMIT 30', (account['id'], month))]
 
     def snapshot(self, actor, snapshot_id, page=1):
-        self._admin(actor)
+        self._require_admin_read(actor)
         with self._read() as conn:
             row = conn.execute('SELECT * FROM manager_snapshots WHERE id=?', (snapshot_id,)).fetchone()
             if row is None:

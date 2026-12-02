@@ -1169,12 +1169,8 @@ def update_user_account(
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
     _require_platform_account_admin(current_user, user_id)
-    target_user = _company_service().get_user(user_id)
-    if not target_user:
-        raise HTTPException(400, "Пользователь не найден.")
-    default_role = "observer" if target_user["role"] == "observer" else "user"
-    role = str(payload.get("role") or default_role).strip() or default_role
-    if role.casefold() == "observer" and user_id == CompanyRegistry.owner_user_id():
+    role = str(payload.get("role") or "").strip() or None
+    if role and role.casefold() == "observer" and user_id == CompanyRegistry.owner_user_id():
         raise HTTPException(403, "Владелец не может быть наблюдателем.")
     is_active = bool(payload.get("isActive", payload.get("is_active", True)))
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")

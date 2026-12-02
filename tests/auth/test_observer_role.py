@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 
 from stock_sync_web.company_context import LEGACY_COMPANY_ID
@@ -210,3 +213,68 @@ def test_transition_to_observer_does_not_restore_old_company_privileges(observer
     assert http.patch(f"/api/users/{user_id}", headers=admin, json={"fullName": "Observer edited"}).json()["user"]["role"] == "observer"
     assert http.patch(f"/api/users/{user_id}", headers=admin, json={"role": "user"}).status_code == 200
     assert http.get("/api/settings/system", headers=tenant).status_code == 403
+
+
+
+def test_profile_patch_does_not_overwrite_a_concurrently_changed_role(observer_access, auth_api, monkeypatch):
+    http, admin, _, _ = observer_access
+    created = http.post("/api/users", headers=admin, json={
+        "username": "profile-edit", "password": PASSWORD, "role": "user",
+    })
+    user_id = created.json()["user"]["id"]
+    account_url = f"/api/users/{user_id}"
+    membership_url = f"/api/companies/{LEGACY_COMPANY_ID}/members/{user_id}"
+    profile_ready = Event()
+    role_saved = Event()
+    update = auth_api.service.update_user_account
+
+    def pause_profile_update(**kwargs):
+        if kwargs["full_name"] == "Updated profile":
+            profile_ready.set()
+            assert role_saved.wait(10)
+        return update(**kwargs)
+
+    monkeypatch.setattr(auth_api.service, "update_user_account", pause_profile_update)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        profile = pool.submit(http.patch, account_url, headers=admin, json={"fullName": "Updated profile"})
+        try:
+            assert profile_ready.wait(10)
+            assert http.patch(account_url, headers=admin, json={"role": "observer"}).status_code == 200
+            assert http.put(membership_url, headers=admin, json={"role": "observer"}).status_code == 200
+        finally:
+            role_saved.set()
+        updated = profile.result(timeout=10)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["user"]["role"] == "observer"
+    assert updated.json()["user"]["fullName"] == "Updated profile"
+    observer = auth_api.bearer(auth_api.login("profile-edit", PASSWORD))
+    assert http.get("/api/companies", headers=observer).json()["items"][0]["role"] == "observer"
+
+
+def test_observer_can_read_sales_history_and_snapshots_without_manager_write_access(observer_access, auth_api):
+    http, admin, observer, user_id = observer_access
+    assert http.put(f"/api/companies/{LEGACY_COMPANY_ID}/members/{user_id}", headers=admin,
+                    json={"role": "observer"}).status_code == 200
+    created = http.post("/api/users", headers=admin, json={
+        "username": "history-seller", "password": PASSWORD, "role": "user",
+    })
+    assert created.status_code == 200, created.text
+    seller = auth_api.bearer(auth_api.login("history-seller", PASSWORD))
+    month = "2026-10"
+    manager_id = http.get("/api/manager/dashboard", headers=seller, params={"month": month}).json()["account"]["id"]
+    base = {"managerId": manager_id, "month": month, "reason": "Synthetic history"}
+    terms = {**base, "version": 0, "kind": "terms", "plan": 1000, "fixed": 200, "rate": 100, "mode": "plan"}
+    close = {**base, "version": 1, "kind": "close"}
+    for change in (terms, close):
+        assert http.post("/api/manager/changes", headers=admin, json=change).status_code == 200
+    snapshots = f"/api/manager/snapshots?managerId={manager_id}&month={month}"
+    snapshot_id = http.get(snapshots, headers=admin).json()[0]["id"]
+    for path in (f"/api/manager/history?managerId={manager_id}&month={month}", snapshots,
+                 f"/api/manager/snapshots/{snapshot_id}"):
+        expected = http.get(path, headers=admin)
+        assert expected.status_code == 200
+        result = http.get(path, headers=observer)
+        assert result.status_code == 200, result.text
+        assert result.json() == expected.json()
+        assert http.get(path, headers=seller).status_code == 403
+    assert http.post("/api/manager/changes", headers=observer, json=close).status_code == 403

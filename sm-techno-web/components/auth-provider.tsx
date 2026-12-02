@@ -13,6 +13,7 @@ import {
 
 import {
   ApiRequestError,
+  COMPANY_ACCESS_LOST_EVENT,
   fetchCompanyAccess,
   fetchCurrentUser,
   invalidateApiCache,
@@ -66,8 +67,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [companyError, setCompanyError] = useState<string | null>(null);
   const sessionRevisionRef = useRef(0);
+  const companyReloadRevisionRef = useRef(0);
 
-  const loadCompanies = useCallback(async (userId: number, isCurrent: () => boolean) => {
+  const loadCompanies = useCallback(async (userId: number, isCurrentSession: () => boolean) => {
+    const revision = ++companyReloadRevisionRef.current;
+    const isCurrent = () => isCurrentSession() && companyReloadRevisionRef.current === revision;
     try {
       const nextAccess = await fetchCompanyAccess();
       if (!isCurrent()) return;
@@ -219,6 +223,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('pageshow', handlePageRestore);
     };
   }, [resetSession]);
+
+  const observerCompanyId = company?.role === 'observer' ? company.id : null;
+  const sessionUserId = session?.user.id;
+
+  useEffect(() => {
+    if (!observerCompanyId || sessionUserId === undefined) return;
+
+    const handleCompanyAccessLost = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== observerCompanyId || getActiveCompanyId() !== observerCompanyId) return;
+
+      const revision = sessionRevisionRef.current;
+      setActiveCompanyId(null);
+      invalidateApiCache();
+      setCompany(null);
+      setAccess(null);
+      void loadCompanies(sessionUserId, () => sessionRevisionRef.current === revision);
+    };
+    window.addEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
+    return () => window.removeEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
+  }, [loadCompanies, observerCompanyId, sessionUserId]);
 
   const handleLogin = useCallback(
     async (username: string, password: string) => {

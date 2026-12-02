@@ -259,7 +259,7 @@ class WebStockSyncService:
         self,
         *,
         user_id: int,
-        role: str,
+        role: str | None,
         is_active: bool,
         full_name: str | None = None,
         onec_username: str | None = None,
