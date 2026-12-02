@@ -120,16 +120,21 @@ class CompanyRegistry:
         return dict(row) if row is not None else None
 
     @staticmethod
+    def _platform_role(account):
+        return "admin" if account["role"] == "admin" else "manager"
+
+    @staticmethod
     def _role(conn, company_id, account):
         row = conn.execute(
             """SELECT role FROM platform_company_memberships
                WHERE company_id=? AND user_id=?""", (company_id, account["id"]),
         ).fetchone()
-        if row is not None:
-            return None if row["role"] == "revoked" else row["role"]
+        if row is not None and row["role"] == "revoked":
+            return None
         if company_id == LEGACY_COMPANY_ID:
-            return "admin" if account["role"] == "admin" else "manager"
-        return None
+            # Legacy permissions still read users.role in the business database.
+            return CompanyRegistry._platform_role(account)
+        return row["role"] if row is not None else None
 
     @staticmethod
     def _company(conn, company_id):
@@ -336,13 +341,16 @@ class CompanyRegistry:
                     continue
                 if not members and not self.is_owner(actor) and account["id"] == self.owner_user_id():
                     continue
-                result.append({
+                view = {
                     "userId": account["id"],
                     "username": account["username"],
                     "fullName": account["full_name"] or "",
                     "role": role,
                     "isOwner": account["id"] == self.owner_user_id(),
-                })
+                }
+                if company_id == LEGACY_COMPANY_ID and not members:
+                    view["platformRole"] = self._platform_role(account)
+                result.append(view)
             return result
 
     def list_members(self, actor, company_id):
@@ -376,13 +384,22 @@ class CompanyRegistry:
                 raise PermissionError("Нельзя изменить доступ владельца.")
             if (previous == "admin" or role == "admin") and not owner:
                 raise PermissionError("Права администратора меняет только владелец.")
-            if company_id != LEGACY_COMPANY_ID:
-                self._project_account(self._service(company_id), account, role)
-            conn.execute(
-                """INSERT INTO platform_company_memberships (company_id, user_id, role)
-                   VALUES (?, ?, ?) ON CONFLICT (company_id, user_id) DO UPDATE SET role=excluded.role""",
-                (company_id, user_id, role),
-            )
+            legacy = company_id == LEGACY_COMPANY_ID
+            if legacy and role != "revoked":
+                if role != self._platform_role(account):
+                    raise ValueError("Роль в СМ ТЕХНО меняется в разделе «Пользователи».")
+                conn.execute(
+                    "DELETE FROM platform_company_memberships WHERE company_id=? AND user_id=?",
+                    (company_id, user_id),
+                )
+            else:
+                if not legacy:
+                    self._project_account(self._service(company_id), account, role)
+                conn.execute(
+                    """INSERT INTO platform_company_memberships (company_id, user_id, role)
+                       VALUES (?, ?, ?) ON CONFLICT (company_id, user_id) DO UPDATE SET role=excluded.role""",
+                    (company_id, user_id, role),
+                )
             if company_id == LEGACY_COMPANY_ID and role == "revoked":
                 conn.execute(
                     "UPDATE app_shortcut_devices SET revoked_at=COALESCE(revoked_at, ?) WHERE user_id=?",

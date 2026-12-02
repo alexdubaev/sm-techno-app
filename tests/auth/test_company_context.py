@@ -196,3 +196,58 @@ def test_company_admin_cannot_enumerate_or_add_guessed_platform_accounts(auth_ap
     assert added["role"] == "manager"
     with pytest.raises(PermissionError):
         registry.set_membership(admin, company_id, manager_id, "admin")
+
+
+@pytest.mark.parametrize(("canonical_role", "old_override"), [("user", "admin"), ("admin", "manager")])
+def test_legacy_open_session_uses_canonical_role_for_crm(auth_api, monkeypatch, canonical_role, old_override):
+    from stock_sync_web.crm_repository import CrmRepository
+
+    _, owner_headers = _owner(auth_api, monkeypatch)
+    auth_api.api.get_company_registry()
+    legacy_id = auth_api.api.LEGACY_COMPANY_ID
+    db = auth_api.service.db
+    client_owner = db.create_user(username="client-owner", password="worker-test-password")
+    starting_role = "admin" if canonical_role == "user" else "user"
+    staff_id = db.create_user(username="staff", password="worker-test-password", role=starting_role)
+    staff_headers = {**auth_api.bearer(auth_api.login("staff", "worker-test-password")), "X-Company-Id": legacy_id}
+    card, _, _ = CrmRepository(db).create_local_lead_for_actor(
+        actor_id=client_owner, owner_id=client_owner, values={"document_name": "Private client"},
+        initial_contact={}, initial_comment="",
+    )
+    client_url = f"/api/crm/clients/{card['id']}"
+    owner_query = f"?ownerId={client_owner}"
+    http = auth_api.client
+    assert http.get(client_url + owner_query, headers=staff_headers).status_code == (200 if starting_role == "admin" else 403)
+
+    # Compatibility with pre-fix registry files that persisted an overriding role.
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO platform_company_memberships (company_id, user_id, role) VALUES (?, ?, ?)",
+            (legacy_id, staff_id, old_override),
+        )
+    response = http.patch(f"/api/users/{staff_id}", headers=owner_headers, json={"role": canonical_role})
+    assert response.status_code == 200, response.text
+
+    expected = 200 if canonical_role == "admin" else 403
+    assert http.get("/api/settings/system", headers=staff_headers).status_code == expected
+    assert http.get(client_url + owner_query, headers=staff_headers).status_code == expected
+    archive = http.post(client_url + "/local-archive" + owner_query, headers=staff_headers,
+                        json={"reason": "Synthetic archive", "expectedVersion": 1})
+    assert archive.status_code == expected, archive.text
+
+
+def test_legacy_membership_can_restore_access_but_not_change_role(auth_api, monkeypatch):
+    owner, _ = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    legacy_id = auth_api.api.LEGACY_COMPANY_ID
+    staff_id = auth_api.service.db.create_user(username="staff", password="worker-test-password", role="user")
+    staff_headers = auth_api.bearer(auth_api.login("staff", "worker-test-password"))
+    with pytest.raises(ValueError, match="Пользователи"):
+        registry.set_membership(owner, legacy_id, staff_id, "admin")
+    assert auth_api.client.get("/api/settings/system", headers=staff_headers).status_code == 403
+    registry.remove_membership(owner, legacy_id, staff_id)
+    assert auth_api.client.get("/api/meta", headers=staff_headers).status_code == 403
+    candidate = registry.list_account_candidates(owner, legacy_id, username="staff")[0]
+    assert candidate["platformRole"] == "manager"
+    registry.set_membership(owner, legacy_id, staff_id, candidate["platformRole"])
+    assert auth_api.client.get("/api/meta", headers=staff_headers).status_code == 200
