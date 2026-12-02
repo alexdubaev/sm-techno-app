@@ -1,5 +1,7 @@
 export const LEGACY_COMPANY_ID = '00000000000000000000000000000001';
 
+export const COMPANY_SWITCH_REQUEST = 'sm-techno-company-switch-request';
+
 export type CompanyRole = 'admin' | 'manager';
 export type Company = {
   id: string;
@@ -34,9 +36,21 @@ export function withCompanyNavigation(href: string) {
 }
 
 export function resolveTabCompany(items: Company[], userId: number) {
-  const linkedId = new URLSearchParams(window.location.search).getAll('companyId');
+  const { pathname, search } = window.location;
+  const params = new URLSearchParams(search);
+  const linkedId = params.getAll('companyId');
   if (linkedId.length) {
     return linkedId.length === 1 ? items.find((item) => item.id === linkedId[0]) ?? null : null;
+  }
+  const path = pathname.replace(/\/$/, '');
+  const detailRoute = /^\/(orders|commercial-offers)\/[^/]+$/.test(path) && path !== '/commercial-offers/new';
+  const recordParameters: Record<string, string[]> = {
+    '/crm': ['documents'],
+    '/documents': ['clientId', 'specClientId', 'invoiceJob', 'contractJob'],
+    '/manager': ['managerId'],
+  };
+  if (detailRoute || recordParameters[path]?.some((key) => params.has(key))) {
+    return items.find((item) => item.id === LEGACY_COMPANY_ID) ?? null;
   }
   const saved = window.sessionStorage.getItem(`sm-techno-active-company:${userId}`);
   return saved ? items.find((item) => item.id === saved) ?? null : items[0] ?? null;

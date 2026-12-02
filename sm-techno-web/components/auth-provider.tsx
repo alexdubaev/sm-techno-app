@@ -21,6 +21,8 @@ import {
 } from '@/lib/api';
 import { bootstrapAuthSession } from '@/lib/auth-session';
 import {
+  COMPANY_SWITCH_REQUEST,
+  getActiveCompanyId,
   rememberTabCompany,
   resolveTabCompany,
   setActiveCompanyId,
@@ -68,6 +70,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const nextAccess = await fetchCompanyAccess();
       if (!isCurrent()) return;
       const nextCompany = resolveTabCompany(nextAccess.items, userId);
+      const previousCompany = getActiveCompanyId();
+      if (previousCompany && previousCompany !== nextCompany?.id) invalidateApiCache();
       setActiveCompanyId(nextCompany?.id ?? null);
       if (nextCompany) rememberTabCompany(userId, nextCompany.id);
       setAccess(nextAccess);
@@ -298,8 +302,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const selectCompany = (companyId: string) => {
     if (!session || !access?.items.some((item) => item.id === companyId) || companyId === company?.id) return;
-    // A fresh document cancels in-flight page work and resets data held outside React.
-    window.location.assign(withCompanyContext('/manager', companyId));
+    const navigate = () => {
+      // A fresh document cancels in-flight page work and resets data held outside React.
+      window.location.assign(withCompanyContext('/manager', companyId));
+    };
+    const accepted = window.dispatchEvent(new CustomEvent(COMPANY_SWITCH_REQUEST, {
+      cancelable: true,
+      detail: navigate,
+    }));
+    if (accepted) navigate();
   };
 
   if (isBooting) {

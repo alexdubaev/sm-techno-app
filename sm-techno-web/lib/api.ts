@@ -35,7 +35,7 @@
   Warehouse,
 } from "@/lib/types";
 import { loadAuthTokenFromStorage } from "@/lib/storage";
-import { getActiveCompanyId, LEGACY_COMPANY_ID, withCompanyContext, type CompanyAccess } from "@/lib/company-context";
+import { getActiveCompanyId, type CompanyAccess } from "@/lib/company-context";
 
 
 export class ApiRequestError extends Error {
@@ -64,12 +64,32 @@ function waitForRetry(delayMs: number) {
   });
 }
 
+function companyHeaderFor(path: string) {
+  const [pathname, query] = path.split('?', 2);
+  if (!pathname.startsWith('/api/') || /^\/api\/(auth|companies)(\/|$)/.test(pathname)
+      || new URLSearchParams(query).has('companyId')) return null;
+  return getActiveCompanyId();
+}
+
+function scopeRequest(path: string, init?: RequestInit): RequestInit {
+  const companyId = companyHeaderFor(path);
+  if (!companyId) return init ?? {};
+  const headers = new Headers(init?.headers);
+  if (!headers.has('X-Company-Id')) headers.set('X-Company-Id', companyId);
+  return { ...init, headers };
+}
+
+function fetchApi(path: string, init: RequestInit) {
+  return fetch(path, scopeRequest(path, init));
+}
+
 async function fetchWithRetry(
-  input: RequestInfo | URL,
+  input: string,
   init?: RequestInit,
   { retryTransient = false, timeoutMs = REQUEST_TIMEOUT_MS }: FetchRetryOptions = {},
 ): Promise<Response> {
   const requestGeneration = cacheGeneration;
+  const scopedInit = scopeRequest(input, init);
   const isSafeGet = (init?.method ?? "GET").toUpperCase() === "GET";
   const maxAttempts = retryTransient && isSafeGet ? retryDelaysMs.length + 1 : 1;
 
@@ -85,7 +105,7 @@ async function fetchWithRetry(
       : timeoutController.signal;
 
     try {
-      const response = await fetch(input, { ...init, signal });
+      const response = await fetch(input, { ...scopedInit, signal });
       if (
         retryTransient &&
         transientResponseStatuses.has(response.status) &&
@@ -366,15 +386,16 @@ type GetRequestOptions = { bypassCache?: boolean; cacheResponse?: boolean };
 
 async function requestJson<T>(path: string, { bypassCache = false, cacheResponse = false }: GetRequestOptions = {}): Promise<T> {
   const url = buildApiUrl(path);
+  const cacheKey = `${companyHeaderFor(url) ?? ''}:${url}`;
   const requestGeneration = cacheGeneration;
 
   if (!bypassCache && canCacheGet(path)) {
-    const cached = readGetCache<T>(url);
+    const cached = readGetCache<T>(cacheKey);
     if (cached !== undefined) {
       return cached;
     }
 
-    const inflight = inflightGetRequests.get(url) as Promise<T> | undefined;
+    const inflight = inflightGetRequests.get(cacheKey) as Promise<T> | undefined;
     if (inflight) {
       return inflight;
     }
@@ -387,16 +408,16 @@ async function requestJson<T>(path: string, { bypassCache = false, cacheResponse
       );
       const data = await parseJsonResponse<T>(response, `Ошибка API ${response.status}`);
       if (requestGeneration === cacheGeneration) {
-        getCache.set(url, { expiresAt: Date.now() + GET_CACHE_TTL_MS, data });
+        getCache.set(cacheKey, { expiresAt: Date.now() + GET_CACHE_TTL_MS, data });
       }
       return data;
     })().finally(() => {
-      if (inflightGetRequests.get(url) === request) {
-        inflightGetRequests.delete(url);
+      if (inflightGetRequests.get(cacheKey) === request) {
+        inflightGetRequests.delete(cacheKey);
       }
     });
 
-    inflightGetRequests.set(url, request);
+    inflightGetRequests.set(cacheKey, request);
     return request;
   }
 
@@ -408,7 +429,7 @@ async function requestJson<T>(path: string, { bypassCache = false, cacheResponse
 
   const data = await parseJsonResponse<T>(response, `Ошибка API ${response.status}`);
   if (cacheResponse && canCacheGet(path) && requestGeneration === cacheGeneration) {
-    getCache.set(url, { expiresAt: Date.now() + GET_CACHE_TTL_MS, data });
+    getCache.set(cacheKey, { expiresAt: Date.now() + GET_CACHE_TTL_MS, data });
   }
   return data;
 }
@@ -439,11 +460,7 @@ export function buildApiUrl(path: string) {
   // proxy route (app/api/[...path]/route.ts, BACKEND_API_BASE_URL) forwards
   // /api/* to the backend, and in production the reverse proxy routes /api/*
   // to the backend container.
-  const companyId = getActiveCompanyId();
-  if (!companyId || companyId === LEGACY_COMPANY_ID || /^\/api\/(auth|companies)(\/|\?|$)/.test(path)) {
-    return path;
-  }
-  return withCompanyContext(path, companyId);
+  return path;
 }
 
 export function fetchCompanyAccess() {
@@ -1410,7 +1427,7 @@ export async function createCommercialOfferFromExcel(payload: {
   body.append("notes", payload.notes ?? "");
   body.append("file", payload.file);
 
-  const response = await fetch(buildApiUrl("/api/commercial-offers/from-excel"), {
+  const response = await fetchApi(buildApiUrl("/api/commercial-offers/from-excel"), {
     method: "POST",
     body,
     headers: createHeaders(),
@@ -1624,7 +1641,7 @@ export type PriceImportPreview = {
 
 export async function previewPriceImport(file: File): Promise<PriceImportPreview> {
   const body = new FormData(); body.append("file", file);
-  return parseJsonResponse<PriceImportPreview>(await fetch(buildApiUrl("/api/price/import/preview"), { method: "POST", body, headers: createHeaders() }), "Не удалось проверить прайс.");
+  return parseJsonResponse<PriceImportPreview>(await fetchApi(buildApiUrl("/api/price/import/preview"), { method: "POST", body, headers: createHeaders() }), "Не удалось проверить прайс.");
 }
 
 export async function importPriceFile(file: File, planHash: string): Promise<{
@@ -1637,7 +1654,7 @@ export async function importPriceFile(file: File, planHash: string): Promise<{
   body.append("file", file);
   body.append("planHash", planHash);
 
-  const response = await fetch(buildApiUrl("/api/price/import"), {
+  const response = await fetchApi(buildApiUrl("/api/price/import"), {
     method: "POST",
     body,
     headers: createHeaders(),
@@ -1657,7 +1674,7 @@ export async function importPriceFile(file: File, planHash: string): Promise<{
 }
 
 export async function updateItemQuantity(itemId: number, quantity: number): Promise<StockItem | null> {
-  const response = await fetch(buildApiUrl(`/api/stock/items/${itemId}/quantity`), {
+  const response = await fetchApi(buildApiUrl(`/api/stock/items/${itemId}/quantity`), {
     method: "POST",
     headers: createHeaders({
       "Content-Type": "application/json",
@@ -1671,7 +1688,7 @@ export async function updateItemQuantity(itemId: number, quantity: number): Prom
 }
 
 export async function createLocalItem(payload: LocalItemPayload): Promise<StockItem | null> {
-  const response = await fetch(buildApiUrl("/api/stock/items"), {
+  const response = await fetchApi(buildApiUrl("/api/stock/items"), {
     method: "POST",
     headers: createHeaders({
       "Content-Type": "application/json",
@@ -1685,7 +1702,7 @@ export async function createLocalItem(payload: LocalItemPayload): Promise<StockI
 }
 
 export async function updateLocalItem(itemId: number, payload: LocalItemPayload): Promise<StockItem | null> {
-  const response = await fetch(buildApiUrl(`/api/stock/items/${itemId}`), {
+  const response = await fetchApi(buildApiUrl(`/api/stock/items/${itemId}`), {
     method: "PATCH",
     headers: createHeaders({
       "Content-Type": "application/json",
@@ -1702,7 +1719,7 @@ export async function updateLocalItem(itemId: number, payload: LocalItemPayload)
 }
 
 export async function deleteItem(itemId: number): Promise<{ deleted: number; hidden: number }> {
-  const response = await fetch(buildApiUrl(`/api/stock/items/${itemId}`), {
+  const response = await fetchApi(buildApiUrl(`/api/stock/items/${itemId}`), {
     method: "DELETE",
     headers: createHeaders(),
   });
@@ -1713,7 +1730,7 @@ export async function deleteItem(itemId: number): Promise<{ deleted: number; hid
 }
 
 export async function clearCatalog(): Promise<{ deleted: number; hidden: number }> {
-  const response = await fetch(buildApiUrl("/api/price/catalog"), {
+  const response = await fetchApi(buildApiUrl("/api/price/catalog"), {
     method: "DELETE",
     headers: createHeaders(),
   });
