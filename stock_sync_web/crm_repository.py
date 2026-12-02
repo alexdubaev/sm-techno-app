@@ -472,6 +472,34 @@ class CrmRepository:
                 rows = [row for row in rows if row["id"] in allowed]
         return [dict(row) for row in rows]
 
+    def list_company_workspace_metadata(
+        self, *, actor_id: int, owner_id: int, client_ids: list[int]
+    ) -> dict[int, dict[str, Any]]:
+        self._require_owner_access(actor_id, owner_id)
+        if not client_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in client_ids)
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id")
+            rows = conn.execute(
+                f"""SELECT c.id AS client_id, COALESCE(s.version, 1) AS version,
+                           a.id AS assignment_id, a.tab_id, t.name AS tab_name,
+                           p.crm_client_id, p.color_key, p.position, p.order_version
+                    FROM crm_clients c
+                    LEFT JOIN crm_sync_state s ON s.crm_client_id = c.id
+                    LEFT JOIN crm_assignments a ON a.crm_client_id = c.id
+                         AND a.owner_user_id = ? AND a.archived_at IS NULL
+                    LEFT JOIN crm_tabs t ON t.id = a.tab_id AND t.owner_user_id = a.owner_user_id
+                    LEFT JOIN crm_row_preferences p ON p.crm_client_id = c.id
+                         AND p.owner_user_id = a.owner_user_id AND p.tab_id = a.tab_id
+                    WHERE c.id IN ({placeholders})
+                          AND c.is_inactive = 0 AND c.crm_archived_at IS NULL AND ({scope})""",
+                (owner_id, *client_ids, *params),
+            ).fetchall()
+        # Missing versions are initialized by the write path when a card is edited.
+        return {int(row["client_id"]): dict(row) for row in rows}
+
     def list_active_work_owners_for_client_ids(self, client_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
         """Return public work-owner details for active assignments in one query."""
         normalized_ids = [int(client_id) for client_id in client_ids]

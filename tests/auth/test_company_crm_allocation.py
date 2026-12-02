@@ -65,6 +65,63 @@ def test_assignment_controls_crm_pickers_documents_and_reminders(auth_api, monke
     assert http.post("/api/crm/distribution/preview", headers=admin_headers, json={**params, "includeReleased": True}).json()["available"] == 1
     assert len(http.get(f"{path}/allocation", headers=admin_headers).json()["items"]) == 3
 
+def test_large_company_client_list_keeps_contact_and_assignment_data_in_a_fixed_connection_budget(auth_api, monkeypatch):
+    http = auth_api.client
+    owner, legacy_headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key="test-large-crm-list")
+    tenant = {"X-Company-Id": company["id"]}
+    admin_headers = {**legacy_headers, **tenant}
+    username, password = "large-crm-manager", "synthetic-test-password"
+    manager_id = auth_api.service.create_user(username=username, password=password, role="user", full_name="Manager")
+    registry.set_membership(owner, company["id"], manager_id, "manager")
+    manager_headers = {**auth_api.bearer(auth_api.login(username, password)), **tenant}
+    db = registry._service(company["id"]).db
+    with db.transaction() as conn:
+        conn.executemany(
+            """INSERT INTO crm_clients(name, document_name, is_buyer, created_at, updated_at)
+               VALUES (?, ?, 1, 't', 't')""",
+            ((f"Synthetic client {i:04d}", f"Synthetic client {i:04d}") for i in range(1200)),
+        )
+        client_id = conn.execute("SELECT MIN(id) FROM crm_clients").fetchone()[0]
+        conn.execute(
+            """INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, phone, created_at, updated_at)
+               VALUES (?, ?, 'Synthetic contact', '+79000000001', 't', 't')""",
+            (owner["id"], client_id),
+        )
+        conn.execute("INSERT INTO crm_sync_state(crm_client_id, version, updated_at) VALUES (?, 7, 't')", (client_id,))
+    assigned = http.put(f"/api/crm/clients/{client_id}/allocation", headers=admin_headers,
+                        json={"managerId": manager_id, "expectedManagerId": None})
+    assert assigned.status_code == 200, assigned.text
+
+    connect = db.connect
+    connections = 0
+
+    def counted_connect():
+        nonlocal connections
+        connections += 1
+        return connect()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "connect", counted_connect)
+        response = http.get("/api/crm/clients?primaryOnly=true", headers=admin_headers)
+    assert response.status_code == 200, response.text
+    rows = response.json()["items"]
+    assert len(rows) == 1200
+    assert rows[0]["version"] == 7
+    assert rows[0]["contacts"][0]["phone"] == "+79000000001"
+    assert rows[0]["assignment"] is None
+    assert rows[1]["version"] == 1
+    assert connections <= 20, f"list opened {connections} tenant connections for {len(rows)} cards"
+
+    response = http.get("/api/crm/clients?primaryOnly=true", headers=manager_headers)
+    assert response.status_code == 200, response.text
+    item, = response.json()["items"]
+    assert item["id"] == client_id and item["version"] == 7
+    assert item["assignment"]["tabName"] == "Обзвон"
+    assert item["contacts"][0]["phone"] == "+79000000001"
+
+
 def _unassigned_manager(auth_api, monkeypatch, operation_key):
     owner, _ = _owner(auth_api, monkeypatch)
     registry = auth_api.api.get_company_registry()
