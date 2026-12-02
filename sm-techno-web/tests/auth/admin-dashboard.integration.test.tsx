@@ -3,15 +3,17 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Dashboard } from '@/components/admin-dashboard/dashboard';
 import { uiThemeAttribute } from '@/lib/ui-theme';
+import { LEGACY_COMPANY_ID } from '@/lib/company-context';
 
-const api = vi.hoisted(() => ({sales: vi.fn(), usage: vi.fn(), balance: vi.fn(), companySales: vi.fn(), managers: vi.fn(), admin: true, listeners:new Set<(reason:'data'|'session')=>void>()}));
-vi.mock('@/components/auth-provider', () => ({useAuth: () => ({isAdmin:api.admin,user:{id:1}})}));
+const api = vi.hoisted(() => ({sales: vi.fn(), usage: vi.fn(), balance: vi.fn(), companySales: vi.fn(), managers: vi.fn(), admin: true, companyId: null as string | null, listeners:new Set<(reason:'data'|'session')=>void>()}));
+vi.mock('@/components/auth-provider', () => ({useAuth: () => ({isAdmin:api.admin,user:{id:1},companyId:api.companyId})}));
 vi.mock('@/lib/api', () => ({fetchAdminSales:api.sales,fetchAdminUsage:api.usage,fetchAdminBalance:api.balance,fetchCompanySales:api.companySales,fetchManagers:api.managers,fetchCachedManagers:api.managers,invalidateApiCache:(reason:'data'|'session'='session')=>api.listeners.forEach(listener=>listener(reason)),getApiCacheGeneration:()=>0,subscribeApiCacheInvalidation:(listener:(reason:'data'|'session')=>void)=>{api.listeners.add(listener);return ()=>{api.listeners.delete(listener);};}}));
 vi.mock('recharts', () => ({Bar:()=>null,BarChart:()=>null,CartesianGrid:()=>null,ResponsiveContainer:()=>null,Tooltip:()=>null,XAxis:()=>null,YAxis:()=>null}));
 
 beforeEach(() => {
   document.documentElement.setAttribute(uiThemeAttribute, 'classic');
   api.admin = true;
+  api.companyId = null;
   api.companySales.mockResolvedValue({items:[],page:1,pages:1,total:0});
   api.managers.mockResolvedValue([]);
   api.sales.mockImplementation(async (kind:string, date:string) => ({period:{kind,anchorDate:date,start:date,end:date},totals:{salesTotal:0,count:0},series:[],managers:[],monthlyPlans:{month:date.slice(0,7),managers:[]},sources:{manualCount:0,onecCount:0,odataConnected:false}}));
@@ -70,12 +72,17 @@ it('offers one company-wide bank entry point on the company overview', async () 
   expect(await screen.findByRole('button',{name:'Загрузить выписку'})).toBeVisible();
   expect(screen.queryByRole('button',{name:'История выписок'})).not.toBeInTheDocument();
 });
-it('links each manager account to its cabinet for the displayed plan month', async () => {
+it.each([
+  [LEGACY_COMPANY_ID, ''],
+  ['sirnice-test', '&companyId=sirnice-test'],
+])('uses company %s in dashboard links when needed', async (companyId, suffix) => {
+  api.companyId = companyId;
   api.sales.mockImplementation(async (kind:string, date:string) => ({period:{kind,anchorDate:date,start:date,end:date},
     totals:{salesTotal:0,count:0},series:[],managers:[{id:31,name:'Тестовый менеджер',salesTotal:0,count:0,active:true,archived:false}],
     monthlyPlans:{month:'2026-09',managers:[]},sources:{manualCount:0,onecCount:0,odataConnected:false}}));
   render(<Dashboard />);
-  expect(await screen.findByRole('link',{name:'Открыть кабинет: Тестовый менеджер'})).toHaveAttribute('href','/manager?managerId=31&month=2026-09');
+  expect(await screen.findByRole('link',{name:'Открыть кабинет: Тестовый менеджер'})).toHaveAttribute('href',`/manager?managerId=31&month=2026-09${suffix}`);
+  expect(screen.getByRole('link',{name:'Мои продажи →'})).toHaveAttribute('href',suffix ? `/manager?companyId=${companyId}` : '/manager');
 });
 it('includes unallocated sales and identifies bank receipts separately from manual entry', async () => {
   api.sales.mockImplementation(async (kind:string, date:string) => ({period:{kind,anchorDate:date,start:date,end:date},totals:{salesTotal:90000,count:2,unallocatedSalesTotal:40000,unallocatedCount:1},series:[],managers:[],monthlyPlans:{month:date.slice(0,7),managers:[]},sources:{manualCount:1,onecCount:0,bankCount:1,odataConnected:false}}));

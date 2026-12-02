@@ -7,7 +7,7 @@ import { BarChart3, CalendarDays, Expand, Upload, UserRound, X } from 'lucide-re
 import { useAuth } from '@/components/auth-provider';
 import { useUiTheme } from '@/hooks/use-ui-theme';
 import { fetchAdminBalance, fetchAdminSales, fetchAdminUsage, getApiCacheGeneration, subscribeApiCacheInvalidation } from '@/lib/api';
-import { withCompanyContext } from '@/lib/company-context';
+import { LEGACY_COMPANY_ID, withCompanyContext } from '@/lib/company-context';
 import type { Balance, PeriodKind, SalesOverview, UsageOverview } from '@/lib/admin-dashboard-types';
 import { claimSalesChartAnimation, clearSalesSnapshot, isSalesSnapshotUsable, readDashboardSelection, readSalesSnapshot, writeDashboardSelection, writeSalesSnapshot } from '@/lib/sales-memory';
 import { BankImport } from '@/components/manager/bank-import';
@@ -30,6 +30,7 @@ function shift(value: string, kind: PeriodKind, direction: number) {
 type Load<T> = {data: T | null; error: boolean; key: string; savedAt: number | null};
 export function Dashboard() {
   const { isAdmin, user, companyId, company } = useAuth();
+  const managerLinkCompanyId = companyId === LEGACY_COMPANY_ID ? null : companyId;
   const glassy = useUiTheme() === 'glassy';
   const userScope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
   const scope = companyId ? `${companyId}:${userScope}` : userScope;
@@ -96,7 +97,7 @@ export function Dashboard() {
     </header>
     {companyId && company && !company.capabilities.onec && <ManagerActivityPanel key={scope} companyId={companyId} />}
     <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}><div className={styles.toolbar}>
-      <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label="Загрузить выписку"><Upload size={18}/><span className={styles.uploadLabel}>Загрузить выписку</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", companyId)} aria-label="Мои продажи →"><BarChart3 size={18}/><span className={styles.desktopOnly}>Мои продажи</span></Link></div>
+      <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label="Загрузить выписку"><Upload size={18}/><span className={styles.uploadLabel}>Загрузить выписку</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", managerLinkCompanyId)} aria-label="Мои продажи →"><BarChart3 size={18}/><span className={styles.desktopOnly}>Мои продажи</span></Link></div>
       <section className={styles.controls} aria-label="Период"><div className={styles.tabs}>{periods.map(([key,label]) => <button key={key} aria-pressed={period===key} onClick={() => selectDateAndPeriod(key,date)}>{label}</button>)}</div><div className={styles.dates}><DialogTrigger data-app-action="secondary" aria-label="Выбрать дату"><CalendarDays size={18}/></DialogTrigger><button data-app-action="secondary" className={styles.todayButton} onClick={() => selectDateAndPeriod(period,today())}>Сегодня</button></div><p className={styles.periodInfo}>{currentSales ? `${formatDate(currentSales.period.start)} — ${formatDate(currentSales.period.end)}` : formatDate(date)} · Сегодня: {formatDate(today())}</p></section>
     </div>
     <DialogPortal><DialogBackdrop className={styles.dialogBackdrop}/><DialogPopup className={styles.calendarDialog}><DialogTitle>Выбрать дату отчёта</DialogTitle><input aria-label="Дата отчёта" type="date" min="1900-01-01" max="2199-12-31" value={date} onChange={event => {if(event.target.value && event.target.validity.valid) {selectDateAndPeriod(period,event.target.value); setCalendarOpen(false);}}}/><DialogClose data-app-action="secondary" className={styles.closeButton}>Закрыть</DialogClose></DialogPopup></DialogPortal></Dialog>
@@ -116,7 +117,7 @@ export function Dashboard() {
                 <SalesTrend key={chartAnimationKey} animationKey={chartAnimationKey} sales={currentSales} title={salesChartTitle} />
                 <section className={styles.managerColumn}>
                   <div className={styles.managerHeading}><h3>Менеджеры</h3><p className={styles.muted}>Планы за {currentSales.monthlyPlans.month}</p></div>
-                  <div className={styles.rows}><ManagerPlans sales={currentSales} /></div>
+                  <div className={styles.rows}><ManagerPlans sales={currentSales} companyId={managerLinkCompanyId} /></div>
                 </section>
               </div>
               <SalesSources sales={currentSales} />
@@ -138,7 +139,7 @@ export function Dashboard() {
               <p className={styles.muted}>{formatPeriod(currentSales.monthlyPlans.month, 'month')}</p>
             </div>
             <div className={styles.planLabels} aria-hidden="true"><span>Менеджер</span><span>Продажи за месяц</span><span>План на месяц</span><span>Выполнение плана</span></div>
-            <div className={styles.rows}><ManagerPlans sales={currentSales} glassy /></div>
+            <div className={styles.rows}><ManagerPlans sales={currentSales} companyId={managerLinkCompanyId} glassy /></div>
           </section>
         )}
         <section className={`app-surface ${styles.sources}`} aria-label="Данные продаж"><SalesSources sales={currentSales} /></section>
@@ -189,14 +190,14 @@ function SalesSources({ sales }: { sales: SalesOverview }) {
   </>;
 }
 
-function ManagerPlans({ sales, glassy = false }: { sales: SalesOverview; glassy?: boolean }) {
+function ManagerPlans({ sales, companyId, glassy = false }: { sales: SalesOverview; companyId: string | null; glassy?: boolean }) {
   const id = useId();
   return sales.managers.map(manager => {
     const plan = sales.monthlyPlans.managers.find(entry => entry.id === manager.id);
     const share = sales.totals.salesTotal ? manager.salesTotal / sales.totals.salesTotal * 100 : 0;
     const progress = plan?.progress;
     const status = manager.archived ? 'Архив' : !manager.active ? 'Неактивен' : '';
-    const href = withCompanyContext(`/manager?managerId=${manager.id}&month=${sales.monthlyPlans.month}`);
+    const href = withCompanyContext(`/manager?managerId=${manager.id}&month=${sales.monthlyPlans.month}`, companyId);
     const label = `Открыть кабинет: ${manager.name}`;
     const planDescription = !plan || plan.status === 'unset' ? 'Условия не заданы' : 'Без плана';
 
