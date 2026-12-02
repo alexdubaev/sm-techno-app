@@ -6,7 +6,7 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
@@ -16,6 +16,38 @@ _LOCAL = threading.local()
 STORAGE_STAGING_DIR_NAME = ".sm-techno-storage-staging"
 STORAGE_OPERATION_LOCK_NAME = ".sm-techno-storage-operation.lock"
 RESERVED_STORAGE_ENTRY_NAMES = frozenset({STORAGE_STAGING_DIR_NAME, STORAGE_OPERATION_LOCK_NAME})
+COMPANIES_DIRECTORY = "companies"
+LEGACY_BACKUP_MANIFEST_VERSION = 1
+COMPANY_BACKUP_MANIFEST_VERSION = 2
+
+
+def is_company_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value) is not None
+
+
+def registered_tenant_ids(db_path: Path) -> tuple[str, ...]:
+    """Read the platform registry without initializing or migrating old databases."""
+    try:
+        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            tables = {
+                name for (name,) in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+                    "('platform_companies', 'platform_company_memberships')"
+                )
+            }
+            if not tables:
+                return ()
+            if len(tables) != 2:
+                raise RuntimeError("The company registry is incomplete.")
+            from stock_sync_web.company_context import LEGACY_COMPANY_ID
+
+            ids = [row[0] for row in conn.execute("SELECT id FROM platform_companies ORDER BY id")]
+            if LEGACY_COMPANY_ID not in ids or not all(is_company_id(value) for value in ids) or len(set(ids)) != len(ids):
+                raise RuntimeError("The company registry contains invalid identifiers.")
+            conn.execute("SELECT company_id, user_id, role FROM platform_company_memberships LIMIT 0")
+            return tuple(value for value in ids if value != LEGACY_COMPANY_ID)
+    except sqlite3.DatabaseError as exc:
+        raise RuntimeError(f"SQLite validation failed: {exc}") from exc
 
 
 def _thread_held_keys() -> set[str]:
@@ -125,9 +157,14 @@ def validate_database_storage_pair(
     storage_root: Path,
     *,
     stored_storage_root: str | None = None,
+    company_id: str | None = None,
+    exclude_company_storage: bool = False,
 ) -> None:
     """Require a healthy SQLite database whose document rows point inside storage."""
     external_prefix = _stored_storage_prefix_parts(stored_storage_root)
+    company_parts = (COMPANIES_DIRECTORY, company_id) if company_id is not None else ()
+    if external_prefix is not None:
+        external_prefix += company_parts
     connection: sqlite3.Connection | None = None
     try:
         connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
@@ -136,6 +173,10 @@ def validate_database_storage_pair(
             raise RuntimeError(f"SQLite integrity_check failed: {integrity!r}")
         if connection.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("SQLite foreign_key_check failed.")
+        if company_id is not None and not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone():
+            raise RuntimeError("The company database is missing its application schema.")
         for table, columns in (("commercial_offers", ("source_path", "output_path")), ("documents", ("output_path",))):
             available = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
             for column in columns:
@@ -159,9 +200,16 @@ def validate_database_storage_pair(
                         relative = PurePosixPath(stored.replace("\\", "/"))
                         if PureWindowsPath(stored).is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                             raise RuntimeError(f"{table}.{column} contains an unsafe storage path.")
-                        relative_parts = relative.parts[1:] if relative.parts[:1] == ("storage",) else relative.parts
+                        if relative.parts[:1] == ("storage",):
+                            if relative.parts[1:1 + len(company_parts)] != company_parts:
+                                raise RuntimeError(f"{table}.{column} contains an unsafe company storage path.")
+                            relative_parts = relative.parts[1 + len(company_parts):]
+                        else:
+                            relative_parts = relative.parts
                     if not relative_parts:
                         raise RuntimeError(f"{table}.{column} contains an unsafe storage path.")
+                    if exclude_company_storage and relative_parts[0].casefold() == COMPANIES_DIRECTORY:
+                        raise RuntimeError(f"{table}.{column} contains an unsafe company storage path.")
                     candidate = storage_root.joinpath(*relative_parts)
                     try:
                         candidate.resolve().relative_to(storage_root.resolve())

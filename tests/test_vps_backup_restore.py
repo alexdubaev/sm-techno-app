@@ -104,7 +104,7 @@ def _append_windows_path_member(archive: Path, member_name: str) -> None:
     replacement.replace(archive)
 
 
-def _replace_database_and_update_manifest(archive: Path) -> None:
+def _replace_database_and_update_manifest(archive: Path, database_name: str = "stock_sync.db") -> None:
     replacement = archive.with_suffix(".bad-db.tar.gz")
     with tarfile.open(archive, "r:gz") as source:
         payloads = {
@@ -113,8 +113,8 @@ def _replace_database_and_update_manifest(archive: Path) -> None:
             if member.isfile()
         }
         manifest = json.loads(payloads["manifest.json"])
-        payloads["stock_sync.db"] = b"this is not sqlite"
-        manifest["files"]["stock_sync.db"] = hashlib.sha256(payloads["stock_sync.db"]).hexdigest()
+        payloads[database_name] = b"this is not sqlite"
+        manifest["files"][database_name] = hashlib.sha256(payloads[database_name]).hexdigest()
         payloads["manifest.json"] = json.dumps(manifest, sort_keys=True).encode("utf-8")
         with tarfile.open(replacement, "w:gz") as destination:
             for member in source.getmembers():
@@ -635,3 +635,175 @@ def test_restore_revokes_shortcut_devices_only_in_restored_copy(tmp_path):
         assert restored.execute('SELECT * FROM parent').fetchall() == [(1,)]
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == before
     assert (tmp_path / 'restored' / 'storage' / 'documents' / 'contract.docx').read_bytes() == b'contract'
+
+TENANT_ID = "c" * 32
+LEGACY_ID = "00000000000000000000000000000001"
+
+
+def _add_tenant(root: Path) -> tuple[Path, Path]:
+    tenant_db = root / "data" / "companies" / TENANT_ID / "stock_sync.db"
+    tenant_storage = root / "storage" / "companies" / TENANT_ID
+    tenant_db.parent.mkdir(parents=True)
+    (tenant_storage / "documents").mkdir(parents=True)
+    (tenant_storage / "documents" / "contract.docx").write_bytes(b"tenant contract")
+
+    for path, client, amount in (
+        (root / "data" / "stock_sync.db", "Legacy client", 100),
+        (tenant_db, "Tenant client", 200),
+    ):
+        with sqlite3.connect(path) as conn:
+            conn.executescript("""
+                CREATE TABLE users (id INTEGER PRIMARY KEY);
+                INSERT INTO users VALUES (1);
+                CREATE TABLE crm_client_cards (id INTEGER PRIMARY KEY, document_name TEXT);
+                CREATE TABLE bank_company_sales (id INTEGER PRIMARY KEY, amount INTEGER);
+            """)
+            conn.execute("INSERT INTO crm_client_cards VALUES (1, ?)", (client,))
+            conn.execute("INSERT INTO bank_company_sales VALUES (1, ?)", (amount,))
+    with sqlite3.connect(root / "data" / "stock_sync.db") as conn:
+        conn.executescript("""
+            CREATE TABLE platform_companies (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE platform_company_memberships (
+                company_id TEXT REFERENCES platform_companies(id),
+                user_id INTEGER REFERENCES users(id), role TEXT,
+                PRIMARY KEY(company_id, user_id)
+            );
+        """)
+        conn.executemany("INSERT INTO platform_companies VALUES (?, ?)", [(LEGACY_ID, "SM Techno"), (TENANT_ID, "SIRNICE")])
+        conn.execute("INSERT INTO platform_company_memberships VALUES (?, 1, 'admin')", (TENANT_ID,))
+    with sqlite3.connect(tenant_db) as conn:
+        conn.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY, output_path TEXT)")
+        conn.execute("INSERT INTO documents VALUES (1, ?)", (f"/storage/companies/{TENANT_ID}/documents/contract.docx",))
+    return tenant_db, tenant_storage
+
+
+def test_registered_company_backup_restores_colliding_data_and_private_files(tmp_path):
+    root = _make_root(tmp_path)
+    tenant_db, _ = _add_tenant(root)
+    provisional = root / "storage" / "companies" / "provisional"
+    provisional.mkdir()
+    (provisional / "private.txt").write_bytes(b"exclude")
+    with sqlite3.connect(tenant_db) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("UPDATE bank_company_sales SET amount = 201 WHERE id = 1")
+        writer.commit()
+        archive = create_backup(root, tmp_path / "backups", stored_storage_root="/storage")
+
+    with tarfile.open(archive, "r:gz") as tar:
+        names = tar.getnames()
+        assert f"companies/{TENANT_ID}/stock_sync.db" in names
+        assert not any(name.endswith(("-wal", "-shm")) or "provisional" in name for name in names)
+
+    verify_target = tmp_path / "verify"
+    restore_backup(archive, verify_target, verify_only=True, stored_storage_root="/storage")
+    assert not verify_target.exists()
+    for target in (tmp_path / "recovery-one", tmp_path / "recovery-two"):
+        restore_backup(archive, target, stored_storage_root="/storage")
+        with sqlite3.connect(target / "data" / "stock_sync.db") as platform:
+            assert platform.execute("SELECT id, name FROM platform_companies ORDER BY id").fetchall() == [
+                (LEGACY_ID, "SM Techno"), (TENANT_ID, "SIRNICE"),
+            ]
+            assert platform.execute("SELECT * FROM platform_company_memberships").fetchall() == [(TENANT_ID, 1, "admin")]
+            assert platform.execute("SELECT * FROM crm_client_cards").fetchall() == [(1, "Legacy client")]
+            assert platform.execute("SELECT * FROM bank_company_sales").fetchall() == [(1, 100)]
+        with sqlite3.connect(target / "data" / "companies" / TENANT_ID / "stock_sync.db") as tenant:
+            assert tenant.execute("SELECT * FROM crm_client_cards").fetchall() == [(1, "Tenant client")]
+            assert tenant.execute("SELECT * FROM bank_company_sales").fetchall() == [(1, 201)]
+        assert (target / "storage/documents/contract.docx").read_bytes() == b"contract"
+        assert (target / "storage" / "companies" / TENANT_ID / "documents/contract.docx").read_bytes() == b"tenant contract"
+        assert not (target / "storage/companies/provisional").exists()
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed"])
+def test_backup_refuses_invalid_registered_company_database(tmp_path, damage):
+    root = _make_root(tmp_path)
+    tenant_db, _ = _add_tenant(root)
+    if damage == "missing":
+        tenant_db.unlink()
+    else:
+        tenant_db.write_bytes(b"not sqlite")
+    backups = tmp_path / "backups"
+    with pytest.raises(RuntimeError, match="company database|SQLite"):
+        create_backup(root, backups, stored_storage_root="/storage")
+    assert not list(backups.glob("*.tar.gz"))
+
+
+@pytest.mark.parametrize("damage,error", [
+    ("missing_database", "company database"),
+    ("malformed_database", "SQLite validation"),
+    ("missing_file", "missing storage file"),
+])
+def test_restore_refuses_damaged_registered_company_before_creating_target(tmp_path, damage, error):
+    root = _make_root(tmp_path)
+    _add_tenant(root)
+    archive = create_backup(root, tmp_path / "backups", stored_storage_root="/storage")
+    database_name = f"companies/{TENANT_ID}/stock_sync.db"
+    if damage == "missing_database":
+        _remove_archive_member_and_update_manifest(archive, database_name)
+    elif damage == "malformed_database":
+        _replace_database_and_update_manifest(archive, database_name)
+    else:
+        _remove_archive_member_and_update_manifest(archive, f"storage/companies/{TENANT_ID}/documents/contract.docx")
+
+    for verify_only in (True, False):
+        target = tmp_path / "untouched"
+        with pytest.raises(RuntimeError, match=error):
+            restore_backup(archive, target, verify_only=verify_only, stored_storage_root="/storage")
+        assert not target.exists()
+
+
+def test_restored_application_access(tmp_path, monkeypatch):
+    from stock_sync_web.company_context import CompanyAccessDenied, CompanyRegistry
+
+    def service_at(root):
+        return WebStockSyncService(
+            db=WebDatabase(db_path=root / "data/stock_sync.db"),
+            commercial_offer_storage_dir=root / "storage/commercial_offers",
+            document_storage_dir=root / "storage/documents",
+            onec_enabled=False,
+        )
+
+    source = tmp_path / "source"
+    monkeypatch.setattr(service_module, "ROOT_DIR", source)
+    platform = service_at(source)
+    registry = CompanyRegistry(platform)
+    owner = {"id": platform.create_user(username="backup-owner", password="synthetic-owner-password",
+                                        role="admin", full_name="Owner")}
+    member = {"id": platform.create_user(username="backup-member", password="synthetic-member-password",
+                                         role="user", full_name="Member")}
+    outsider = {"id": platform.create_user(username="backup-outsider", password="synthetic-outsider-password",
+                                           role="user", full_name="Outsider")}
+    monkeypatch.setenv("SM_TECHNO_OWNER_USER_ID", str(owner["id"]))
+    company_id = registry.create_company(owner, name="SIRNICE", operation_key="restore-test")["id"]
+    registry.set_membership(owner, company_id, member["id"], "manager")
+    tenant = registry.resolve(owner, company_id).service
+    for service, name in ((platform, "Legacy buyer"), (tenant, "Tenant buyer")):
+        record = service.db.create_crm_client_card({"document_name": name, "inn": "1000000001", "kpp": "000001001"})
+        assert record["id"] == 1
+        storage = source / "storage" if service is platform else source / "storage" / "companies" / company_id
+        file = storage / "commercial_offers" / "offer.xlsx"
+        file.write_text(name, encoding="utf-8")
+        offer_id = service.db.create_commercial_offer(
+            number="SYN-1", client_source="manual", counterparty_id=None, crm_client_id=None,
+            client_name=name, offer_date="2026-01-01", source_filename=None, source_path=None,
+            output_path=str(file.relative_to(source)), notes="",
+            lines=[{"row_no": 1, "article": "SYN-1", "name": name, "qty": 1, "price_vat": 1, "amount_vat": 1}],
+            created_by_user_id=member["id"],
+        )
+        assert offer_id == 1
+
+    archive = create_backup(source, tmp_path / "backups")
+    restored_root = tmp_path / "restored"
+    restore_backup(archive, restored_root)
+    monkeypatch.setattr(service_module, "ROOT_DIR", restored_root)
+    restored_registry = CompanyRegistry(service_at(restored_root))
+    with pytest.raises(CompanyAccessDenied):
+        restored_registry.resolve(outsider, company_id)
+    for selected, expected_name in ((None, "Legacy buyer"), (company_id, "Tenant buyer")):
+        context = restored_registry.resolve(member, selected)
+        assert context.actor["role"] == "user"
+        assert [row["document_name"] for row in context.service.db.list_crm_clients()] == [expected_name]
+        file, _ = context.service.resolve_commercial_offer_file_for_user(
+            offer_id=1, user_id=context.actor["id"], is_admin=False, kind="output",
+        )
+        assert file.read_text(encoding="utf-8") == expected_name
