@@ -796,7 +796,9 @@ def _serialize_crm_client(
     work_owners: list[dict[str, Any]] | None = None,
     contacts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    region = (row.get("region") or "").strip()
     return {
+        **({"region": region} if region else {}),
         "id": int(row["id"]),
         "name": row.get("name") or "",
         "documentName": row.get("document_name") or row.get("full_name") or row.get("name") or "",

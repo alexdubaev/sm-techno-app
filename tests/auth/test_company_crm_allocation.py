@@ -84,6 +84,7 @@ def test_large_company_client_list_keeps_contact_and_assignment_data_in_a_fixed_
             ((f"Synthetic client {i:04d}", f"Synthetic client {i:04d}") for i in range(1200)),
         )
         client_id = conn.execute("SELECT MIN(id) FROM crm_clients").fetchone()[0]
+        conn.execute("UPDATE crm_clients SET region = ? WHERE id = ?", ("Татарстан", client_id))
         conn.execute(
             """INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, phone, created_at, updated_at)
                VALUES (?, ?, 'Synthetic contact', '+79000000001', 't', 't')""",
@@ -109,9 +110,11 @@ def test_large_company_client_list_keeps_contact_and_assignment_data_in_a_fixed_
     rows = response.json()["items"]
     assert len(rows) == 1200
     assert rows[0]["version"] == 7
+    assert rows[0]["region"] == "Татарстан"
     assert rows[0]["contacts"][0]["phone"] == "+79000000001"
     assert rows[0]["assignment"] is None
     assert rows[1]["version"] == 1
+    assert "region" not in rows[1]
     assert connections <= 20, f"list opened {connections} tenant connections for {len(rows)} cards"
 
     response = http.get("/api/crm/clients?primaryOnly=true", headers=manager_headers)
@@ -120,6 +123,10 @@ def test_large_company_client_list_keeps_contact_and_assignment_data_in_a_fixed_
     assert item["id"] == client_id and item["version"] == 7
     assert item["assignment"]["tabName"] == "Обзвон"
     assert item["contacts"][0]["phone"] == "+79000000001"
+    assert item["region"] == "Татарстан"
+    detail = http.get(f"/api/crm/clients/{client_id}", headers=manager_headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["client"]["region"] == "Татарстан"
 
 
 def _unassigned_manager(auth_api, monkeypatch, operation_key):

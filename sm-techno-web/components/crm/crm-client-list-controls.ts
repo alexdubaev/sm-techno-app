@@ -19,6 +19,16 @@ export type CrmClientListOptions = {
   sortMode?: CrmSortMode;
 };
 
+export function getCrmClientLocation({ city, region }: Pick<CrmWorkspaceClient, 'city' | 'region'>): string {
+  const town = city.trim();
+  const area = region?.trim() ?? '';
+  if (!town || !area) return town || area;
+
+  const normalizedTown = town.replace(/^г\.\s*/i, '').toLocaleLowerCase('ru');
+  const normalizedArea = area.replace(/^г\.\s*/i, '').toLocaleLowerCase('ru');
+  return normalizedTown === normalizedArea ? town : `${town} · ${area}`;
+}
+
 function hasValue(value: string) {
   return value.trim().length > 0;
 }

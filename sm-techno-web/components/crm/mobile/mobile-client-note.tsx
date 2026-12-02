@@ -3,6 +3,7 @@
 import { useState, type SubmitEvent } from 'react';
 
 import type { DetailController } from '@/components/crm/use-crm-client-detail';
+import { ClientSourceNotes } from '@/components/crm/crm-client-source-notes';
 import {
   mobileButton,
   mobileInput,
@@ -11,8 +12,10 @@ import {
 
 export function MobileClientNote({
   controller,
+  sharedNotes,
 }: {
   controller: DetailController;
+  sharedNotes?: string;
 }) {
   const { clientNote, canEditWorkspace, isLoading, isSaving, saveClientNote } =
     controller;
@@ -34,9 +37,10 @@ export function MobileClientNote({
         О клиенте
       </h2>
       <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">
-        Постоянная заметка для менеджеров: особенности работы, закупки и
-        важный контекст.
+        {sharedNotes?.trim() ? 'Личная заметка помогает сохранить наблюдения о работе с клиентом.' :
+          'Постоянная заметка для менеджеров: особенности работы, закупки и важный контекст.'}
       </p>
+      {sharedNotes ? <ClientSourceNotes note={sharedNotes} className="mt-4 grid gap-2 text-sm leading-6" /> : null}
       {isEditing ? (
         <form onSubmit={submit} className="mt-4 grid gap-3">
           <label className="grid gap-1.5 text-sm font-medium">
@@ -86,7 +90,7 @@ export function MobileClientNote({
       ) : (
         <>
           <p className="mt-4 text-sm text-[var(--text-secondary)]">
-            Заметки пока нет. Добавьте ориентир для себя и коллег.
+            {sharedNotes?.trim() ? 'Личной заметки пока нет.' : 'Заметки пока нет. Добавьте ориентир для себя и коллег.'}
           </p>
           {canEditWorkspace ? (
             <button data-app-action="secondary"
