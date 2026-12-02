@@ -90,6 +90,11 @@ jobs:
         working-directory: sm-techno-web
         timeout-minutes: 12
         run: |
+          # Use the runner's Canonical fallbacks when the EC2 mirror stalls package downloads.
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [[ -f "$mirrors" ]] && grep -Eq '^https://archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)' "$mirrors"; then
+            sudo sed -i -E '\@^https?://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)@d' "$mirrors"
+          fi
           # Let the step deadline bound apt; do not interrupt native package installation.
           npx playwright install-deps chromium webkit
           for attempt in 1 2 3; do

@@ -29,18 +29,17 @@ import {
   type CrmSyncStatus,
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
-import { CrmAllocationWorkspace } from "@/components/crm/crm-allocation-workspace";
+import { CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type CrmAllocationAction, type CrmAllocationQueue } from "@/components/crm/crm-allocation-actions";
 import { CrmClientPhoneActions } from "@/components/crm/crm-client-phone-actions";
 import { ClientSourceNotes } from "@/components/crm/crm-client-source-notes";
 import { getCrmClientEmail, getCrmClientPhones } from "@/components/crm/crm-client-phones";
-import { MobileClientCard } from "@/components/crm/mobile/mobile-client-card";
-import { MobileCrmCardStack } from "@/components/crm/mobile/mobile-crm-list-layout";
 import { withCompanyNavigation } from "@/lib/company-context";
 import { ClientDocumentsPanel } from "@/components/crm/client-documents-panel";
 import { ClientSalesPanel } from "@/components/crm/client-sales-panel";
 import { ClientDealsPanel } from "@/components/crm/client-deals-panel";
 import { CallResultForm } from "@/components/crm/call-result-form";
 import { MobileCrmWorkspace } from "@/components/crm/mobile/mobile-crm-workspace";
+import { CrmAllocationMenuActions, MobileCrmActionsMenu } from "@/components/crm/mobile/mobile-crm-header";
 import { MobileClientDetail } from "@/components/crm/mobile/mobile-client-detail";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { countCrmOwnershipFilters, defaultCrmOwnershipFilters, filterAndSortCrmClients, getCrmClientLocation, getCrmLocationOptions, type CrmSortMode, type PresenceFilter } from "@/components/crm/crm-client-list-controls";
@@ -132,7 +131,7 @@ export function CrmWorkspace() {
 
 function CrmWorkspaceEntry() {
   const search = useSearchParams();
-  const { company, isAdmin, user } = useAuth();
+  const { company, user } = useAuth();
   const usesAllocation = company?.isLegacy === false;
   // Resolve personal access before mounting the private detail controller.
   if (search === null) return <p>Загрузка карточки…</p>;
@@ -142,38 +141,7 @@ function CrmWorkspaceEntry() {
     if (!/^[1-9][0-9]*$/.test(rawId) || !Number.isSafeInteger(clientId)) return <p role="alert">Некорректная карточка клиента.</p>;
     return <DocumentClientEntry key={`${company?.id}:${user.id}:${clientId}`} clientId={clientId} showDocuments={search.has("documents")} />;
   }
-  if (usesAllocation && isAdmin) return <AllocationCrmWorkspace key={`${company.id}:${user.id}`} companyId={company.id} ownerId={user.id} />;
-  return <CrmWorkspaceFull usesAllocation={usesAllocation} />;
-}
-
-function AllocationCrmWorkspace({ companyId, ownerId }: { companyId: string; ownerId: number }) {
-  const router = useRouter();
-  const isMobile = useIsMobile();
-  const onOpenClient = (client: CrmWorkspaceClient) => router.push(withCompanyNavigation(`/crm?client=${client.id}`, companyId));
-  const ignoreListAction = () => {};
-
-  return <CrmAllocationWorkspace ownerId={ownerId} isMobile={isMobile} renderClients={({ clients, renderAllocation, ownership }) =>
-    isMobile ? <MobileCrmCardStack>
-      {clients.map((client) => (
-        <div key={client.id}>
-          <MobileClientCard
-            client={client} activeTab="primary" activeActionsClientId={null} usesAllocation
-            canEditWorkspace={false} color={null} tabs={[]} onOpen={onOpenClient}
-            onColor={ignoreListAction} onActionsOpenChange={ignoreListAction} onMove={ignoreListAction}
-          >
-            <div className="mt-3 border-t border-[var(--border-color)] pt-2">
-              <p className="break-words text-xs text-[var(--text-secondary)]">{ownership(client)}</p>
-              {renderAllocation(client)}
-            </div>
-          </MobileClientCard>
-        </div>
-      ))}
-    </MobileCrmCardStack> : <ClientList
-      usesAllocation activeTab="primary" clients={clients} tabs={[]} canEditWorkspace={false}
-      manualOrderEnabled={false} onColor={ignoreListAction} onReorder={ignoreListAction} onMove={ignoreListAction}
-      onOpenAssignment={ignoreListAction} onOpenClient={onOpenClient} renderAllocation={renderAllocation} ownership={ownership}
-    />
-  } />;
+  return <CrmWorkspaceFull key={`${company?.id}:${user.id}`} usesAllocation={usesAllocation} />;
 }
 
 function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDocuments: boolean}) {
@@ -198,11 +166,15 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const { user, isAdmin, company } = useAuth();
+  const isMobile = useIsMobile();
+  const isAllocationAdmin = usesAllocation && isAdmin;
+  const primaryLabel = usesAllocation ? (isAllocationAdmin ? "Общая база" : "Мои клиенты") : PRIMARY_TAB.name;
   const pipelineCompanyId = company && !company.capabilities.onec ? company.id : undefined;
   const [initialWorkspaceCache] = useState(() => readCrmWorkspaceCache(user.id, "primary"));
   const [owners, setOwners] = useState<AppUser[]>([]);
   const [ownerId, setOwnerId] = useState(user.id);
   const canEditWorkspace = ownerId === user.id;
+  const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
   const [tabs, setTabs] = useState<CrmTab[]>(() => initialWorkspaceCache?.tabs ?? []);
   const [activeTab, setActiveTab] = useState<ActiveTab>("primary");
   const [primaryArchiveMode, setPrimaryArchiveMode] = useState<PrimaryArchiveMode>("active");
@@ -227,6 +199,14 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const [phoneFilter, setPhoneFilter] = useState<PresenceFilter>("all");
   const [emailFilter, setEmailFilter] = useState<PresenceFilter>("all");
   const [ownershipFilters, setOwnershipFilters] = useState(defaultCrmOwnershipFilters);
+  const [allocationQueue, setAllocationQueue] = useState<CrmAllocationQueue>();
+  const [allocationError, setAllocationError] = useState<string | null>(null);
+  const [allocationAction, setAllocationAction] = useState<CrmAllocationAction | null>(null);
+  const mobileAllocationTrigger = useRef<HTMLElement>(null);
+  const desktopAllocationTrigger = useRef<HTMLElement>(null);
+  const desktopAllocationMenu = useRef<HTMLDetailsElement>(null);
+  const allocationRequestId = useRef(0);
+  const [primaryPageSize, setPrimaryPageSize] = useState(50);
   const [primaryOrderVersion, setPrimaryOrderVersion] = useState(() => initialWorkspaceCache?.primaryOrderVersion ?? 0);
   const [isLoading, setIsLoading] = useState(() => initialWorkspaceCache === null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -361,11 +341,25 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     void refreshReminders(ownerId);
   }, [ownerId, refreshReminders]);
 
+  const refreshAllocationQueue = useCallback(async () => {
+    if (!isAllocationAdmin) return;
+    const id = ++allocationRequestId.current;
+    try {
+      const queue = await fetchCrmAllocationQueue();
+      if (id !== allocationRequestId.current) return;
+      setAllocationQueue(queue);
+      setAllocationError(null);
+    } catch (cause) {
+      if (id === allocationRequestId.current) setAllocationError(errorMessage(cause, "Не удалось обновить закрепления клиентов."));
+    }
+  }, [isAllocationAdmin]);
+
   const loadLocalWorkspace = useCallback(async (tab: ActiveTab, { silent = false, lastSyncAt }: { silent?: boolean; lastSyncAt?: string } = {}) => {
     const id = ++requestId.current;
     const finishRefreshing = silent ? refreshActivityTracker.start() : null;
     if (!silent) setIsLoading(true);
     setError(null);
+    if (tab === "primary") void refreshAllocationQueue();
 
     try {
       const nextTabsPromise = fetchWorkspaceTabs(ownerId);
@@ -389,7 +383,19 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       }
       finishRefreshing?.();
     }
-  }, [fetchWorkspaceTabs, isCurrentWorkspaceView, ownerId, refreshActivityTracker]);
+  }, [fetchWorkspaceTabs, isCurrentWorkspaceView, ownerId, refreshActivityTracker, refreshAllocationQueue]);
+
+  const refreshAfterAllocation = async () => {
+    const view = currentView.current;
+    if (view.ownerId !== ownerId) {
+      await Promise.all([refreshAllocationQueue(), loadPrimaryArchive()]);
+      return;
+    }
+    await Promise.all([
+      loadLocalWorkspace(view.activeTab, { silent: true }),
+      view.activeTab === "primary" ? loadPrimaryArchive() : refreshAllocationQueue(),
+    ]);
+  };
 
   const refreshAfterDetailChange = useCallback((requestOwnerId: number, requestTab: ActiveTab) => {
     if (!isCurrentWorkspaceView(requestTab, requestOwnerId)) return;
@@ -399,6 +405,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
   const reloadPrimaryAfterArchiveMutation = useCallback(async () => {
     const requestOwnerId = ownerId;
+    void refreshAllocationQueue();
     setIsPrimaryArchiveLoading(true);
     setPrimaryArchiveError(null);
     const [primaryResult, archiveResult] = await Promise.allSettled([
@@ -428,7 +435,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setSelectedArchivedClient(null);
     setMobileDetail(null);
     setIsPrimaryArchiveLoading(false);
-  }, [isCurrentWorkspaceView, ownerId, tabs]);
+    const view = currentView.current;
+    if (view.ownerId === requestOwnerId && view.activeTab !== "primary") void loadLocalWorkspace(view.activeTab, { silent: true });
+  }, [isCurrentWorkspaceView, loadLocalWorkspace, ownerId, refreshAllocationQueue, tabs]);
 
   const syncCrmBeforeReload = useCallback(() => {
     if (!crmSyncInFlight.current) {
@@ -438,7 +447,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   }, []);
 
   const syncAndReloadWorkspace = useCallback((tab: ActiveTab, { manual = false } = {}) => {
-    if (usesAllocation) return loadLocalWorkspace(tab);
+    if (usesAllocation) return loadLocalWorkspace(tab, { silent: true });
     if (!manual && document.visibilityState !== "visible") return Promise.resolve();
     if (!isCurrentWorkspaceView(tab, ownerId)) return Promise.resolve();
     if (!manual && isLocalImportTransition(tab, ownerId)) return Promise.resolve();
@@ -545,20 +554,34 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     };
   }, [activeTab, checkWorkspaceFreshness, usesAllocation]);
 
-  const canFilterOwnership = isAdmin && !usesAllocation && activeTab === "primary";
+  const canFilterOwnership = isAdmin && activeTab === "primary" && (!usesAllocation || Boolean(allocationQueue));
   const activeOwnershipFilters = canFilterOwnership ? ownershipFilters : undefined;
+  const allocationById = useMemo(() => new Map(allocationQueue?.items.map((item) => [item.id, item])), [allocationQueue]);
+  const allocationManagers = useMemo(() => {
+    const managers = new Map(allocationQueue?.managers.map(({ id, name }) => [id, name]));
+    for (const { managerId } of allocationQueue?.items ?? []) {
+      if (managerId !== null && !managers.has(managerId)) managers.set(managerId, `Сотрудник №${managerId}`);
+    }
+    return managers;
+  }, [allocationQueue]);
+  const getAllocationManagers = useCallback(({ id }: CrmWorkspaceClient) => {
+    const managerId = allocationById.get(id)?.managerId;
+    return managerId == null ? [] : [managerId];
+  }, [allocationById]);
+  const getManagerIds = isAllocationAdmin && activeTab === "primary" ? getAllocationManagers : undefined;
   const ownershipFilterOptions = useMemo(() => {
     if (!canFilterOwnership) return undefined;
+    if (allocationQueue) return { managers: allocationManagers, locations: getCrmLocationOptions(allocationQueue.locations) };
     return {
       managers: new Map(clients.flatMap((client) => client.workOwners.map((owner) =>
         [owner.userId, owner.fullName || `Сотрудник №${owner.userId}`] as const
       ))),
       locations: getCrmLocationOptions(clients.flatMap(({ city, region }) => [city, region])),
     };
-  }, [canFilterOwnership, clients]);
+  }, [allocationManagers, allocationQueue, canFilterOwnership, clients]);
   const visibleClients = useMemo(
-    () => filterAndSortCrmClients(clients, { search, syncFilter, phoneFilter, emailFilter, sortMode, ownership: activeOwnershipFilters }),
-    [activeOwnershipFilters, clients, emailFilter, phoneFilter, search, sortMode, syncFilter],
+    () => filterAndSortCrmClients(clients, { search, syncFilter, phoneFilter, emailFilter, sortMode, ownership: activeOwnershipFilters, getManagerIds }),
+    [activeOwnershipFilters, clients, emailFilter, getManagerIds, phoneFilter, search, sortMode, syncFilter],
   );
 
   const ownerReminders = useMemo(() => getOwnerReminders(reminderState, ownerId), [ownerId, reminderState]);
@@ -605,6 +628,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setSelectedArchivedClient(null);
     setSearch("");
     setSyncFilter("all");
+    setPrimaryPageSize(50);
   };
 
   const chooseMobileTab = (tab: ActiveTab) => {
@@ -612,6 +636,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     activateTab(tab);
     setPrimaryArchiveMode("active");
     setSelectedArchivedClient(null);
+    setPrimaryPageSize(50);
   };
 
   const chooseOwner = (nextOwnerId: number) => {
@@ -688,7 +713,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
   const submitClient = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canEditWorkspace) return;
+    if (!canAddClient || isSaving) return;
     if (!form.documentName.trim()) {
       setError("Укажите наименование компании.");
       return;
@@ -698,7 +723,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setIsSaving(true);
     setError(null);
     try {
-      await createCrmClient({
+      const saved = await createCrmClient({
         documentName: form.documentName.trim(),
         city: form.city.trim(),
         contactPerson: form.contactPerson.trim(),
@@ -712,9 +737,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       setForm(emptyClientForm());
       setIsAdding(false);
       setNotice("Клиент добавлен во вкладку «В работе».");
-      const workTab = tabs.find((tab) => tab.systemKind === "work");
-      chooseTab(workTab?.id ?? requestTab);
-      if (workTab?.id === requestTab) await loadLocalWorkspace(requestTab, { silent: true });
+      const workTabId = saved?.assignment?.tabId ?? tabs.find((tab) => tab.systemKind === "work")?.id;
+      if (workTabId === undefined || workTabId === requestTab) await loadLocalWorkspace(requestTab, { silent: true });
+      else {
+        invalidateWorkspaceTabs(requestOwnerId);
+        chooseTab(workTabId);
+      }
     } catch (cause) {
       if (!isCurrentWorkspaceView(requestTab, requestOwnerId)) return;
       setError(errorMessage(cause, "Не удалось добавить клиента."));
@@ -985,10 +1013,36 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const ownerName = owners.find((owner) => owner.id === ownerId)?.fullName
     || owners.find((owner) => owner.id === ownerId)?.username
     || `сотрудник #${ownerId}`;
-  const syncStatusText = usesAllocation ? null : formatCrmSyncStatusText(syncStatus, isRefreshing);
+  const syncStatusText = usesAllocation
+    ? isAllocationAdmin && allocationQueue
+      ? `К распределению ${allocationQueue.items.filter((item) => item.managerId === null && !item.released).length}`
+      : null
+    : formatCrmSyncStatusText(syncStatus, isRefreshing);
   const isPrimaryArchiveView = isAdmin && activeTab === "primary" && primaryArchiveMode === "archive";
   const primaryActiveCount = primaryArchive?.activeCount ?? clients.length;
   const primaryArchivedCount = primaryArchive?.archivedCount ?? 0;
+  const displayTabs = isAllocationAdmin ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
+  const isAllocationPrimary = isAllocationAdmin && activeTab === "primary";
+  const shownClients = isAllocationPrimary ? visibleClients.slice(0, primaryPageSize) : visibleClients;
+  const showMore = isAllocationPrimary && visibleClients.length > primaryPageSize ? () => setPrimaryPageSize((size) => size + 50) : undefined;
+  const allocationOwnership = ({ id }: CrmWorkspaceClient) => {
+    const item = allocationById.get(id);
+    if (!item) return undefined;
+    return item.managerId === null ? (item.released ? "Откреплён" : "Свободен") : allocationManagers.get(item.managerId);
+  };
+  const renderAllocation = (client: CrmWorkspaceClient) => {
+    const item = allocationById.get(client.id);
+    if (!item || !allocationQueue) return null;
+    return <QueueClient key={`${item.id}:${item.managerId}`} client={item} managers={allocationQueue.managers} onChanged={refreshAfterAllocation} />;
+  };
+  const applyOwnershipFilters = (values: typeof ownershipFilters) => {
+    setOwnershipFilters(values);
+    setPrimaryPageSize(50);
+  };
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    setPrimaryPageSize(50);
+  };
 
   return (
     <section className="mx-auto max-w-[1500px]">
@@ -997,8 +1051,19 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           pipelineCompanyId={pipelineCompanyId}
           activeTab={activeTab}
           usesAllocation={usesAllocation}
+          primaryLabel={primaryLabel}
           canEditWorkspace={canEditWorkspace}
-          clients={visibleClients}
+          clients={shownClients}
+          onShowMore={showMore}
+          renderCardExtras={isAllocationPrimary ? (client) => allocationById.has(client.id) ? (
+            <div className="mt-3 border-t border-[var(--border-color)] pt-2">
+              <p className="break-words text-xs text-[var(--text-secondary)]">{allocationOwnership(client)}</p>
+              {renderAllocation(client)}
+            </div>
+          ) : null : undefined}
+          allocationReady={Boolean(allocationQueue)}
+          onAllocationAction={isAllocationAdmin ? setAllocationAction : undefined}
+          allocationActionTrigger={mobileAllocationTrigger}
           initialDetailSection={mobileDetail?.initialSection ?? "overview"}
           isAdding={isAdding}
           importantReminders={importantReminders}
@@ -1017,7 +1082,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           ownerName={ownerName}
           owners={owners}
           listControls={{ sortMode, phoneFilter, emailFilter }}
-          ownershipFilterConfig={ownershipFilterOptions ? { values: ownershipFilters, options: ownershipFilterOptions, onApply: setOwnershipFilters } : undefined}
+          ownershipFilterConfig={ownershipFilterOptions ? { values: ownershipFilters, options: ownershipFilterOptions, getManagerIds, onApply: applyOwnershipFilters } : undefined}
           allClients={clients}
           reminderError={reminderError?.ownerId === ownerId ? reminderError.message : null}
           search={search}
@@ -1029,9 +1094,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           primaryArchiveError={primaryArchiveError}
           syncFilter={syncFilter}
           syncStatusText={syncStatusText}
-          tabs={tabs}
+          tabs={displayTabs}
           totalClientCount={clients.length}
-          workspaceError={error}
+          workspaceError={error ?? (isAllocationPrimary ? allocationError : null)}
           onAddClient={() => setIsAdding(true)}
           onChangeClientForm={setForm}
           onCloseArchivedClient={() => setSelectedArchivedClient(null)}
@@ -1050,7 +1115,10 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           onOwnerChange={chooseOwner}
           onListControlsChange={(values) => { setSortMode(values.sortMode); setPhoneFilter(values.phoneFilter); setEmailFilter(values.emailFilter); }}
           onResetListControls={resetListControls}
-          onRefresh={() => void syncAndReloadWorkspace(activeTab, { manual: true })}
+          onRefresh={() => {
+            void syncAndReloadWorkspace(activeTab, { manual: true });
+            if (isAllocationPrimary) void loadPrimaryArchive();
+          }}
           onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation}
           onPrimaryArchiveModeChange={(mode) => {
             setPrimaryArchiveMode(mode);
@@ -1060,7 +1128,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           }}
           onRenameTab={openTabEditor}
           onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients}
-          onSearchChange={setSearch}
+          onSearchChange={updateSearch}
           onSubmitClient={submitClient}
           onSyncFilterChange={setSyncFilter}
           onTabChange={chooseMobileTab}
@@ -1083,17 +1151,25 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             </div>
           </details> : null}
           {canEditWorkspace && !usesAllocation && !isPrimaryArchiveView ? <button data-app-action="secondary" type="button" onClick={() => setIsImportDialogOpen(true)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD]">Загрузить клиентов</button> : null}
+          {isAllocationAdmin && !isPrimaryArchiveView ? (
+            <MobileCrmActionsMenu menuRef={desktopAllocationMenu} triggerRef={desktopAllocationTrigger}>
+              <CrmAllocationMenuActions ready={Boolean(allocationQueue)} onOpen={(action) => {
+                if (desktopAllocationMenu.current) desktopAllocationMenu.current.open = false;
+                setAllocationAction(action);
+              }} />
+            </MobileCrmActionsMenu>
+          ) : null}
           {!isPrimaryArchiveView ? <button data-app-action="secondary" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD] disabled:opacity-60">
             {isRefreshing ? "Обновляем…" : "Обновить"}
           </button> : null}
-          {canEditWorkspace && !usesAllocation && !isPrimaryArchiveView ? <button type="button" onClick={() => setIsAdding(true)} className="app-action-button h-10 rounded-[12px] px-4 text-[12px]">Добавить клиента</button> : null}
+          {canAddClient && !isPrimaryArchiveView ? <button type="button" onClick={() => setIsAdding(true)} className="app-action-button h-10 rounded-[12px] px-4 text-[12px]">Добавить клиента</button> : null}
         </div>
       </header>
 
       <div className="mt-4 min-w-0">
         <nav className="crm-tab-strip flex items-end gap-1 overflow-x-auto border-b border-[var(--border-color)] px-2 pt-2" aria-label="Вкладки CRM">
-          <TabButton active={activeTab === "primary"} label={usesAllocation ? "Мои клиенты" : PRIMARY_TAB.name} onClick={() => chooseTab("primary")} />
-          {tabs.map((tab) => <div key={tab.id} className="flex shrink-0 items-center"><TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />{canEditWorkspace && tab.systemKind === "custom" ? <span className={`-ml-1 flex h-9 items-center border-b-0 pr-1 ${activeTab === tab.id ? "border border-[var(--border-color)] border-b-white bg-white" : "border border-[var(--border-color)] border-b-[#E9EEF5] bg-[#E9EEF5]"}`}><button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="h-7 rounded-[6px] px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-white/75">✎</button><button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="h-7 rounded-[6px] px-1.5 text-[11px] text-red-700 hover:bg-red-50">×</button></span> : null}</div>)}
+          <TabButton active={activeTab === "primary"} label={primaryLabel} onClick={() => chooseTab("primary")} />
+          {displayTabs.map((tab) => <div key={tab.id} className="flex shrink-0 items-center"><TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />{canEditWorkspace && tab.systemKind === "custom" ? <span className={`-ml-1 flex h-9 items-center border-b-0 pr-1 ${activeTab === tab.id ? "border border-[var(--border-color)] border-b-white bg-white" : "border border-[var(--border-color)] border-b-[#E9EEF5] bg-[#E9EEF5]"}`}><button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="h-7 rounded-[6px] px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-white/75">✎</button><button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="h-7 rounded-[6px] px-1.5 text-[11px] text-red-600 hover:bg-red-50">×</button></span> : null}</div>)}
           {canEditWorkspace ? <button type="button" onClick={() => openTabEditor("new")} className="mb-1 h-8 shrink-0 rounded-[8px] border border-dashed border-[var(--border-color)] px-2.5 text-[11px] font-semibold text-[var(--brand-dark)] hover:bg-[#F6F8FB]">+ Новая вкладка</button> : null}
         </nav>
         {!usesAllocation ? <p className="px-2 pt-2 text-[10px] leading-4 text-[var(--text-secondary)]">«Клиенты 1С» и «В работе» — постоянные вкладки. Новые клиенты автоматически попадают в «В работе».</p> : null}
@@ -1107,7 +1183,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             <div className="flex flex-col gap-2 md:flex-row">
               <label className="min-w-0 flex-1">
                 <span className="sr-only">Поиск клиентов</span>
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по компании, контакту, телефону, почте или ИНН" className="h-10 w-full rounded-[12px] border border-[var(--border-color)] bg-[#FBFCFE] px-3 text-[12px] outline-none transition placeholder:text-[#94A3B8] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.12)]" />
+                <input value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Поиск по компании, контакту, телефону, почте или ИНН" className="h-10 w-full rounded-[12px] border border-[var(--border-color)] bg-[#FBFCFE] px-3 text-[12px] outline-none transition placeholder:text-[#94A3B8] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.12)]" />
               </label>
               {!usesAllocation ? <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
                 <span>Синхронизация</span>
@@ -1121,19 +1197,21 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             </div>
             {ownershipFilterOptions ? (
               <div className="mt-3 grid grid-cols-3 gap-3">
-                <CrmOwnershipFilterFields values={ownershipFilters} options={ownershipFilterOptions} onChange={setOwnershipFilters} disabled={isLoading} />
+                <CrmOwnershipFilterFields values={ownershipFilters} options={ownershipFilterOptions} onChange={applyOwnershipFilters} disabled={isLoading} />
               </div>
             ) : null}
             {!isManualOrderAvailable ? <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-[#F6F8FB] px-3 py-2 text-[11px] text-[var(--text-secondary)]"><span>Перемещение доступно только без поиска и фильтров в режиме «Ручной порядок».</span>{sortMode !== "manual" ? <button type="button" onClick={resetListControls} className="font-semibold text-[var(--brand-dark)] underline underline-offset-2">Вернуться к «Ручному порядку»</button> : null}</div> : null}
             {error ? <><Message tone="error">{error}</Message>{error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
             {notice ? <Message tone="success">{notice}</Message> : null}
-            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList usesAllocation={usesAllocation} activeTab={activeTab} clients={visibleClients} tabs={tabs} canEditWorkspace={canEditWorkspace} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} />}
+            {isAllocationPrimary && allocationError ? <Message tone="error">{allocationError}</Message> : null}
+            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
+            {showMore ? <button type="button" className="mt-3 min-h-11 rounded-xl border border-[var(--border-color)] px-4 text-sm font-semibold" onClick={showMore}>Показать ещё</button> : null}
             </>}
           </div>
         </div>
       </div>
 
-      {isAdding ? <ClientDialog form={form} isSaving={isSaving} onChange={setForm} onClose={() => setIsAdding(false)} onSubmit={submitClient} /> : null}
+      {isAdding && !isMobile ? <ClientDialog form={form} isSaving={isSaving} onChange={setForm} onClose={() => setIsAdding(false)} onSubmit={submitClient} /> : null}
       {canEditWorkspace && isImportDialogOpen ? <DesktopCrmImportDialog ownerId={ownerId} tabs={tabs} onClose={() => setIsImportDialogOpen(false)} onImported={importIntoWorkspace} /> : null}
       {tabEditor ? (
         <Dialog open onOpenChange={(open) => { if (!open) setTabEditor(null); }} disablePointerDismissal>
@@ -1147,8 +1225,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       ) : null}
       <AlertDialog open={tabPendingDelete !== null} onOpenChange={(open) => { if (!open) setTabPendingDelete(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить вкладку</AlertDialogTitle><AlertDialogDescription>Карточки и история из вкладки «{tabPendingDelete?.name}» сохранятся. Выберите личную вкладку для переноса; по умолчанию выбрана «В работе».</AlertDialogDescription></AlertDialogHeader><label className="grid gap-1 text-[12px] font-medium"><span>Перенести карточки в</span><select value={replacementTabId ?? ""} onChange={(event) => setReplacementTabId(Number(event.target.value))} className="h-10 rounded-[9px] border border-[var(--border-color)] bg-white px-2">{tabs.filter((tab) => tab.id !== tabPendingDelete?.id).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select></label><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={() => void removeTab()} disabled={isSavingTab || replacementTabId === null}>{isSavingTab ? "Удаляем…" : "Удалить вкладку"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       {selectedClient ? <ClientDetailDialog client={selectedClient} ownerId={ownerId} activeTab={activeTab} ownerName={ownerName} isAdmin={isAdmin} canEditWorkspace={canEditWorkspace} canManageReminders={canEditWorkspace} canResolveSyncConflicts={isAdmin || canEditWorkspace} pipelineCompanyId={pipelineCompanyId} onChanged={refreshAfterDetailChange} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedClient(null)} /> : null}
-      {selectedArchivedClient ? <ClientDetailDialog client={selectedArchivedClient} ownerId={ownerId} activeTab="primary" ownerName={ownerName} isAdmin={isAdmin} canEditWorkspace={false} canManageReminders={false} canResolveSyncConflicts={false} primaryArchiveMode onChanged={() => undefined} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedArchivedClient(null)} /> : null}
+      {selectedArchivedClient && !isMobile ? <ClientDetailDialog client={selectedArchivedClient} ownerId={ownerId} activeTab="primary" ownerName={ownerName} isAdmin={isAdmin} canEditWorkspace={false} canManageReminders={false} canResolveSyncConflicts={false} primaryArchiveMode onChanged={() => undefined} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedArchivedClient(null)} /> : null}
       </div>
+      {isAllocationAdmin ? <CrmAllocationDialogs action={allocationAction} queue={allocationQueue} onClose={() => setAllocationAction(null)} onChanged={refreshAfterAllocation} finalFocus={isMobile ? mobileAllocationTrigger : desktopAllocationTrigger} /> : null}
     </section>
   );
 }
@@ -1449,7 +1528,7 @@ function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompa
               <DetailEmpty items={syncConflicts} empty="Открытых конфликтов синхронизации нет." render={(conflict) => <div key={conflict.id} className="rounded-[9px] bg-[#FFF9E8] px-2.5 py-2 text-[11px]"><div className="font-semibold">{syncConflictFieldLabel(conflict.fieldName)}</div><div className="mt-1 grid gap-1 text-[var(--text-secondary)]"><span><strong className="text-[var(--text-primary)]">CRM:</strong> {formatSyncConflictValue(conflict.localValue)}</span><span><strong className="text-[var(--text-primary)]">1С:</strong> {formatSyncConflictValue(conflict.remoteValue)}</span></div>{canResolveSyncConflicts ? <div className="mt-2 flex flex-wrap gap-2"><button data-app-action="secondary" type="button" onClick={() => setSyncConflictResolution({ conflict, choice: "local" })} disabled={isSaving !== null} className="h-8 rounded-[8px] border border-[var(--border-color)] bg-white px-2 text-[10px] font-semibold">Оставить локальное</button><button type="button" onClick={() => setSyncConflictResolution({ conflict, choice: "remote" })} disabled={isSaving !== null} className="app-action-button h-8 rounded-[8px] px-2 text-[10px]">Принять из 1С</button></div> : null}</div>} />
               <AlertDialog open={syncConflictResolution !== null} onOpenChange={(open) => { if (!open) setSyncConflictResolution(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Подтверждение разрешения конфликта</AlertDialogTitle><AlertDialogDescription>{syncConflictResolution ? <>Разрешить только этот конфликт клиента «{currentClient.documentName || currentClient.name}» по полю «{syncConflictFieldLabel(syncConflictResolution.conflict.fieldName)}», выбрав значение «{formatSyncConflictValue(syncConflictResolution.choice === "local" ? syncConflictResolution.conflict.localValue : syncConflictResolution.conflict.remoteValue)}»? Выбор необратимо разрешит этот открытый конфликт для текущей карточки.</> : null}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={() => void resolveSyncConflict()} disabled={isSaving !== null}>{isSaving === "resolve" ? "Разрешаем…" : "Подтвердить"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
             </DetailSection>
-            {canArchivePrimaryClient ? <DetailSection title="Администрирование"><button data-app-action="danger" type="button" onClick={() => setIsArchiveConfirmationOpen(true)} disabled={isSaving !== null} className="h-9 rounded-[9px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 text-[11px] font-semibold text-[#B91C1C]">Архивировать</button>{isArchiveConfirmationOpen ? <div role="alertdialog" aria-label="Подтверждение архивации клиента 1С" className="grid gap-3 rounded-[12px] border border-[#F9D4D4] bg-[#FEF2F2] p-3 text-[11px]"><p>Клиент будет скрыт от всех пользователей CRM. Архивация не влияет на данные в 1С.</p><label className="grid gap-1.5"><span className="font-semibold">Причина (необязательно)</span><textarea value={archiveReason} onChange={(event) => setArchiveReason(event.target.value)} className="min-h-20 rounded-[9px] border border-[#F4B9B9] bg-white px-2 py-2 outline-none focus:border-[#B91C1C]" /></label><div className="flex justify-end gap-2"><button type="button" onClick={() => setIsArchiveConfirmationOpen(false)} className="h-9 rounded-[9px] px-3 font-semibold text-[var(--text-secondary)]">Отмена</button><button data-app-action="danger" type="button" onClick={() => void archivePrimaryClient()} disabled={isSaving !== null} className="h-9 rounded-[9px] bg-[#B91C1C] px-3 font-semibold text-white">{isSaving === "archive" ? "Архивируем…" : "Подтвердить архивирование"}</button></div></div> : null}</DetailSection> : null}
+            {canArchivePrimaryClient ? <DetailSection title="Администрирование"><button data-app-action="danger" type="button" onClick={() => setIsArchiveConfirmationOpen(true)} disabled={isSaving !== null} className="h-9 rounded-[9px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 text-[11px] font-semibold text-[#B91C1C]">Архивировать</button>{isArchiveConfirmationOpen ? <div role="alertdialog" aria-label={pipelineCompanyId ? "Подтверждение архивации клиента" : "Подтверждение архивации клиента 1С"} className="grid gap-3 rounded-[12px] border border-[#F9D4D4] bg-[#FEF2F2] p-3 text-[11px]"><p>Клиент будет скрыт от всех пользователей CRM. {pipelineCompanyId ? "Закрепление, сделки и документы сохранятся." : "Архивация не влияет на данные в 1С."}</p><label className="grid gap-1.5"><span className="font-semibold">Причина (необязательно)</span><textarea value={archiveReason} onChange={(event) => setArchiveReason(event.target.value)} className="min-h-20 rounded-[9px] border border-[#F4B9B9] bg-white px-2 py-2 outline-none focus:border-[#B91C1C]" /></label><div className="flex justify-end gap-2"><button type="button" onClick={() => setIsArchiveConfirmationOpen(false)} className="h-9 rounded-[9px] px-3 font-semibold text-[var(--text-secondary)]">Отмена</button><button data-app-action="danger" type="button" onClick={() => void archivePrimaryClient()} disabled={isSaving !== null} className="h-9 rounded-[9px] bg-[#B91C1C] px-3 font-semibold text-white">{isSaving === "archive" ? "Архивируем…" : "Подтвердить архивирование"}</button></div></div> : null}</DetailSection> : null}
             {canManageLocalClient ? <DetailSection title="Административные действия"><p className="text-[11px] text-[var(--text-secondary)]">CRM сотрудника: {ownerName}</p>{currentClient.syncStatus === "archived" ? <button type="button" onClick={() => void restoreLocalClient()} disabled={isSaving !== null} className="app-action-button h-9 rounded-[9px] px-3 text-[11px]">{isSaving === "restore" ? "Восстанавливаем…" : "Восстановить локального клиента"}</button> : <><button data-app-action="danger" type="button" onClick={() => setIsArchiveConfirmationOpen(true)} disabled={isSaving !== null} className="h-9 rounded-[9px] border border-transparent bg-[#B91C1C] px-3 text-[11px] font-semibold text-white">Архивировать локального клиента</button>{isArchiveConfirmationOpen ? <div role="alertdialog" aria-label="Подтверждение архивации" className="grid gap-2 rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] p-3 text-[11px]"><p>Подтвердите архивирование «{currentClient.documentName || currentClient.name}» в CRM сотрудника «{ownerName}». Активные напоминания будут отменены, история сохранится.</p><label className="grid gap-1"><span className="font-semibold">Причина</span><textarea value={archiveReason} onChange={(event) => setArchiveReason(event.target.value)} className="min-h-16 rounded-[8px] border border-[#F4B9B9] bg-white px-2 py-1.5" /></label><div className="flex gap-2"><button type="button" onClick={() => setIsArchiveConfirmationOpen(false)} className="h-8 rounded-[8px] px-2 font-semibold text-[var(--text-secondary)]">Отмена</button><button data-app-action="danger" type="button" onClick={() => void archiveLocalClient()} disabled={isSaving !== null} className="h-8 rounded-[8px] bg-[#B91C1C] px-3 font-semibold text-white">{isSaving === "archive" ? "Архивируем…" : "Подтвердить архивирование"}</button></div></div> : null}</>}</DetailSection> : null}
             {canRemoveAssignment ? <DetailSection title="Административные действия"><p className="text-[11px] text-[var(--text-secondary)]">CRM сотрудника: {ownerName}</p><button type="button" onClick={() => setIsRemoveAssignmentConfirmationOpen(true)} disabled={isSaving !== null} className="app-action-button h-9 whitespace-nowrap rounded-[9px] px-3 text-[11px]">Вернуть в Клиенты 1С</button><AlertDialog open={isRemoveAssignmentConfirmationOpen} onOpenChange={setIsRemoveAssignmentConfirmationOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Подтверждение удаления из личной вкладки</AlertDialogTitle><AlertDialogDescription>Оставить «{currentClient.documentName || currentClient.name}» только в основной вкладке «Клиенты 1С» CRM сотрудника «{ownerName}»? Карточка останется в основной вкладке «Клиенты 1С», а история и напоминания сохранятся.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={() => void removeAssignment()} disabled={isSaving !== null}>{isSaving === "remove" ? "Удаляем…" : "Подтвердить"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog></DetailSection> : null}
             <DetailSection title="Журнал действий"><DetailEmpty items={audit} empty="Административных действий пока нет." render={(item) => <div key={item.id} className="rounded-[9px] bg-[#F7F9FC] px-2.5 py-2 text-[11px]"><div className="font-semibold">{auditActionLabel(item.action)} · {formatDate(item.createdAt)}</div><div className="mt-0.5 text-[var(--text-secondary)]">{item.reason || "Без комментария"}</div></div>} /></DetailSection>

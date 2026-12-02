@@ -4,8 +4,11 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
+  type RefObject,
   type SubmitEvent,
 } from 'react';
+import type { CrmAllocationAction } from '@/components/crm/crm-allocation-actions';
 
 import {
   MobileClientCard,
@@ -22,7 +25,7 @@ import {
   MobileCrmFilterSheet,
   type CrmListControlValues,
 } from '@/components/crm/mobile/mobile-crm-filter-sheet';
-import { countCrmOwnershipFilters } from '@/components/crm/crm-client-list-controls';
+import { countCrmOwnershipFilters, getCrmClientLocation } from '@/components/crm/crm-client-list-controls';
 import { MobileCrmSearch } from '@/components/crm/mobile/mobile-crm-search';
 import { MobileCrmCardStack, MobileCrmListLayout, mobileCrmViewportClass } from '@/components/crm/mobile/mobile-crm-list-layout';
 import { MobileCrmTabs } from '@/components/crm/mobile/mobile-crm-tabs';
@@ -52,9 +55,15 @@ type ActiveTab = 'primary' | number;
 export type MobileCrmWorkspaceProps = {
   activeTab: ActiveTab;
   usesAllocation?: boolean;
+  primaryLabel?: string;
   pipelineCompanyId?: string;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
+  onShowMore?: () => void;
+  renderCardExtras?: (client: CrmWorkspaceClient) => ReactNode;
+  allocationReady?: boolean;
+  onAllocationAction?: (action: CrmAllocationAction) => void;
+  allocationActionTrigger?: RefObject<HTMLElement | null>;
   initialDetailSection: MobileDetailSection;
   isAdding: boolean;
   isSavingClient: boolean;
@@ -126,8 +135,14 @@ export function MobileCrmWorkspace({
   pipelineCompanyId,
   activeTab,
   usesAllocation = false,
+  primaryLabel,
   canEditWorkspace,
   clients,
+  onShowMore,
+  renderCardExtras,
+  allocationReady,
+  onAllocationAction,
+  allocationActionTrigger,
   initialDetailSection,
   isAdding,
   isSavingClient,
@@ -210,6 +225,7 @@ export function MobileCrmWorkspace({
   const reorderActionLabel = reorderMode ? 'Готово' : 'Изменить порядок';
   const isPrimaryArchiveView =
     isAdmin && activeTab === 'primary' && primaryArchiveMode === 'archive';
+  const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
 
   const toggleReorder = () => {
     if (!reorderMode && !manualOrderAvailable) return;
@@ -370,6 +386,7 @@ export function MobileCrmWorkspace({
           onClose={onCloseClient}
           renderMore={(controller) => (
             <MobileClientMore
+              localCompany={usesAllocation}
               controller={controller}
               tabs={tabs}
               color={
@@ -409,6 +426,9 @@ export function MobileCrmWorkspace({
             onDeleteTab={onDeleteTab}
             onExport={onExport}
             onImport={() => setIsImporting(true)}
+            onAllocationAction={onAllocationAction}
+            allocationReady={allocationReady}
+            allocationActionTrigger={allocationActionTrigger}
             onOwnerChange={onOwnerChange}
             onRefresh={onRefresh}
             onRenameTab={onRenameTab}
@@ -418,7 +438,7 @@ export function MobileCrmWorkspace({
           }
           controls={<>
           <MobileCrmTabs
-            primaryLabel={usesAllocation ? "Мои клиенты" : undefined}
+            primaryLabel={primaryLabel ?? (usesAllocation ? "Мои клиенты" : undefined)}
             activeTab={activeTab}
             disabled={reorderMode}
             tabs={tabs}
@@ -443,7 +463,7 @@ export function MobileCrmWorkspace({
 
           {isRefreshing && !isPrimaryArchiveView ? (
             <output className="mb-3 block rounded-[11px] border border-[#B9D8FF] bg-[#EFF6FF] px-3 py-2 text-[11px] font-semibold text-[#174EA6]">
-              Обновляем из 1С… Сохранённые карточки остаются доступны.
+              {usesAllocation ? 'Обновляем CRM… Сохранённые карточки остаются доступны.' : 'Обновляем из 1С… Сохранённые карточки остаются доступны.'}
             </output>
           ) : null}
           {workspaceError && !isPrimaryArchiveView ? (
@@ -527,7 +547,7 @@ export function MobileCrmWorkspace({
                     activeActionsClientId={activeActionsClientId}
                     activeTab={activeTab}
                     usesAllocation={usesAllocation}
-                    canEditWorkspace={canEditWorkspace}
+                    canEditWorkspace={canEditWorkspace && !renderCardExtras}
                     client={client}
                     color={
                       activeTab === 'primary'
@@ -541,12 +561,15 @@ export function MobileCrmWorkspace({
                     onActionsOpenChange={setActiveActionsClientId}
                     onMove={onMoveClient}
                     onOpen={onOpenClient}
-                  />
+                  >
+                    {renderCardExtras?.(client)}
+                  </MobileClientCard>
                 </div>
               ))}
               {drag?.insertionIndex === clients.length ? (
                 <InsertionMarker />
               ) : null}
+              {onShowMore ? <button data-app-action="secondary" type="button" className="app-crm-control min-h-11 rounded-xl border border-[var(--border-color)] px-4 text-sm font-semibold" onClick={onShowMore}>Показать ещё</button> : null}
             </MobileCrmCardStack>
           ) : hasFilters || totalClientCount > 0 ? (
             <MobileEmptyState
@@ -559,14 +582,14 @@ export function MobileCrmWorkspace({
             <MobileEmptyState
               title="Клиентов пока нет"
               description={
-                usesAllocation
+                usesAllocation && !isAdmin
                   ? 'Здесь появятся клиенты, которых назначит администратор.'
-                  : canEditWorkspace
+                  : canAddClient
                   ? 'Добавьте локального клиента — он появится во вкладке «В работе».'
                   : 'В выбранном рабочем пространстве пока нет клиентов.'
               }
-              action={canEditWorkspace && !usesAllocation ? 'Добавить клиента' : undefined}
-              onAction={canEditWorkspace && !usesAllocation ? onAddClient : undefined}
+              action={canAddClient ? 'Добавить клиента' : undefined}
+              onAction={canAddClient ? onAddClient : undefined}
             />
               )}
             </>
@@ -586,6 +609,7 @@ export function MobileCrmWorkspace({
       ) : null}
       {isAdding && !isPrimaryArchiveView ? (
         <MobileNewClientSheet
+          localCompany={usesAllocation}
           form={newClientForm}
           isSaving={isSavingClient}
           error={newClientError}
@@ -679,7 +703,7 @@ function MobilePrimaryArchiveList({
             {client.documentName || client.fullName || client.name}
           </h2>
           <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-            {client.city || 'Город не указан'} · ИНН {client.inn || 'не указан'}
+            {getCrmClientLocation(client) || 'Местоположение не указано'} · ИНН {client.inn || 'не указан'}
           </p>
           <dl className="mt-4 grid gap-3 text-[12px]">
             <div>

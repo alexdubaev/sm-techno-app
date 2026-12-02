@@ -9,8 +9,9 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 
+import type { CrmAllocationAction } from '@/components/crm/crm-allocation-actions';
 import type { AppUser, CrmTab } from '@/lib/types';
 
 export type MobileSyncFilter =
@@ -49,6 +50,9 @@ type MobileCrmHeaderProps = {
   onDeleteTab: (tab: CrmTab) => void;
   onExport: (scope: 'all' | 'tab') => void;
   onImport: () => void;
+  onAllocationAction?: (action: CrmAllocationAction) => void;
+  allocationReady?: boolean;
+  allocationActionTrigger?: RefObject<HTMLElement | null>;
   onOwnerChange: (ownerId: number) => void;
   onRefresh: () => void;
   onRenameTab: (tab: CrmTab) => void;
@@ -80,12 +84,20 @@ export function MobileCrmHeader({
   onDeleteTab,
   onExport,
   onImport,
+  onAllocationAction,
+  allocationReady,
+  allocationActionTrigger,
   onOwnerChange,
   onRefresh,
   onRenameTab,
   onSyncFilterChange,
   onToggleReorder,
 }: MobileCrmHeaderProps) {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const openAllocationAction = (action: CrmAllocationAction) => {
+    if (menuRef.current) menuRef.current.open = false;
+    onAllocationAction?.(action);
+  };
   return (
     <MobileCrmListHeader
       title={archiveMode ? 'CRM · Архив' : canEditWorkspace ? 'CRM' : `CRM: ${ownerName}`}
@@ -107,7 +119,7 @@ export function MobileCrmHeader({
             {!archiveMode ? (
               <MobileCrmRefresh usesAllocation={usesAllocation} isRefreshing={isRefreshing} onRefresh={onRefresh} />
             ) : null}
-            {canEditWorkspace && !usesAllocation ? (
+            {canEditWorkspace && (!usesAllocation || isAdmin) ? (
               <button data-app-action="primary"
                 type="button"
                 onClick={onAddClient}
@@ -117,7 +129,7 @@ export function MobileCrmHeader({
                 <Plus aria-hidden="true" className="size-5" strokeWidth={2.5} />
               </button>
             ) : null}
-            <MobileCrmActionsMenu>
+            <MobileCrmActionsMenu menuRef={menuRef} triggerRef={allocationActionTrigger}>
                 {isAdmin ? (
                   <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>CRM сотрудника</span>
@@ -217,6 +229,11 @@ export function MobileCrmHeader({
                     <MobileCrmMenuAction onClick={onImport}>
                       Загрузить клиентов
                     </MobileCrmMenuAction>
+                  </div>
+                ) : null}
+                {!archiveMode && onAllocationAction ? (
+                  <div className="mt-3 border-t border-[var(--border-color)] pt-3">
+                    <CrmAllocationMenuActions ready={allocationReady} onOpen={openAllocationAction} />
                   </div>
                 ) : null}
 
@@ -389,5 +406,17 @@ export function MobileCrmMenuAction({ children, onClick, disabled }: {
     >
       {children}
     </button>
+  );
+}
+
+export function CrmAllocationMenuActions({ ready, onOpen }: {
+  ready?: boolean;
+  onOpen: (action: CrmAllocationAction) => void;
+}) {
+  return (
+    <div className="grid gap-2">
+      <MobileCrmMenuAction onClick={() => onOpen('import')}>Загрузить клиентов</MobileCrmMenuAction>
+      <MobileCrmMenuAction disabled={!ready} onClick={() => onOpen('distribution')}>Распределить клиентов</MobileCrmMenuAction>
+    </div>
   );
 }
