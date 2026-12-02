@@ -6,6 +6,7 @@ import { countCrmOwnershipFilters, filterAndSortCrmClients, getCrmLocationOption
 import { CrmOwnershipFilterFields } from "@/components/crm/crm-ownership-filter-fields";
 import { countCrmListControls, defaultCrmListControls, MobileCrmFilterSheet } from "@/components/crm/mobile/mobile-crm-filter-sheet";
 import { MobileCrmActionsMenu, MobileCrmListHeader, MobileCrmMenuAction, MobileCrmRefresh } from "@/components/crm/mobile/mobile-crm-header";
+import { MobileCrmListLayout, mobileCrmViewportClass } from "@/components/crm/mobile/mobile-crm-list-layout";
 import { MobileCrmSearch } from "@/components/crm/mobile/mobile-crm-search";
 import { MobileSheet } from "@/components/crm/mobile/mobile-sheets";
 import { ApiRequestError, fetchPrimaryCrmClients, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
@@ -130,9 +131,59 @@ export function CrmAllocationWorkspace({ ownerId, renderClients, isMobile = fals
   const free = queue?.items.filter((client) => client.managerId === null && !client.released).length ?? 0;
   const statusText = queue ? `Всего ${queue.items.length} · К распределению ${free}` : null;
 
-  return (
-    <section className={isMobile ? "mx-auto px-3" : "mx-auto grid max-w-[1300px] gap-4"}>
-      {isMobile ? (
+  const loadError = error ? (
+    <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-700">
+      {error}
+      <button type="button" className={secondary} onClick={() => void loadQueue()}>Повторить</button>
+    </div>
+  ) : null;
+  const queueForms = (
+    <div className={isMobile ? "contents" : "grid items-start gap-4 lg:grid-cols-2"}>
+      <QueueFormPanel title="Загрузить клиентов" mobile={isMobile} open={queueAction === "import"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
+        <QueueImport onImported={loadQueue} />
+      </QueueFormPanel>
+      {queue ? (
+        <QueueFormPanel title="Распределить клиентов" mobile={isMobile} open={queueAction === "distribution"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
+          <DistributionForm managers={queue.managers} locations={queue.locations} onDistributed={loadQueue} />
+        </QueueFormPanel>
+      ) : null}
+    </div>
+  );
+  const resultStatus = queue || !error ? (
+    <output className="text-sm text-[var(--text-secondary)]">
+      {queue ? `Найдено клиентов ${items.length}` : "Загружаем общую базу…"}
+    </output>
+  ) : null;
+  const reset = hasFilters ? (
+    <button className={secondary} type="button" onClick={() => {
+      updateFilters(defaultFilters);
+      updateSearch("");
+      setListControls(defaultCrmListControls);
+    }}>Сбросить фильтры</button>
+  ) : null;
+  const cards = page.length > 0 ? renderClients({
+    clients: page,
+    ownership: ({ id }) => {
+      const client = queueById.get(id);
+      if (!client) return undefined;
+      if (client.managerId === null) return client.released ? "Откреплён" : "Свободен";
+      return managersById.get(client.managerId);
+    },
+    renderAllocation: ({ id }) => {
+      const client = queueById.get(id);
+      return client ? <QueueClient key={`${client.id}:${client.managerId}`} client={client} managers={queue?.managers ?? []} onChanged={loadQueue} /> : null;
+    },
+  }) : null;
+  const empty = queue && !items.length ? (
+    <p className="py-3 text-sm text-[var(--text-secondary)]">{hasFilters ? "По выбранным фильтрам клиентов нет." : "Свободных клиентов нет."}</p>
+  ) : null;
+  const more = items.length > limit ? (
+    <button className={secondary} type="button" onClick={() => setLimit((current) => current + pageSize)}>Показать ещё</button>
+  ) : null;
+
+  if (isMobile) return (
+    <div data-mobile-crm-workspace="" className={mobileCrmViewportClass}>
+      <MobileCrmListLayout header={
         <MobileCrmListHeader
           title="Общая база"
           statusText={statusText}
@@ -148,59 +199,18 @@ export function CrmAllocationWorkspace({ ownerId, renderClients, isMobile = fals
             </div>
           </MobileCrmActionsMenu>
         </MobileCrmListHeader>
-      ) : <header className="app-surface rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
-        <h1 className="text-2xl font-bold tracking-tight">Общая база</h1>
-        {queue ? <p className="mt-1 text-sm text-[var(--text-secondary)]">Всего клиентов {queue.items.length} · Готовы к распределению {free}</p> : null}
-      </header>}
-      {error ? <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-700">{error}
-        <button type="button" className={secondary} onClick={() => void loadQueue()}>Повторить</button>
-      </div> : null}
-      <div className={isMobile ? "contents" : "grid items-start gap-4 lg:grid-cols-2"}>
-        <QueueFormPanel title="Загрузить клиентов" mobile={isMobile} open={queueAction === "import"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
-        <QueueImport onImported={loadQueue} />
-        </QueueFormPanel>
-        {queue ? (
-          <QueueFormPanel title="Распределить клиентов" mobile={isMobile} open={queueAction === "distribution"} onClose={() => setQueueAction(null)} finalFocus={actionTrigger}>
-            <DistributionForm managers={queue.managers} locations={queue.locations} onDistributed={loadQueue} />
-          </QueueFormPanel>
+      }>
+        {loadError}
+        <MobileCrmSearch search={search} onSearchChange={updateSearch} />
+        {resultStatus || reset ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">{resultStatus}{reset}</div>
         ) : null}
-      </div>
-      {isMobile ? <MobileCrmSearch search={search} onSearchChange={updateSearch} /> : null}
-      <section className={`app-surface grid gap-3 rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5 ${isMobile ? "-mx-3 mt-3" : ""}`}>
-        {!isMobile ? (
-        <div className="grid grid-cols-1 items-end gap-3 min-[375px]:grid-cols-2 xl:grid-cols-4">
-          <div className={filterLabel}>
-            <label htmlFor="crm-queue-search">Поиск по базе</label>
-            <input id="crm-queue-search" className={filterField} type="search" value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Компания, телефон или почта" />
-          </div>
-          <CrmOwnershipFilterFields values={filters} options={options} onChange={updateFilters} disabled={!queue} />
-        </div>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {queue || !error ? <output className="text-sm text-[var(--text-secondary)]">{queue ? `Найдено клиентов ${items.length}` : "Загружаем общую базу…"}</output> : null}
-          {hasFilters ? <button className={secondary} type="button" onClick={() => {
-            updateFilters(defaultFilters);
-            updateSearch("");
-            setListControls(defaultCrmListControls);
-          }}>Сбросить фильтры</button> : null}
-        </div>
-        {page.length > 0 ? renderClients({
-          clients: page,
-          ownership: ({ id }) => {
-            const client = queueById.get(id);
-            if (!client) return undefined;
-            if (client.managerId === null) return client.released ? "Откреплён" : "Свободен";
-            return managersById.get(client.managerId);
-          },
-          renderAllocation: ({ id }) => {
-            const client = queueById.get(id);
-            return client ? <QueueClient key={`${client.id}:${client.managerId}`} client={client} managers={queue?.managers ?? []} onChanged={loadQueue} /> : null;
-          },
-        }) : null}
-        {queue && !items.length ? <p className="py-3 text-sm text-[var(--text-secondary)]">{hasFilters ? "По выбранным фильтрам клиентов нет." : "Свободных клиентов нет."}</p> : null}
-        {items.length > limit ? <button className={secondary} type="button" onClick={() => setLimit((current) => current + pageSize)}>Показать ещё</button> : null}
-      </section>
-      {isMobile && isFiltering ? (
+        {cards}
+        {empty}
+        {more ? <div className="mt-3 grid">{more}</div> : null}
+      </MobileCrmListLayout>
+      {queueForms}
+      {isFiltering ? (
         <MobileCrmFilterSheet
           values={listControls}
           ownership={{ values: filters, options, defaults: defaultFilters, getManagerIds, onApply: updateFilters }}
@@ -212,6 +222,30 @@ export function CrmAllocationWorkspace({ ownerId, renderClients, isMobile = fals
           finalFocus={filterTrigger}
         />
       ) : null}
+    </div>
+  );
+
+  return (
+    <section className="mx-auto grid max-w-[1300px] gap-4">
+      <header className="app-surface rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+        <h1 className="text-2xl font-bold tracking-tight">Общая база</h1>
+        {queue ? <p className="mt-1 text-sm text-[var(--text-secondary)]">Всего клиентов {queue.items.length} · Готовы к распределению {free}</p> : null}
+      </header>
+      {loadError}
+      {queueForms}
+      <section className="app-surface grid gap-3 rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+        <div className="grid grid-cols-1 items-end gap-3 min-[375px]:grid-cols-2 xl:grid-cols-4">
+          <div className={filterLabel}>
+            <label htmlFor="crm-queue-search">Поиск по базе</label>
+            <input id="crm-queue-search" className={filterField} type="search" value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Компания, телефон или почта" />
+          </div>
+          <CrmOwnershipFilterFields values={filters} options={options} onChange={updateFilters} disabled={!queue} />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">{resultStatus}{reset}</div>
+        {cards}
+        {empty}
+        {more}
+      </section>
     </section>
   );
 }

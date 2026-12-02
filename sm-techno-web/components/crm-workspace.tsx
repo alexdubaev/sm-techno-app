@@ -34,6 +34,7 @@ import { CrmClientPhoneActions } from "@/components/crm/crm-client-phone-actions
 import { ClientSourceNotes } from "@/components/crm/crm-client-source-notes";
 import { getCrmClientEmail, getCrmClientPhones } from "@/components/crm/crm-client-phones";
 import { MobileClientCard } from "@/components/crm/mobile/mobile-client-card";
+import { MobileCrmCardStack } from "@/components/crm/mobile/mobile-crm-list-layout";
 import { withCompanyNavigation } from "@/lib/company-context";
 import { ClientDocumentsPanel } from "@/components/crm/client-documents-panel";
 import { ClientSalesPanel } from "@/components/crm/client-sales-panel";
@@ -152,9 +153,9 @@ function AllocationCrmWorkspace({ companyId, ownerId }: { companyId: string; own
   const ignoreListAction = () => {};
 
   return <CrmAllocationWorkspace ownerId={ownerId} isMobile={isMobile} renderClients={({ clients, renderAllocation, ownership }) =>
-    isMobile ? <ul className="grid gap-2">
+    isMobile ? <MobileCrmCardStack>
       {clients.map((client) => (
-        <li key={client.id}>
+        <div key={client.id}>
           <MobileClientCard
             client={client} activeTab="primary" activeActionsClientId={null} usesAllocation
             canEditWorkspace={false} color={null} tabs={[]} onOpen={onOpenClient}
@@ -165,9 +166,9 @@ function AllocationCrmWorkspace({ companyId, ownerId }: { companyId: string; own
               {renderAllocation(client)}
             </div>
           </MobileClientCard>
-        </li>
+        </div>
       ))}
-    </ul> : <ClientList
+    </MobileCrmCardStack> : <ClientList
       usesAllocation activeTab="primary" clients={clients} tabs={[]} canEditWorkspace={false}
       manualOrderEnabled={false} onColor={ignoreListAction} onReorder={ignoreListAction} onMove={ignoreListAction}
       onOpenAssignment={ignoreListAction} onOpenClient={onOpenClient} renderAllocation={renderAllocation} ownership={ownership}
