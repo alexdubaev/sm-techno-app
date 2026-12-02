@@ -99,6 +99,16 @@ class DocumentAssistantService:
         self.extractor=extractor or create_document_extractor(usage_sink=sink_for(service.db) if hasattr(service, "db") else None)
         self.source_reader=source_reader or DocumentSourceReader(self.limits)
 
+    def _require_assigned_client(self, actor, client_id):
+        if client_id is None or getattr(self.service, "onec_enabled", True):
+            return
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.service.db.transaction() as conn:
+            try:
+                CrmAllocationRepository.require_client(conn, int(actor["id"]), client_id)
+            except PermissionError as exc:
+                raise DocumentPermissionError(str(exc)) from exc
+
     def intake(self,actor,kind,file):
         from stock_sync_web.assistant_extraction import KINDS
         require_document_reader(actor)
@@ -120,6 +130,7 @@ class DocumentAssistantService:
     def start_extraction(self,actor,kind,client_id,asset_ids):
         from stock_sync_web.assistant_extraction import KINDS
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if not isinstance(kind,str) or kind not in KINDS or type(asset_ids) is not list or not 1<=len(asset_ids)<=10 or any(type(a) is not int or a<1 for a in asset_ids) or len(set(asset_ids))!=len(asset_ids):
             raise ValueError('Выберите от 1 до 10 исходных файлов задания.')
         if client_id is not None:
@@ -147,6 +158,7 @@ class DocumentAssistantService:
     def get_extraction(self,actor,job_id):
         require_document_reader(actor)
         row=self.repository.get_job(job_id)
+        self._require_assigned_client(actor, row['crm_client_id'])
         if row['crm_client_id'] is None and row['actor_user_id']!=int(actor['id']):
             raise DocumentPermissionError('Задание доступно только его автору до привязки к клиенту.')
         # A process interruption is visible after its bounded execution deadline; never silently retry running jobs.
@@ -160,21 +172,32 @@ class DocumentAssistantService:
 
     def list_extractions(self,actor,client_id=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if client_id is not None: self.repository.get_client_display(client_id)
-        return [self.get_extraction(actor,row['id']) for row in self.repository.list_jobs(int(actor['id']),client_id)]
+        jobs = []
+        for row in self.repository.list_jobs(int(actor['id']),client_id):
+            try:
+                jobs.append(self.get_extraction(actor,row['id']))
+            except DocumentPermissionError:
+                if getattr(self.service, "onec_enabled", True):
+                    raise
+        return jobs
 
-    def run_extraction(self,job_id):
+    def run_extraction(self,job_id,resolve_actor=None):
         if not _extraction_slots.acquire(blocking=False): return
-        try: self._run_extraction(job_id)
+        try: self._run_extraction(job_id,resolve_actor)
         finally: _extraction_slots.release()
 
-    def _run_extraction(self,job_id):
+    def _run_extraction(self,job_id,resolve_actor=None):
         from stock_sync_web.assistant_extraction import ExtractionError, ExtractionRequest
         row=self.repository.get_job(job_id)
         try: row=self.repository.transition_job(job_id,row['version'],'running')
         except DocumentConflict: return  # another request/worker already claimed this persisted job
         try:
-            actor={'id':row['actor_user_id'],'role':'manager','is_active':True}
+            actor = resolve_actor(row['actor_user_id']) if resolve_actor is not None else {
+                'id': row['actor_user_id'], 'role': 'manager', 'is_active': True,
+            }
+            self._require_assigned_client(actor, row['crm_client_id'])
             with tempfile.TemporaryDirectory(prefix='sm-techno-inputs-') as directory:
                 workspace=Path(directory); texts=[]; images=[]
                 for aid in row['input_asset_ids']:
@@ -184,6 +207,7 @@ class DocumentAssistantService:
                     texts.extend(f'Источник #{aid}:\n{text}' for text in part_texts)
                     if part_images: texts.append(f'Источник #{aid}: изображения страниц в приложениях с {len(images)+1} по {len(images)+len(part_images)}.')
                     images.extend(part_images)
+                self._require_assigned_client(actor, row['crm_client_id'])
                 result=self.extractor.extract(ExtractionRequest(row['kind'],texts,images,row['input_asset_ids']))
             # Even injected adapters must pass the same untrusted-output validation.
             from stock_sync_web.assistant_extraction import validate_payload
@@ -264,11 +288,15 @@ class DocumentAssistantService:
         inn=str(fields.get('inn' if job['kind']=='requisites' else 'buyer_inn') or '').strip()
         kpp=str(fields.get('kpp' if job['kind']=='requisites' else 'buyer_kpp') or '').strip()
         if not inn: return {'status':'not_found','candidates':[]}
-        candidates=self.repository.preview_document_candidates(inn,kpp)
+        if getattr(self.service, "onec_enabled", True):
+            candidates = self.repository.preview_document_candidates(inn, kpp)
+        else:
+            candidates = self.repository.preview_document_candidates(inn, kpp, actor_id=int(actor["id"]))
         return {'status':'matched' if len(candidates)==1 else 'ambiguous' if candidates else 'not_found','candidates':candidates}
 
     def bind_client(self, actor, job_id, version, client_id, operation_key):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if type(version) is not int or type(client_id) is not int or client_id<1: raise ValueError('Проверьте клиента и версию задания.')
         return self.serialize_job(self.repository.bind_document_job(job_id,int(actor['id']),client_id,version,operation_key))
 
@@ -312,7 +340,8 @@ class DocumentAssistantService:
         result['missing_fields']=[key for key in result.get('missing_fields',[]) if not legal.get(key)]
         # Filesystem lock is also cross-process. The DB claim survives a process dying while a POST is in flight.
         with storage_operation_lock(self.service._storage_operation_root()):
-            existing_id,_=self.repository.match_document_identity(card)
+            self._require_assigned_client(actor, job['clientId'])
+            existing_id,_=self._match_reviewed_identity(actor, card)
             if job['clientId'] is not None:
                 self._validate_document_client_identity(job['clientId'],card)
                 if existing_id is not None and existing_id!=job['clientId']: raise DocumentConflict('Реквизиты относятся к другой карточке клиента.')
@@ -358,12 +387,31 @@ class DocumentAssistantService:
         if inn and inn!=card['inn'] or card['legal_type']=='legal_entity' and kpp and kpp!=card['kpp']:
             raise DocumentConflict('ИНН/КПП реквизитов не совпадают с клиентом. Выберите правильную карточку.')
 
+    def _match_reviewed_identity(self, actor, card):
+        restricted = not getattr(self.service, "onec_enabled", True) and actor.get("role") != "admin"
+        try:
+            # Keep the full identity checks so a hidden duplicate cannot be
+            # treated as a new client or silently merged into a visible card.
+            client_id, cached = self.repository.match_document_identity(card)
+        except DocumentConflict:
+            if restricted:
+                raise DocumentPermissionError("Нет доступа к карточке клиента.") from None
+            raise
+        if restricted:
+            if client_id is None:
+                raise DocumentPermissionError("Нет доступа к карточке клиента.")
+            self._require_assigned_client(actor, client_id)
+        return client_id, cached
+
     def _resolve_reviewed_client(self,actor,job,card):
         from stock_sync_desktop.onec_api import OneCIdentityConflictError
         if job['crm_client_id'] is not None:
+            self._require_assigned_client(actor, job['crm_client_id'])
             return job['crm_client_id'],{'status':'existing'}
-        client_id,cached=self.repository.match_document_identity(card)
-        if client_id is not None: return client_id,{'status':'existing'}
+        client_id,cached=self._match_reviewed_identity(actor, card)
+        if client_id is not None:
+            self._require_assigned_client(actor, client_id)
+            return client_id,{'status':'existing'}
         if cached: return self.repository.document_client_for_counterparty(cached),{'status':'existing'}
         # Same credential/rights and exact remote lookup as the existing /clients flow.
         # Failure here is handled by create_client, which retains a retryable local card.
@@ -385,7 +433,7 @@ class DocumentAssistantService:
         except Exception:
             self.repository.mark_operation_unknown(key)
             raise
-        state='completed' if sync['status']=='synced' else 'failed' if sync.get('outcome')=='not_sent' else 'unknown'
+        state='completed' if sync['status'] in {'synced','local'} else 'failed' if sync.get('outcome')=='not_sent' else 'unknown'
         self.repository.record_identity_outcome(key,int(client['crm_client_id']),state)
         return int(client['crm_client_id']),sync
 
@@ -396,12 +444,12 @@ class DocumentAssistantService:
         canonical=self.repository.get_document(state['contract_document_id'],client_id) if state['contract_document_id'] else None
         if canonical and (canonical['number'],canonical['document_date'])!=(number,document_date):
             raise DocumentConflict('Новая версия сохраняет номер и дату действующего договора.')
-        context=build_document_context(client=legal,document_number=number,document_date=document_date)
+        context=build_document_context(client=legal,document_number=number,document_date=document_date,seller=self.service._document_seller())
         missing=find_missing_client_fields(context,self.service._required_document_fields('contract'))
         if len(legal['inn'])==12: missing=[field for field in missing if field!='kpp']
         template=self.service.document_template_paths.get('contract')
         if not template or not template.is_file(): raise ValueError('Шаблон договора не найден.')
-        filename=self.service._build_document_filename(document_type='contract',client_name=legal['document_name'],document_number=number)
+        filename=self.service._build_document_filename(document_type='contract',client_name=legal['document_name'],document_number=number,seller_name=(context.get('seller') or {}).get('document_name'))
         with tempfile.TemporaryDirectory(prefix='sm-techno-contract-') as directory:
             output=Path(directory)/'contract.docx'
             generate_document_docx(template_path=template,output_path=output,context=context)
@@ -520,6 +568,7 @@ class DocumentAssistantService:
         from stock_sync_web.assistant_extraction import validate_payload
         from stock_sync_web.assistant_repository import duplicate_specification_message
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if type(invoice_job_id) is not str or not invoice_job_id: raise ValueError('Выберите проверенное задание исходного счёта.')
         if document_date is not None:
             if type(document_date) is not str or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',document_date): raise ValueError('Дата спецификации должна быть в формате YYYY-MM-DD.')
@@ -564,12 +613,14 @@ class DocumentAssistantService:
             if buyer_inn!=legal['inn']:
                 raise DocumentConflict(f"ИНН покупателя в счёте ({buyer_inn}) не совпадает с ИНН в договоре ({legal['inn']}).")
             self._validate_document_client_identity(client_id,{'inn':buyer_inn,'kpp':'','legal_type':'individual_entrepreneur' if len(buyer_inn)==12 else 'legal_entity'},check_kpp=False)
-            template=Path(__file__).resolve().parent.parent/'assets/templates/specification_invoice_template.docx'
+            template=self.service.document_template_paths.get('specification_invoice')
+            if template is None and self.service.onec_enabled:
+                template=Path(__file__).resolve().parent.parent/'assets/templates/specification_invoice_template.docx'
             number=state['next_spec_number'];document_date=spec_date.isoformat()
             filename=self.service._build_document_filename(document_type='specification',client_name=legal['document_name'],document_number=str(number))
             with tempfile.TemporaryDirectory(prefix='sm-techno-specification-') as directory:
                 output=Path(directory)/'specification.docx'
-                generate_invoice_specification(template_path=template,output_path=output,number=number,document_date=document_date,contract=contract,invoice=invoice)
+                generate_invoice_specification(template_path=template,output_path=output,number=number,document_date=document_date,contract=contract,invoice=invoice,seller=self.service._document_seller())
                 with output.open('rb') as source:staged=self.store.stage_upload(source,filename,'',self.limits)
                 key=self.store.new_key();published=False;metadata_committed=False
                 try:
@@ -585,8 +636,8 @@ class DocumentAssistantService:
                     raise
                 finally:staged.path.unlink(missing_ok=True)
 
-    def generate_article_offer(self,actor,client_id,articles_job_id,operation_key):
-        """Resolve a reviewed article request against a fresh read-only stock snapshot."""
+    def generate_article_offer(self,actor,client_id,articles_job_id,operation_key,*,preview=False):
+        """Resolve reviewed articles against the current company catalogue or stock."""
         from stock_sync_web.assistant_extraction import validate_payload
         require_document_reader(actor)
         if type(articles_job_id) is not str or not articles_job_id:
@@ -605,7 +656,8 @@ class DocumentAssistantService:
         rows=payload.get('rows') or []
         if not rows:
             raise ValueError('В проверенном файле не найдено артикулов.')
-        self.repository.get_operation(operation_key)  # validates the caller-provided idempotency key
+        if not preview:
+            self.repository.get_operation(operation_key)  # validates the caller-provided idempotency key
         from stock_sync_web.assistant_repository import DocumentConflict
         from stock_sync_web.vps_integrity import storage_operation_lock
         from decimal import Decimal
@@ -613,7 +665,7 @@ class DocumentAssistantService:
         # This shared storage lock serializes retries across processes. A crashed
         # pending operation remains blocked instead of risking duplicate КП records.
         with storage_operation_lock(self.service._storage_operation_root()):
-            existing=self.repository.get_operation(operation_key)
+            existing=None if preview else self.repository.get_operation(operation_key)
             if existing:
                 existing=self.repository.begin_operation(operation_key,int(actor['id']),articles_job_id,'generate_article_offer')
                 if existing['status']=='completed':
@@ -629,7 +681,7 @@ class DocumentAssistantService:
                 quantity=Decimal(row['requested_qty']) if row.get('requested_qty') not in (None,'') else None
                 if key in request_quantities and request_quantities[key][0]!=quantity:conflicting.add(key)
                 else:request_quantities.setdefault(key,(quantity,row['source_row']))
-            if conflicting:
+            if conflicting and self.service.onec_enabled:
                 return {'offer':None,'lines':[],'articleResolution':[{'sourceRow':row['source_row'],'article':row['article'],
                     'status':'ambiguous' if self.service.db._normalize_stock_sku(row['article']) in conflicting else 'not_evaluated','variants':[]} for row in rows],'replayed':False}
             catalog=self.service.db.lookup_stock_articles(request_articles)
@@ -637,6 +689,9 @@ class DocumentAssistantService:
             for source_row in rows:
                 article=str(source_row['article'])
                 normalized=self.service.db._normalize_stock_sku(article)
+                if normalized in conflicting:
+                    resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'ambiguous','variants':[]})
+                    continue
                 if normalized in seen:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'duplicate','variants':[]})
                     continue
@@ -650,11 +705,25 @@ class DocumentAssistantService:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'ambiguous','variants':[]})
                     continue
                 item_rows=[row for row in matches if int(row['item_id'])==item_ids[0]]
+                requested=Decimal(source_row['requested_qty']) if source_row.get('requested_qty') not in (None,'') else None
+                if not self.service.onec_enabled:
+                    item = item_rows[0]
+                    quantity = float(requested) if requested is not None else 1.0
+                    lines.append({
+                        'itemId': item['item_id'], 'article': item['sku'], 'name': item['name'],
+                        'brand': item['category_name'], 'qty': quantity, 'priceVat': item['catalog_price'],
+                        'warehouseId': None, 'warehouseName': '',
+                    })
+                    resolution.append({
+                        'sourceRow': source_row['source_row'], 'article': article, 'status': 'matched',
+                        'variants': [{'warehouseId': None, 'warehouseName': '', 'physicalStock': 0,
+                                      'price': item['catalog_price'], 'offerQty': quantity}],
+                    })
+                    continue
                 variants=[row for row in item_rows if row['warehouse_id'] is not None and row['quantity']>0]
                 if not variants:
                     resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'zero_stock','variants':[]})
                     continue
-                requested=Decimal(source_row['requested_qty']) if source_row.get('requested_qty') not in (None,'') else None
                 line_variants=[]
                 for variant in variants:
                     quantity=min(requested,Decimal(str(variant['quantity']))) if requested is not None else Decimal(str(variant['quantity']))
@@ -666,6 +735,8 @@ class DocumentAssistantService:
                         'qty':float(quantity),'priceVat':float(price),'warehouseId':variant['warehouse_id'],'warehouseName':variant['warehouse_name'],'note':note})
                     line_variants.append({'warehouseId':variant['warehouse_id'],'warehouseName':variant['warehouse_name'],'physicalStock':variant['quantity'],'price':float(price),'offerQty':float(quantity)})
                 resolution.append({'sourceRow':source_row['source_row'],'article':article,'status':'matched','variants':line_variants})
+            if preview or not self.service.onec_enabled:
+                return {'offer':None,'lines':[],'draftLines':lines,'articleResolution':resolution,'replayed':False}
             if not lines:
                 return {'offer':None,'lines':[],'articleResolution':resolution,'replayed':False}
 
@@ -685,6 +756,7 @@ class DocumentAssistantService:
 
     def list_documents(self,actor,client_id):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         client=self.repository.get_client_display(client_id)
         state=self.repository.get_client_document_state(client_id)
         assets=self.repository.list_client_assets(client_id)
@@ -700,6 +772,7 @@ class DocumentAssistantService:
 
     def upload_asset(self,actor,client_id,role,file,document_id=None,expected_version=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         self.repository.get_client_display(client_id)
         if document_id is not None:
             return self.upload_version(actor,client_id,document_id,role,file,expected_version)
@@ -721,6 +794,7 @@ class DocumentAssistantService:
 
     def import_document(self,actor,client_id,document_type,asset_id,number,document_date,contract_id=None,expected_version=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if document_type not in {'contract','specification'}: raise ValueError('Выберите договор или спецификацию.')
         if not isinstance(number,str) or not number.strip() or len(number.strip())>100: raise ValueError('Укажите подтверждённый номер документа (до 100 символов).')
         try: parsed=date.fromisoformat(document_date)
@@ -728,6 +802,7 @@ class DocumentAssistantService:
         with storage_operation_lock(self.service._storage_operation_root()):
             self.repository.get_client_document_state(client_id)
             asset=self.repository.get_asset(asset_id)
+            self._require_assigned_client(actor, asset['crm_client_id'])
             if asset['crm_client_id']!=client_id: raise DocumentNotFound('Файл не найден у клиента.')
             if asset['role'] not in {'archive','generated','final','contract_version'}: raise ValueError('Для импорта загрузите готовый документ.')
             self.read_asset(actor,asset_id)
@@ -739,6 +814,7 @@ class DocumentAssistantService:
         require_document_reader(actor)
         with storage_operation_lock(self.service._storage_operation_root()):
             asset=self.repository.get_asset(asset_id)
+            self._require_assigned_client(actor, asset['crm_client_id'])
             if asset['crm_client_id'] is None and asset['created_by_user_id'] != int(actor['id']):
                 raise DocumentPermissionError('Исходный файл доступен только автору задания до привязки к клиенту.')
             try:
@@ -750,6 +826,7 @@ class DocumentAssistantService:
 
     def upload_version(self,actor,client_id,document_id,role,file,expected_version,*,legal_snapshot=None,missing_fields=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if expected_version is None or expected_version<1: raise ValueError('Укажите текущую версию документа.')
         with storage_operation_lock(self.service._storage_operation_root()):
             document=self.repository.get_document(document_id,client_id)

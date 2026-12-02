@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import json
@@ -9,16 +9,18 @@ import os
 import sqlite3
 import tempfile
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 from urllib.parse import quote
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from stock_sync_desktop.onec_api import (
     OneCClientError,
@@ -28,9 +30,19 @@ from stock_sync_desktop.onec_api import (
     OneCTransientError,
     OneCUnknownWriteOutcomeError,
 )
-from stock_sync_web.service import CRM_LOCAL_ONLY_POLICY_MESSAGE, WebStockSyncService, create_default_service
+from stock_sync_web.service import CRM_LOCAL_ONLY_POLICY_MESSAGE, ONEC_DISABLED_MESSAGE, WebStockSyncService, create_default_service
+from stock_sync_web.company_context import (
+    COMPANY_ACCESS_DENIED,
+    LEGACY_COMPANY_ID,
+    CompanyAccessDenied,
+    CompanyContext,
+    CompanyRegistry,
+)
 from stock_sync_web.crm_export import build_crm_export_xlsx
+from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
+from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
+from stock_sync_web.crm_pipeline import ActivityKind
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -58,6 +70,7 @@ class DraftLine:
 
 SERVICE = create_default_service()
 SERVICE.bootstrap()
+_selected_context: ContextVar[CompanyContext | None] = ContextVar("selected_company_context", default=None)
 
 
 @asynccontextmanager
@@ -72,10 +85,19 @@ async def _app_lifespan(_: FastAPI):
         except ValueError:
             LOGGER.error("SM_TECHNO_CRM_SYNC_USER_ID must be an integer")
         else:
+            service = SERVICE
+
+            def sync_for_legacy_member() -> None:
+                try:
+                    service.company_registry.resolve({"id": user_id}, LEGACY_COMPANY_ID)
+                except CompanyAccessDenied:
+                    return
+                service.sync_recent_counterparties_for_user(user_id)
+
             async def poll_counterparties() -> None:
                 while not stop_event.is_set():
                     try:
-                        await asyncio.to_thread(SERVICE.sync_recent_counterparties_for_user, user_id)
+                        await asyncio.to_thread(sync_for_legacy_member)
                     except Exception:
                         LOGGER.exception("Background counterparty sync failed")
                     try:
@@ -403,7 +425,7 @@ def _navigation_crm_client_id(
     if cache is not None and counterparty_id in cache:
         return cache[counterparty_id]
     try:
-        client_id = AssistantRepository(SERVICE.db).resolve_document_client_id(row)
+        client_id = AssistantRepository(_company_service().db).resolve_document_client_id(row)
     except DocumentConflict:
         # An ambiguous legacy link must not make its order or quote unreadable.
         client_id = None
@@ -479,7 +501,7 @@ def _parse_missing_fields(value: Any) -> list[str]:
 def _serialize_document(row: dict[str, Any]) -> dict[str, Any]:
     from stock_sync_web.assistant_repository import AssistantRepository, DocumentConflict
     try:
-        crm_client_id = AssistantRepository(SERVICE.db).resolve_document_client_id(row)
+        crm_client_id = AssistantRepository(_company_service().db).resolve_document_client_id(row)
     except DocumentConflict as exc:
         _document_error(exc)
     return {
@@ -596,7 +618,7 @@ def _extract_bearer_token(authorization: str | None) -> str:
     return token.strip()
 
 
-def _get_current_user(authorization: str | None = Header(None)) -> dict[str, Any]:
+def _get_platform_user(authorization: str | None = Header(None)) -> dict[str, Any]:
     token = _extract_bearer_token(authorization)
     if not token:
         raise HTTPException(status_code=401, detail="Требуется вход в приложение.")
@@ -606,24 +628,113 @@ def _get_current_user(authorization: str | None = Header(None)) -> dict[str, Any
     return user
 
 
+def get_company_registry() -> CompanyRegistry:
+    return SERVICE.company_registry
+
+
+def _requested_company(request: Request) -> str | None:
+    headers = request.headers.getlist("X-Company-Id")
+    links = request.query_params.getlist("companyId")
+    if len(headers) > 1 or len(links) > 1 or (headers and links and headers != links):
+        raise HTTPException(403, COMPANY_ACCESS_DENIED)
+    if headers:
+        return headers[0]
+    return links[0] if links else None
+
+
+async def _get_company_context(
+    request: Request,
+    actor: dict[str, Any] = Depends(_get_platform_user),
+) -> AsyncIterator[CompanyContext]:
+    company_id = _requested_company(request)
+    try:
+        context = await run_in_threadpool(lambda: get_company_registry().resolve(actor, company_id))
+    except CompanyAccessDenied as exc:
+        raise HTTPException(403, COMPANY_ACCESS_DENIED) from exc
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        LOGGER.exception("Company data could not be opened")
+        raise HTTPException(503, "Данные компании недоступны.") from exc
+    token = _selected_context.set(context)
+    try:
+        yield context
+    finally:
+        _selected_context.reset(token)
+
+
+def _get_current_user(context: CompanyContext = Depends(_get_company_context)) -> dict[str, Any]:
+    return context.actor
+
+
+def _company_service() -> WebStockSyncService:
+    context = _selected_context.get()
+    if context is not None:
+        return context.service
+    # Repository tests replace these dependencies with fixed legacy actors.
+    if _get_current_user in app.dependency_overrides or _get_admin_user in app.dependency_overrides:
+        return SERVICE
+    raise RuntimeError("Company-scoped service used without a resolved context")
+
+
+def _legacy_shortcut_service(request: Request | None = None) -> WebStockSyncService:
+    if request is not None:
+        selected = _requested_company(request)
+        if selected is not None and selected != LEGACY_COMPANY_ID:
+            raise HTTPException(403, COMPANY_ACCESS_DENIED)
+    else:
+        context = _selected_context.get()
+        if context is not None and context.company_id != LEGACY_COMPANY_ID:
+            raise HTTPException(403, "Устройства доступны в компании СМ ТЕХНО.")
+    return SERVICE
+
+
+def _require_onec() -> None:
+    context = _selected_context.get()
+    if context is not None and not context.capabilities.onec:
+        raise HTTPException(403, ONEC_DISABLED_MESSAGE)
+
+
+def _require_provider_balance() -> None:
+    context = _selected_context.get()
+    if context is not None and context.company_id != LEGACY_COMPANY_ID:
+        raise HTTPException(403, "Общий баланс поставщика недоступен в выбранной компании.")
+
+
+def _require_platform_account_admin(actor: dict[str, Any], target_user_id: int | None = None) -> None:
+    context = _selected_context.get()
+    if context is None:
+        return
+    if context.company_id != LEGACY_COMPANY_ID:
+        raise HTTPException(403, "Управляйте участниками в разделе «Компании».")
+    platform_actor = SERVICE.get_user(int(actor["id"]))
+    if platform_actor is None or platform_actor["role"] != "admin":
+        raise HTTPException(403, "Недостаточно прав для управления учётными записями.")
+    if target_user_id and target_user_id == CompanyRegistry.owner_user_id() and actor["id"] != target_user_id:
+        raise HTTPException(403, "Доступ к учётной записи владельца ограничен.")
+
+
 def _get_admin_user(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="Доступно только администратору.")
     return current_user
 
 
-app.include_router(create_manager_router(_get_current_user, lambda: SERVICE.db))
+app.include_router(create_company_router(_get_platform_user, get_company_registry))
+app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
-app.include_router(create_bank_router(_get_current_user, lambda: SERVICE.db, lambda: SERVICE._storage_operation_root()))
-app.include_router(create_stock_valuation_router(_get_current_user, lambda: SERVICE))
-app.include_router(create_admin_dashboard_router(_get_admin_user, lambda: SERVICE.db))
-app.include_router(create_shortcut_router(_get_current_user, lambda: SERVICE))
-app.include_router(create_document_workflows_router(_get_current_user, lambda: SERVICE))
+app.include_router(create_bank_router(
+    _get_current_user, lambda: _company_service().db, lambda: _company_service()._storage_operation_root(),
+))
+app.include_router(create_stock_valuation_router(_get_current_user, _company_service))
+app.include_router(create_admin_dashboard_router(_get_admin_user, lambda: _company_service().db, _require_provider_balance))
+app.include_router(create_shortcut_router(_get_current_user, _legacy_shortcut_service))
+app.include_router(create_document_workflows_router(_get_current_user, _company_service))
 
 
 def _crm_error(exc: Exception) -> None:
     """Translate the repository's deliberate domain errors at the HTTP edge."""
     from stock_sync_web.assistant_repository import DocumentConflict
+    if isinstance(exc, AllocationConflict):
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
     if isinstance(exc, DocumentConflict):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if isinstance(exc, HTTPException):
@@ -662,7 +773,7 @@ def _crm_owner(repo: CrmRepository, current_user: dict[str, Any], requested_owne
     is_admin = str(current_user.get("role") or "") == "admin"
     # An administrator's target workspace is never implicit: this prevents a
     # browser URL from silently drifting between the administrator and employee.
-    if is_admin and requested_owner_id is None:
+    if is_admin and requested_owner_id is None and not repo.db.crm_allocation_enabled:
         raise HTTPException(status_code=400, detail="Для администратора укажите CRM сотрудника.")
     try:
         return repo.resolve_owner(
@@ -882,13 +993,13 @@ def login(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/auth/me")
-def auth_me(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
+def auth_me(current_user: dict[str, Any] = Depends(_get_platform_user)) -> dict[str, Any]:
     return {"user": _serialize_user(current_user)}
 
 
 @app.post("/api/auth/logout")
 def logout(
-    current_user: dict[str, Any] = Depends(_get_current_user),
+    current_user: dict[str, Any] = Depends(_get_platform_user),
     authorization: str | None = Header(None),
 ) -> dict[str, bool]:
     token = _extract_bearer_token(authorization)
@@ -899,10 +1010,16 @@ def logout(
 
 @app.get("/api/meta")
 def meta(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
-    catalog = SERVICE.get_catalog_metadata()
+    context = _selected_context.get()
+    service = context.service if context is not None else SERVICE
+    catalog = service.get_catalog_metadata()
     catalog_count = catalog["catalog_count"]
     return {
-        "appTitle": "СМ ТЕХНО — локальный прайс и заказы",
+        "appTitle": (
+            "Локальный прайс и заказы"
+            if context is not None and context.company_id != LEGACY_COMPANY_ID
+            else "СМ ТЕХНО — локальный прайс и заказы"
+        ),
         "priceLoaded": catalog_count > 0,
         "catalogCount": catalog_count,
     }
@@ -910,7 +1027,7 @@ def meta(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str,
 
 @app.get("/api/settings/system")
 def get_system_settings(current_user: dict[str, Any] = Depends(_get_admin_user)) -> dict[str, Any]:
-    return SERVICE.get_system_settings()
+    return _company_service().get_system_settings()
 
 
 @app.put("/api/settings/system")
@@ -918,6 +1035,7 @@ def save_system_settings(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, bool]:
+    _require_onec()
     allowed_keys = {
         "base_url",
         "default_organization_key",
@@ -942,7 +1060,7 @@ def save_system_settings(
         for key in allowed_keys
         if key in payload
     }
-    SERVICE.save_system_settings(values)
+    _company_service().save_system_settings(values)
     return {"ok": True}
 
 
@@ -951,7 +1069,7 @@ def list_users(current_user: dict[str, Any] = Depends(_get_admin_user)) -> dict[
     return {
         "items": [
             _serialize_user(row)
-            for row in SERVICE.list_users()
+            for row in _company_service().list_users()
         ]
     }
 
@@ -961,6 +1079,7 @@ def create_user(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
+    _require_platform_account_admin(current_user)
     username = str(payload.get("username") or "").strip()
     password = str(payload.get("password") or "")
     role = str(payload.get("role") or "user").strip() or "user"
@@ -970,7 +1089,7 @@ def create_user(
     onec_password = str(payload.get("onecPassword") or payload.get("onec_password") or "")
 
     try:
-        user_id = SERVICE.create_user(
+        user_id = _company_service().create_user(
             username=username,
             password=app_password,
             role=role,
@@ -981,7 +1100,7 @@ def create_user(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    created_user = SERVICE.get_user(user_id)
+    created_user = _company_service().get_user(user_id)
     if not created_user:
         raise HTTPException(status_code=500, detail="РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ СЃРѕР·РґР°РЅ, РЅРѕ РЅРµ РЅР°Р№РґРµРЅ РїРѕСЃР»Рµ СЃРѕС…СЂР°РЅРµРЅРёСЏ.")
     return {"user": _serialize_user(created_user)}
@@ -993,6 +1112,7 @@ def update_user_account(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
+    _require_platform_account_admin(current_user, user_id)
     role = str(payload.get("role") or "user").strip() or "user"
     is_active = bool(payload.get("isActive", payload.get("is_active", True)))
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")
@@ -1005,11 +1125,11 @@ def update_user_account(
     )
 
     try:
-        target_user = SERVICE.get_user(user_id)
+        target_user = _company_service().get_user(user_id)
         if not target_user:
             raise ValueError("Пользователь не найден.")
 
-        SERVICE.update_user_account(
+        _company_service().update_user_account(
             user_id=user_id,
             role=role,
             is_active=is_active,
@@ -1021,7 +1141,7 @@ def update_user_account(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    updated_user = SERVICE.get_user(user_id)
+    updated_user = _company_service().get_user(user_id)
     if not updated_user:
         raise HTTPException(status_code=404, detail="РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РЅРµ РЅР°Р№РґРµРЅ РїРѕСЃР»Рµ РѕР±РЅРѕРІР»РµРЅРёСЏ.")
     return {"user": _serialize_user(updated_user)}
@@ -1029,7 +1149,7 @@ def update_user_account(
 
 def _reveal_user_password_response(user_id: int, actor_user_id: int, *, onec: bool) -> JSONResponse:
     try:
-        reveal = SERVICE.reveal_user_onec_password if onec else SERVICE.reveal_user_app_password
+        reveal = _company_service().reveal_user_onec_password if onec else _company_service().reveal_user_app_password
         result = reveal(actor_user_id=actor_user_id, user_id=user_id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Доступ разрешен только администратору.") from exc
@@ -1045,6 +1165,7 @@ def reveal_user_app_password(
     user_id: int,
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> JSONResponse:
+    _require_platform_account_admin(current_user, user_id)
     return _reveal_user_password_response(user_id, int(current_user["id"]), onec=False)
 
 
@@ -1053,6 +1174,7 @@ def reveal_user_onec_password(
     user_id: int,
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> JSONResponse:
+    _require_platform_account_admin(current_user, user_id)
     return _reveal_user_password_response(user_id, int(current_user["id"]), onec=True)
 
 
@@ -1061,8 +1183,9 @@ def delete_user(
     user_id: int,
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, bool]:
+    _require_platform_account_admin(current_user, user_id)
     try:
-        SERVICE.delete_user(user_id=user_id, current_user_id=int(current_user["id"]))
+        _company_service().delete_user(user_id=user_id, current_user_id=int(current_user["id"]))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1074,10 +1197,11 @@ def test_onec_access(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, int]:
+    _require_onec()
     onec_username = str(payload.get("onecUsername") or "").strip()
     onec_password = str(payload.get("onecPassword") or "")
     try:
-        return SERVICE.test_user_onec_access(
+        return _company_service().test_user_onec_access(
             user_id=int(current_user["id"]),
             onec_username=onec_username,
             onec_password=onec_password,
@@ -1093,20 +1217,21 @@ def sync_references(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, int]:
+    _require_onec()
     onec_username = str(payload.get("onecUsername") or "").strip()
     onec_password = str(payload.get("onecPassword") or "")
     try:
-        counterparties = SERVICE.sync_counterparties(
+        counterparties = _company_service().sync_counterparties(
             user_id=int(current_user["id"]),
             onec_username=onec_username,
             onec_password=onec_password,
         )
-        contracts = SERVICE.sync_contracts(
+        contracts = _company_service().sync_contracts(
             user_id=int(current_user["id"]),
             onec_username=onec_username,
             onec_password=onec_password,
         )
-        organizations = SERVICE.sync_organizations(
+        organizations = _company_service().sync_organizations(
             user_id=int(current_user["id"]),
             onec_username=onec_username,
             onec_password=onec_password,
@@ -1128,8 +1253,9 @@ def sync_crm_counterparties(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, int | str]:
     """Refresh CRM companies with the authenticated user's 1C credentials."""
+    _require_onec()
     try:
-        return SERVICE.sync_recent_counterparties_for_user(int(current_user["id"]))
+        return _company_service().sync_recent_counterparties_for_user(int(current_user["id"]))
     except OneCClientError as exc:
         raise _onec_http_exception(exc) from exc
     except Exception as exc:
@@ -1140,13 +1266,13 @@ def sync_crm_counterparties(
 def crm_sync_status(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, str]:
-    return SERVICE.get_crm_sync_status()
+    return _company_service().get_crm_sync_status()
 
 
 @app.get("/api/references/counterparties")
 def list_counterparties(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     return {
-        "items": [_serialize_counterparty(row) for row in SERVICE.list_counterparties()]
+        "items": [_serialize_counterparty(row) for row in (_company_service().list_counterparties() if _company_service().onec_enabled else [])]
     }
 
 
@@ -1155,23 +1281,25 @@ def list_contracts(
     counterparty_id: int | None = Query(None),
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
+    if not _company_service().onec_enabled:
+        return {"items": []}
     counterparty_key: str | None = None
     if counterparty_id is not None:
-        counterparties = SERVICE.list_counterparties()
+        counterparties = _company_service().list_counterparties()
         target = next((row for row in counterparties if int(row["id"]) == counterparty_id), None)
         if target is None:
             raise HTTPException(status_code=404, detail="РљРѕРЅС‚СЂР°РіРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ.")
         counterparty_key = target.get("onec_key") or None
 
     return {
-        "items": [_serialize_contract(row) for row in SERVICE.list_contracts(counterparty_key)]
+        "items": [_serialize_contract(row) for row in _company_service().list_contracts(counterparty_key)]
     }
 
 
 @app.get("/api/references/organizations")
 def list_organizations(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     return {
-        "items": [_serialize_organization(row) for row in SERVICE.list_organizations()]
+        "items": [_serialize_organization(row) for row in _company_service().list_organizations()]
     }
 
 
@@ -1180,7 +1308,7 @@ def list_clients(current_user: dict[str, Any] = Depends(_get_current_user)) -> d
     return {
         "items": [
             _serialize_client(row)
-            for row in SERVICE.list_clients(actor_user_id=int(current_user["id"]))
+            for row in _company_service().list_clients(actor_user_id=int(current_user["id"]))
         ]
     }
 
@@ -1191,12 +1319,12 @@ def create_client(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        client, sync = SERVICE.create_client(
+        client, sync = _company_service().create_client(
             actor_user_id=int(current_user["id"]) if current_user.get("id") is not None else None,
             payload=payload,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (ValueError, PermissionError) as exc:
+        _crm_error(exc)
     return {"client": _serialize_client(client), "sync": sync}
 
 
@@ -1205,8 +1333,9 @@ def send_client_to_onec(
     client_id: int,
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
+    _require_onec()
     try:
-        client, sync = SERVICE.send_client_to_onec(
+        client, sync = _company_service().send_client_to_onec(
             client_id,
             actor_user_id=int(current_user["id"]) if current_user.get("id") is not None else None,
         )
@@ -1218,7 +1347,7 @@ def send_client_to_onec(
 def _crm_context(
     current_user: dict[str, Any], requested_owner_id: int | None
 ) -> tuple[CrmRepository, int, int]:
-    repo = CrmRepository(SERVICE.db)
+    repo = CrmRepository(_company_service().db)
     owner_id = _crm_owner(repo, current_user, requested_owner_id)
     return repo, int(current_user["id"]), owner_id
 
@@ -1425,6 +1554,48 @@ def reorder_primary_crm_clients(
         _crm_error(exc)
 
 
+def _crm_allocation(current_user, method, *args):
+    service = _company_service()
+    if service.onec_enabled:
+        raise HTTPException(status_code=404, detail="Очередь клиентов недоступна для этой компании.")
+    try:
+        from stock_sync_web.bank_repository import BankRepository
+        bank = BankRepository(service.db, service._storage_operation_root())
+        repo = CrmAllocationRepository(service.db, refresh_pending=bank._refresh_pending)
+        return getattr(repo, method)(int(current_user["id"]), *args)
+    except (PermissionError, ValueError) as exc:
+        _crm_error(exc)
+
+
+@app.get("/api/crm/queue")
+def crm_allocation_queue(current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "queue")
+
+
+@app.post("/api/crm/distribution/preview")
+def crm_allocation_preview(payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "preview", payload)
+
+
+@app.post("/api/crm/distribution")
+def crm_allocation_commit(payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "commit", payload, payload.get("idempotencyKey"))
+
+
+@app.put("/api/crm/clients/{client_id}/allocation")
+def crm_client_allocate(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    if set(payload) != {"managerId", "expectedManagerId"} or any(
+        value is not None and (type(value) is not int or value < 1) for value in payload.values()
+    ):
+        raise HTTPException(status_code=400, detail="Укажите нового и текущего ответственного.")
+    return _crm_allocation(current_user, "change", client_id, payload["managerId"], payload["expectedManagerId"])
+
+
+@app.get("/api/crm/clients/{client_id}/allocation")
+def crm_client_allocation_history(client_id: int, current_user: dict[str, Any] = Depends(_get_current_user)):
+    return {"items": _crm_allocation(current_user, "history", client_id)}
+
+
 @app.get("/api/crm/clients")
 def list_crm_clients(
     owner_id: int | None = Query(None, alias="ownerId"),
@@ -1442,7 +1613,7 @@ def list_crm_clients(
             if bool(card.get("is_buyer"))
         ]
         work_owners_by_client_id = (
-            repo.list_active_work_owners_for_client_ids([int(card["id"]) for card in cards]) if primary_only else {}
+            repo.list_active_work_owners_for_client_ids([int(card["id"]) for card in cards]) if primary_only and not repo.db.crm_allocation_enabled else {}
         )
         contacts_by_client_id = repo.list_contacts_for_client_ids_for_actor(
             actor_id=actor_id,
@@ -1456,7 +1627,7 @@ def list_crm_clients(
             tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
             version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"]))
             preference = repo.get_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"]), client_id=int(card["id"])) if assignment else None
-            primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"])) if primary_only else None
+            primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"])) if primary_only and not repo.db.crm_allocation_enabled else None
             if primary_preference:
                 primary_order_version = max(primary_order_version, int(primary_preference.get("order_version") or 0))
             items.append(_serialize_crm_client(
@@ -1864,6 +2035,53 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
         _crm_error(exc)
 
 
+def _crm_pipeline(method, current_user, *args, **kwargs):
+    from stock_sync_web.crm_pipeline import CrmPipelineRepository
+
+    service = _company_service()
+    if service.onec_enabled:
+        raise HTTPException(404, "Воронка CRM недоступна для этой компании.")
+    try:
+        return getattr(CrmPipelineRepository(service.db), method)(int(current_user["id"]), *args, **kwargs)
+    except (PermissionError, ValueError) as exc:
+        _crm_error(exc)
+
+
+@app.post("/api/crm/clients/{client_id}/calls", status_code=201)
+def save_crm_call(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_call", current_user, client_id, payload)
+
+
+@app.get("/api/crm/clients/{client_id}/deals")
+def list_crm_deals(client_id: int, current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("list_deals", current_user, client_id)
+
+
+@app.post("/api/crm/clients/{client_id}/deals", status_code=201)
+def create_crm_deal(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_deal", current_user, client_id, payload)
+
+
+@app.put("/api/crm/clients/{client_id}/deals/{deal_id}")
+def update_crm_deal(client_id: int, deal_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_pipeline("save_deal", current_user, client_id, payload, deal_id)
+
+
+@app.get("/api/crm/manager-activity")
+def get_crm_manager_activity(
+    start: date | None = None,
+    end: date | None = None,
+    manager_id: int | None = Query(None, alias="managerId", ge=1),
+    kind: ActivityKind = "all",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, alias="pageSize", ge=1, le=100),
+    include_items: bool = Query(True, alias="includeItems"),
+    context: CompanyContext = Depends(_get_company_context),
+):
+    return _crm_pipeline("report", context.actor, context.timezone, start, end,
+                         manager_id=manager_id, kind=kind, page=page, page_size=page_size, include_items=include_items)
+
+
 @app.get("/api/crm/clients/{client_id}/events")
 def list_crm_events(client_id: int, owner_id: int | None = Query(None, alias="ownerId"), current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     try:
@@ -1898,7 +2116,7 @@ def list_current_user_due_crm_reminders(
 ) -> dict[str, Any]:
     try:
         actor_id = int(current_user["id"])
-        repo = CrmRepository(SERVICE.db)
+        repo = CrmRepository(_company_service().db)
         at = now or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         return {"items": [_serialize_crm_reminder(row) for row in repo.list_due_reminders_for_current_actor(actor_id=actor_id, now_utc=at)]}
     except Exception as exc:
@@ -2053,7 +2271,7 @@ def archive_primary_crm_client(
     try:
         if str(current_user.get("role") or "") != "admin":
             raise PermissionError("Доступно только администратору.")
-        repo = CrmRepository(SERVICE.db)
+        repo = CrmRepository(_company_service().db)
         repo.archive_primary_client(
             actor_id=int(current_user["id"]),
             client_id=client_id,
@@ -2072,7 +2290,7 @@ def restore_primary_crm_client(
     try:
         if str(current_user.get("role") or "") != "admin":
             raise PermissionError("Доступно только администратору.")
-        repo = CrmRepository(SERVICE.db)
+        repo = CrmRepository(_company_service().db)
         repo.restore_primary_client(actor_id=int(current_user["id"]), client_id=client_id)
         return {"ok": True}
     except Exception as exc:
@@ -2086,7 +2304,7 @@ def list_primary_crm_archive(
     try:
         if str(current_user.get("role") or "") != "admin":
             raise PermissionError("Доступно только администратору.")
-        repo = CrmRepository(SERVICE.db)
+        repo = CrmRepository(_company_service().db)
         archive = repo.list_archived_primary_clients_for_actor(actor_id=int(current_user["id"]))
         return {
             "items": [_serialize_primary_crm_archive_client(row) for row in archive["clients"]],
@@ -2163,7 +2381,7 @@ def list_commercial_offers(current_user: dict[str, Any] = Depends(_get_current_u
     return {
         "items": [
             _serialize_commercial_offer(row)
-            for row in SERVICE.list_commercial_offers_for_user(
+            for row in _company_service().list_commercial_offers_for_user(
                 user_id=int(current_user["id"]),
                 is_admin=str(current_user.get("role") or "") == "admin",
             )
@@ -2186,7 +2404,7 @@ async def create_commercial_offer_from_excel(
         tmp.write(await _read_upload_with_limit(file))
     try:
         try:
-            bundle = SERVICE.create_commercial_offer_from_excel(
+            bundle = _company_service().create_commercial_offer_from_excel(
                 source_path=temp_path,
                 original_filename=file.filename or "commercial_offer.xlsx",
                 client_source=client_source,
@@ -2208,7 +2426,7 @@ def create_commercial_offer_from_draft(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        bundle = SERVICE.create_commercial_offer_from_draft(
+        bundle = _company_service().create_commercial_offer_from_draft(
             client_source=str(payload.get("clientSource") or "manual"),
             client_id=_parse_optional_client_id(payload.get("clientId")),
             client_name=str(payload.get("clientName") or "").strip(),
@@ -2227,11 +2445,13 @@ def get_commercial_offer(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        bundle = SERVICE.get_commercial_offer_for_user(
+        bundle = _company_service().get_commercial_offer_for_user(
             offer_id=offer_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _serialize_commercial_offer_details(bundle)
@@ -2244,13 +2464,15 @@ def mark_commercial_offer_sent(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        bundle = SERVICE.mark_commercial_offer_sent_for_user(
+        bundle = _company_service().mark_commercial_offer_sent_for_user(
             offer_id=offer_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
             sent_to=str(payload.get("sentTo") or payload.get("sent_to") or "").strip(),
             notes=str(payload.get("notes") or "").strip(),
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _serialize_commercial_offer_details(bundle)
@@ -2264,7 +2486,7 @@ def delete_commercial_offer(
     if str(current_user.get("role") or "") != "admin":
         raise HTTPException(status_code=403, detail="Доступно только администратору.")
     try:
-        SERVICE.delete_commercial_offer_for_admin(offer_id=offer_id)
+        _company_service().delete_commercial_offer_for_admin(offer_id=offer_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True}
@@ -2277,12 +2499,14 @@ def download_commercial_offer_file(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> StreamingResponse:
     try:
-        path, filename = SERVICE.resolve_commercial_offer_file_for_user(
+        path, filename = _company_service().resolve_commercial_offer_file_for_user(
             offer_id=offer_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
             kind=kind,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return StreamingResponse(
@@ -2294,8 +2518,21 @@ def download_commercial_offer_file(
 
 def _document_assistant():
     from stock_sync_web.assistant_service import DocumentAssistantService
-    return DocumentAssistantService(SERVICE)
+    return DocumentAssistantService(_company_service())
 
+
+def _schedule_document_extraction(background_tasks: BackgroundTasks, assistant, job_id: str) -> None:
+    context = _selected_context.get()
+    if context is None:
+        background_tasks.add_task(assistant.run_extraction, job_id)
+        return
+    registry = get_company_registry()
+    company_id = context.company_id
+
+    def resolve_job_actor(user_id: int) -> dict[str, Any]:
+        return registry.resolve({"id": user_id}, company_id).actor
+
+    background_tasks.add_task(assistant.run_extraction, job_id, resolve_job_actor)
 
 def _document_error(exc: Exception):
     from stock_sync_web.assistant_repository import DocumentConflict, DocumentNotFound, DocumentPermissionError
@@ -2327,7 +2564,7 @@ def create_document_assistant_job(payload: dict[str,Any],background_tasks: Backg
     try:
         assistant=_document_assistant()
         job=assistant.start_extraction(current_user,payload.get('kind'),payload.get('clientId'),payload.get('assetIds'))
-        background_tasks.add_task(assistant.run_extraction,job['id'])
+        _schedule_document_extraction(background_tasks, assistant, job['id'])
         return job
     except Exception as exc: _document_error(exc)
 
@@ -2342,7 +2579,7 @@ def list_document_assistant_jobs(client_id: int|None=Query(None,alias='clientId'
 def get_document_assistant_job(job_id: str,background_tasks: BackgroundTasks,current_user: dict[str,Any]=Depends(_get_current_user)):
     try:
         assistant=_document_assistant(); job=assistant.get_extraction(current_user,job_id)
-        if job['status']=='queued': background_tasks.add_task(assistant.run_extraction,job_id)
+        if job['status']=='queued': _schedule_document_extraction(background_tasks, assistant, job_id)
         return job
     except Exception as exc: _document_error(exc)
 
@@ -2364,11 +2601,16 @@ def generate_client_specification(client_id: int,payload: dict[str,Any],current_
 @app.post('/api/crm/clients/{client_id}/article-offers')
 def generate_client_article_offer(client_id: int,payload: dict[str,Any],current_user: dict[str,Any]=Depends(_get_current_user)):
     try:
-        if set(payload)-{'articlesJobId','operationKey'}:raise ValueError('Неизвестные поля запроса коммерческого предложения.')
-        result=_document_assistant().generate_article_offer(current_user,client_id,payload.get('articlesJobId'),payload.get('operationKey'))
+        _document_assistant()._require_assigned_client(current_user, client_id)
+        if set(payload)-{'articlesJobId','operationKey','preview'}:raise ValueError('Неизвестные поля запроса коммерческого предложения.')
+        preview = payload.get('preview', False)
+        if type(preview) is not bool:
+            raise ValueError('Выберите режим предпросмотра.')
+        result=_document_assistant().generate_article_offer(current_user,client_id,payload.get('articlesJobId'),payload.get('operationKey'),preview=preview)
         return {'offer':_serialize_commercial_offer(result['offer']) if result['offer'] else None,
             'lines':[_serialize_commercial_offer_line(line) for line in result['lines']],
-            'articleResolution':result['articleResolution'],'replayed':result['replayed']}
+            'articleResolution':result['articleResolution'],'replayed':result['replayed'],
+            **({'draftLines': result['draftLines']} if 'draftLines' in result else {})}
     except Exception as exc:_document_error(exc)
 
 
@@ -2435,7 +2677,7 @@ def list_documents(current_user: dict[str, Any] = Depends(_get_current_user)) ->
     return {
         "items": [
             _serialize_document(row)
-            for row in SERVICE.list_documents_for_user(
+            for row in _company_service().list_documents_for_user(
                 user_id=int(current_user["id"]),
                 is_admin=str(current_user.get("role") or "") == "admin",
             )
@@ -2449,7 +2691,7 @@ def create_document(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        document = SERVICE.create_document(
+        document = _company_service().create_document(
             document_type=str(payload.get("documentType") or payload.get("document_type") or "").strip(),
             number=str(payload.get("number") or "").strip(),
             document_date=str(payload.get("documentDate") or payload.get("document_date") or "").strip(),
@@ -2479,11 +2721,13 @@ def get_document(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        document = SERVICE.get_document_for_user(
+        document = _company_service().get_document_for_user(
             document_id=document_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"document": _serialize_document(document)}
@@ -2496,8 +2740,8 @@ def download_document_file(
 ) -> StreamingResponse:
     from stock_sync_web.vps_integrity import storage_operation_lock
     try:
-        with storage_operation_lock(SERVICE._storage_operation_root()):
-            path, filename = SERVICE.resolve_document_file_for_user(
+        with storage_operation_lock(_company_service()._storage_operation_root()):
+            path, filename = _company_service().resolve_document_file_for_user(
                 document_id=document_id,
                 user_id=int(current_user["id"]),
                 is_admin=str(current_user.get("role") or "") == "admin",
@@ -2505,6 +2749,8 @@ def download_document_file(
             content = path.read_bytes()
     except OSError as exc:
         _document_error(exc)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         from stock_sync_web.assistant_repository import DocumentConflict
         if isinstance(exc, DocumentConflict):
@@ -2523,7 +2769,7 @@ def delete_document(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        SERVICE.delete_document_for_user(
+        _company_service().delete_document_for_user(
             document_id=document_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
@@ -2536,7 +2782,7 @@ def delete_document(
 @app.get("/api/warehouses")
 def list_warehouses(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     return {
-        "items": [_serialize_warehouse(row) for row in SERVICE.list_warehouses()]
+        "items": [_serialize_warehouse(row) for row in _company_service().list_warehouses()]
     }
 
 
@@ -2547,7 +2793,7 @@ def create_warehouse(
 ) -> dict[str, Any]:
     parsed = _parse_warehouse_payload(payload)
     try:
-        warehouse = SERVICE.create_warehouse(
+        warehouse = _company_service().create_warehouse(
             name=parsed["name"],
             external_code=parsed["external_code"],
         )
@@ -2564,7 +2810,7 @@ def rename_warehouse(
 ) -> dict[str, Any]:
     parsed = _parse_warehouse_payload(payload)
     try:
-        warehouse = SERVICE.rename_warehouse(warehouse_id, name=parsed["name"])
+        warehouse = _company_service().rename_warehouse(warehouse_id, name=parsed["name"])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"warehouse": _serialize_warehouse(warehouse)}
@@ -2576,7 +2822,7 @@ def delete_warehouse(
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
     try:
-        SERVICE.delete_warehouse(warehouse_id)
+        _company_service().delete_warehouse(warehouse_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True}
@@ -2591,7 +2837,7 @@ def set_warehouse_client_price(
     if set(payload) != {"includeInClientPrice"} or type(payload.get("includeInClientPrice")) is not bool:
         raise HTTPException(status_code=422, detail="Укажите включение в клиентский прайс: true или false.")
     try:
-        warehouse = SERVICE.set_warehouse_client_price(warehouse_id, include=payload["includeInClientPrice"])
+        warehouse = _company_service().set_warehouse_client_price(warehouse_id, include=payload["includeInClientPrice"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"warehouse": _serialize_warehouse(warehouse)}
@@ -2608,7 +2854,7 @@ def stock_catalog(
     sort_order: str = Query("newest", pattern="^(newest|oldest)$"),
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
-    catalog = SERVICE.get_stock_catalog(
+    catalog = _company_service().get_stock_catalog(
         search=search,
         category=category,
         warehouse_id=warehouse_id,
@@ -2630,7 +2876,7 @@ def stock_catalog(
 
 @app.get("/api/stock/items/{item_id}")
 def stock_item(item_id: int, current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         return {"item": None}
     return {"item": _serialize_item(item)}
@@ -2642,13 +2888,13 @@ def add_stock_to_item(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Товар не найден.")
 
     values = _parse_add_stock_payload(payload)
     try:
-        updated_item = SERVICE.add_item_stock(item_id=item_id, **values)
+        updated_item = _company_service().add_item_stock(item_id=item_id, **values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"item": _serialize_item(updated_item)}
@@ -2660,13 +2906,13 @@ def move_stock_for_item(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Товар не найден.")
 
     values = _parse_move_stock_payload(payload)
     try:
-        updated_item = SERVICE.move_item_stock(item_id=item_id, **values)
+        updated_item = _company_service().move_item_stock(item_id=item_id, **values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"item": _serialize_item(updated_item)}
@@ -2678,13 +2924,13 @@ def writeoff_stock_for_item(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Товар не найден.")
 
     values = _parse_writeoff_stock_payload(payload)
     try:
-        updated_item = SERVICE.writeoff_item_stock(item_id=item_id, **values)
+        updated_item = _company_service().writeoff_item_stock(item_id=item_id, **values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"item": _serialize_item(updated_item)}
@@ -2692,7 +2938,7 @@ def writeoff_stock_for_item(
 
 @app.get("/api/price/template")
 def price_template(current_user: dict[str, Any] = Depends(_get_current_user)) -> StreamingResponse:
-    content = SERVICE.create_template_bytes()
+    content = _company_service().create_template_bytes()
     return StreamingResponse(
         iter([content]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2702,7 +2948,7 @@ def price_template(current_user: dict[str, Any] = Depends(_get_current_user)) ->
 
 @app.get("/api/price/snapshot")
 def price_snapshot(current_user: dict[str, Any] = Depends(_get_current_user)) -> StreamingResponse:
-    content = SERVICE.export_stock_snapshot_bytes()
+    content = _company_service().export_stock_snapshot_bytes()
     return StreamingResponse(
         iter([content]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2719,7 +2965,7 @@ def price_client_export(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> StreamingResponse:
     filename = _build_client_price_filename()
-    content = SERVICE.export_client_price_bytes(
+    content = _company_service().export_client_price_bytes(
         search=search,
         category=category,
         warehouse_id=warehouse_id,
@@ -2747,7 +2993,7 @@ async def preview_price_import(
 ) -> dict[str, Any]:
     temp_path = await _save_price_import_upload(file)
     try:
-        return SERVICE.preview_stock_excel(temp_path)
+        return _company_service().preview_stock_excel(temp_path)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
@@ -2763,7 +3009,7 @@ async def price_import(
     temp_path = await _save_price_import_upload(file)
     try:
         try:
-            result = SERVICE.commit_stock_excel(temp_path, plan_hash)
+            result = _company_service().commit_stock_excel(temp_path, plan_hash)
         except ValueError as exc:
             status_code = 409 if "изменился" in str(exc) else 400
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
@@ -2780,7 +3026,7 @@ def update_stock_quantity(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Товар не найден.")
     try:
@@ -2790,14 +3036,14 @@ def update_stock_quantity(
     if not math.isfinite(quantity) or quantity < 0:
         raise HTTPException(status_code=400, detail="Количество должно быть конечным неотрицательным числом.")
     try:
-        SERVICE.set_stock_quantity(
+        _company_service().set_stock_quantity(
             item_id,
             quantity,
             comment=str(payload.get("comment") or "").strip(),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    updated_item = SERVICE.get_item(item_id)
+    updated_item = _company_service().get_item(item_id)
     return {"item": _serialize_item(updated_item or item)}
 
 
@@ -2808,7 +3054,7 @@ def create_stock_item(
 ) -> dict[str, Any]:
     values = _parse_local_item_payload(payload)
     try:
-        item = SERVICE.create_local_item(**values)
+        item = _company_service().create_local_item(**values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"item": _serialize_item(item)}
@@ -2820,13 +3066,13 @@ def update_stock_item(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
-    existing_item = SERVICE.get_item(item_id)
+    existing_item = _company_service().get_item(item_id)
     if existing_item is None:
         raise HTTPException(status_code=404, detail="РўРѕРІР°СЂ РЅРµ РЅР°Р№РґРµРЅ.")
 
     values = _parse_local_item_payload(payload, allow_price_warehouse=True)
     try:
-        updated_item = SERVICE.update_local_item(item_id, **values)
+        updated_item = _company_service().update_local_item(item_id, **values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated_item is None:
@@ -2839,15 +3085,15 @@ def delete_stock_item(
     item_id: int,
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, int]:
-    item = SERVICE.get_item(item_id)
+    item = _company_service().get_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="РўРѕРІР°СЂ РЅРµ РЅР°Р№РґРµРЅ.")
-    return SERVICE.delete_local_items([item_id])
+    return _company_service().delete_local_items([item_id])
 
 
 @app.delete("/api/price/catalog")
 def clear_price_catalog(current_user: dict[str, Any] = Depends(_get_admin_user)) -> dict[str, int]:
-    return SERVICE.delete_all_local_items()
+    return _company_service().delete_all_local_items()
 
 
 @app.get("/api/orders")
@@ -2856,7 +3102,7 @@ def list_orders(current_user: dict[str, Any] = Depends(_get_current_user)) -> di
     return {
         "items": [
             _serialize_order(row, client_ids)
-            for row in SERVICE.list_orders_for_user(
+            for row in _company_service().list_orders_for_user(
                 user_id=int(current_user["id"]),
                 is_admin=str(current_user.get("role") or "") == "admin",
             )
@@ -2870,7 +3116,7 @@ def get_order_details(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        bundle = SERVICE.get_order_details_for_user(
+        bundle = _company_service().get_order_details_for_user(
             order_id=order_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
@@ -2886,7 +3132,7 @@ def writeoff_order(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     try:
-        bundle = SERVICE.writeoff_order_for_user(
+        bundle = _company_service().writeoff_order_for_user(
             order_id=order_id,
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
@@ -2904,8 +3150,9 @@ def recover_order_onec(
     order_id: int,
     current_user: dict[str, Any] = Depends(_get_admin_user),
 ) -> dict[str, Any]:
+    _require_onec()
     try:
-        bundle = SERVICE.recover_order_sync_for_admin(
+        bundle = _company_service().recover_order_sync_for_admin(
             order_id=order_id,
             actor_user_id=int(current_user["id"]),
         )
@@ -2923,9 +3170,10 @@ def create_and_send_order(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
+    _require_onec()
     values = _parse_order_payload(payload)
     try:
-        order_id, onec_document = SERVICE.create_and_sync_order(
+        order_id, onec_document = _company_service().create_and_sync_order(
             actor_user_id=int(current_user["id"]),
             onec_username=values["onec_username"],
             onec_password=values["onec_password"],
@@ -2941,7 +3189,7 @@ def create_and_send_order(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    orders = SERVICE.list_orders_for_user(
+    orders = _company_service().list_orders_for_user(
         user_id=int(current_user["id"]),
         is_admin=str(current_user.get("role") or "") == "admin",
     )

@@ -16,6 +16,7 @@ import { useAuth } from '@/components/auth-provider';
 import { MobileBottomNav } from '@/components/mobile/mobile-bottom-nav';
 import { MobileMoreMenu } from '@/components/mobile/mobile-more-menu';
 import { fetchCurrentUserDueCrmReminders } from '@/lib/api';
+import { withCompanyNavigation } from '@/lib/company-context';
 import {
   isNavGroupActive,
   isNavItemActive,
@@ -74,7 +75,7 @@ function syncMenuWithRoute(
 export function AppShell({ children }: ShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, logout, company } = useAuth();
   const seenReminderRevisions = useRef(new Set<string>());
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export function AppShell({ children }: ShellProps) {
               description: `${reminder.clientLabel || 'Клиент'} · ${formatMoscowDeadline(reminder.dueAt)}`,
               actionProps: {
                 children: 'Открыть CRM',
-                onClick: () => router.push('/crm'),
+                onClick: () => router.push(withCompanyNavigation('/crm')),
               },
             });
           }),
@@ -111,16 +112,6 @@ export function AppShell({ children }: ShellProps) {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [router, user.id]);
-
-  useEffect(() => {
-    if (!user.id || pathname !== '/dashboard') return;
-
-    const isDesktop = window.matchMedia?.(glassyDesktopQuery).matches ?? false;
-    if (!isDesktop) return;
-
-    const timeout = window.setTimeout(() => router.prefetch('/stock'), 250);
-    return () => window.clearTimeout(timeout);
-  }, [pathname, router, user.id]);
 
   const visibleNavGroups = navigationGroups
     .map((group) => ({
@@ -216,6 +207,7 @@ export function AppShell({ children }: ShellProps) {
               <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
                 {roleLabel}
               </div>
+              {company && <div className="mt-1 break-words text-[11px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
             </div>
 
             <nav className="space-y-1.5" aria-label="Главное меню">
@@ -231,8 +223,8 @@ export function AppShell({ children }: ShellProps) {
                   return (
                     <div key={group.label}>
                       <Link
-                        href={item.href}
-                        prefetch={item.href === '/stock' ? true : undefined}
+                        href={withCompanyNavigation(item.href)}
+                        prefetch={false}
                         aria-current={
                           isNavItemActive(item, pathname) ? 'page' : undefined
                         }
@@ -315,8 +307,9 @@ export function AppShell({ children }: ShellProps) {
                   <div className="text-[9px] text-[var(--text-secondary)]">
                     {roleLabel}
                   </div>
+                  {company && <div className="truncate text-[10px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
                 </div>
-                <Link href="/settings" aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
+                <Link href={withCompanyNavigation('/settings')} prefetch={false} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
                   <Settings size={20} aria-hidden="true" />
                 </Link>
               </div>
@@ -401,8 +394,8 @@ function SidebarLink({
 
   return (
     <Link
-      href={item.href}
-      prefetch={item.href === '/stock' ? true : undefined}
+      href={withCompanyNavigation(item.href)}
+      prefetch={false}
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={`app-nav-link flex h-[38px] items-center gap-2 rounded-[12px] border px-3 text-[12px] font-semibold transition-[background-color,border-color,color,transform] duration-200 ease-out active:scale-[.985] focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(255,196,0,0.35)] motion-reduce:transition-none ${

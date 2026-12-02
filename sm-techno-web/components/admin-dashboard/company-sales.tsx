@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { withCompanyContext } from '@/lib/company-context';
 import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Dialog, DialogBackdrop, DialogClose, DialogPopup, DialogPortal, DialogTitle } from '@/components/ui/dialog';
 import { assignCompanySaleManager, fetchCachedManagers, fetchCompanySale, fetchCompanySales, getApiCacheGeneration, previewCompanySaleManager, searchBankClients, subscribeApiCacheInvalidation } from '@/lib/api';
@@ -203,7 +204,7 @@ export function CompanySales({ period, date }: Props) {
           {saveError && <p className={styles.error} role="alert">{saveError} <button type="button" onClick={() => void refreshProposal()}>Обновить расчёт</button></p>}
           <button type="button" className={styles.save} onClick={() => void save()} disabled={!proposal?.canSave || saving}>{saving ? 'Сохраняем…' : selected.managerId ? 'Сменить менеджера' : 'Зачислить и закрепить клиента'}</button>
         </div>}
-        {selected.managerId && selected.kind === 'manager' && <Link className={styles.cabinet} href={`/manager?managerId=${selected.managerId}&month=${selected.date.slice(0, 7)}`}>Открыть кабинет менеджера</Link>}
+        {selected.managerId && selected.kind === 'manager' && <Link className={styles.cabinet} href={withCompanyContext(`/manager?managerId=${selected.managerId}&month=${selected.date.slice(0, 7)}`)}>Открыть кабинет менеджера</Link>}
       </DialogPopup></DialogPortal>}
     </Dialog>
   </section>;

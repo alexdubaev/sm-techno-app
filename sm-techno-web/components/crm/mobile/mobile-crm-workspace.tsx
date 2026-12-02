@@ -47,6 +47,8 @@ type ActiveTab = 'primary' | number;
 
 export type MobileCrmWorkspaceProps = {
   activeTab: ActiveTab;
+  usesAllocation?: boolean;
+  pipelineCompanyId?: string;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
   initialDetailSection: MobileDetailSection;
@@ -116,7 +118,9 @@ export type MobileCrmWorkspaceProps = {
 type DragState = { clientId: number; insertionIndex: number };
 
 export function MobileCrmWorkspace({
+  pipelineCompanyId,
   activeTab,
+  usesAllocation = false,
   canEditWorkspace,
   clients,
   initialDetailSection,
@@ -347,6 +351,7 @@ export function MobileCrmWorkspace({
         />
       ) : selectedClient ? (
         <MobileClientDetail
+          pipelineCompanyId={pipelineCompanyId}
           client={selectedClient}
           ownerId={ownerId}
           activeTab={activeTab}
@@ -376,6 +381,7 @@ export function MobileCrmWorkspace({
       ) : (
         <div data-mobile-crm-list="">
           <MobileCrmHeader
+            usesAllocation={usesAllocation}
             activeTab={activeTab}
             archiveMode={isPrimaryArchiveView}
             canEditWorkspace={canEditWorkspace && !isPrimaryArchiveView}
@@ -406,6 +412,7 @@ export function MobileCrmWorkspace({
           />
 
           <MobileCrmTabs
+            primaryLabel={usesAllocation ? "Мои клиенты" : undefined}
             activeTab={activeTab}
             disabled={reorderMode}
             tabs={tabs}
@@ -535,6 +542,7 @@ export function MobileCrmWorkspace({
                   <MobileClientCard
                     activeActionsClientId={activeActionsClientId}
                     activeTab={activeTab}
+                    usesAllocation={usesAllocation}
                     canEditWorkspace={canEditWorkspace}
                     client={client}
                     color={
@@ -567,12 +575,14 @@ export function MobileCrmWorkspace({
             <MobileEmptyState
               title="Клиентов пока нет"
               description={
-                canEditWorkspace
+                usesAllocation
+                  ? 'Здесь появятся клиенты, которых назначит администратор.'
+                  : canEditWorkspace
                   ? 'Добавьте локального клиента — он появится во вкладке «В работе».'
                   : 'В выбранном рабочем пространстве пока нет клиентов.'
               }
-              action={canEditWorkspace ? 'Добавить клиента' : undefined}
-              onAction={canEditWorkspace ? onAddClient : undefined}
+              action={canEditWorkspace && !usesAllocation ? 'Добавить клиента' : undefined}
+              onAction={canEditWorkspace && !usesAllocation ? onAddClient : undefined}
             />
               )}
             </>

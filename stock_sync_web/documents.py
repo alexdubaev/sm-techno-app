@@ -52,12 +52,14 @@ def build_document_context(
     document_number: str,
     document_date: str | date | datetime,
     lines: list[DocumentLineInput] | None = None,
+    seller: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     prepared_lines = [_line_to_context(line) for line in (lines or [])]
     total_amount = sum(float(line.qty or 0) * float(line.price or 0) for line in (lines or []))
 
     return {
         "client": _client_to_context(client),
+        **({"seller": _client_to_context(seller)} if seller else {}),
         "document": {
             "number": str(document_number or "").strip(),
             "date": format_document_date(document_date),
@@ -683,7 +685,7 @@ def validate_invoice_source(content,payload):
     return _verify_invoice_lines(canonical,payload)
 
 
-def generate_invoice_specification(*,template_path,output_path,number,document_date,contract,invoice):
+def generate_invoice_specification(*,template_path,output_path,number,document_date,contract,invoice,seller=None):
     """Fill only named source slots, cloning the source row; preserve all other ZIP members."""
     from copy import deepcopy
     from decimal import Decimal
@@ -702,6 +704,8 @@ def generate_invoice_specification(*,template_path,output_path,number,document_d
     fill(body[0],'СПЕЦИФИКАЦИЯ № '+str(number))
     fill(body[1],f"к Договору № {contract['number']} от {format_document_date(contract['date'])} г.")
     fill(body[2].findall('w:tr/w:tc',_WORD_NS)[1],format_document_date(document_date)+' г.')
+    if seller:
+        fill(body[4], "Продавец: " + seller["document_name"])
     buyer_texts=body[5].xpath('.//w:t',namespaces=_WORD_NS)
     buyer_texts[-1].text=legal['document_name'] or legal['full_name']
     table=body[7];source_row=table.findall('w:tr',_WORD_NS)[1];table.remove(source_row)
@@ -713,6 +717,12 @@ def generate_invoice_specification(*,template_path,output_path,number,document_d
     for row,value in zip(body[9].findall('w:tr',_WORD_NS),[invoice['total'],invoice['vat'],invoice['total']]):fill(row.findall('w:tc',_WORD_NS)[1],money(value))
     fill(body[10],'Всего к оплате прописью: '+invoice['amount_in_words'])
     signature=body[17].findall('w:tr',_WORD_NS)
+    if seller:
+        fill(signature[1].findall('w:tc',_WORD_NS)[0], seller["document_name"])
+        fill(signature[2].findall('w:tc',_WORD_NS)[0], seller.get("signer_position") or "")
+        seller_cell = signature[3].findall('w:tc',_WORD_NS)[0]
+        short_name = seller.get("signer_short_name") or format_person_short_name(seller.get("signer_name", ""))
+        fill(seller_cell.find("w:p", _WORD_NS), f"______________ / {short_name} /")
     fill(signature[1].findall('w:tc',_WORD_NS)[1],legal['document_name'] or legal['full_name'])
     fill(signature[2].findall('w:tc',_WORD_NS)[1],legal['signer_position'])
     cell=signature[3].findall('w:tc',_WORD_NS)[1]

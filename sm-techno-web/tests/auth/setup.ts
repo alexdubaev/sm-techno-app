@@ -4,6 +4,7 @@ import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 
 import { invalidateApiCache } from "@/lib/api";
+import { setActiveCompanyId } from "@/lib/company-context";
 import { server } from "./server";
 
 vi.mock("next/image", () => ({
@@ -23,6 +24,9 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  setActiveCompanyId(null);
   invalidateApiCache();
 });
 

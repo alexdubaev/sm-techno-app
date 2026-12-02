@@ -4,8 +4,11 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, test } from 'vitest';
 
+import { CompanySwitcher } from '@/components/settings/company-switcher';
+import { useSettingsDirtyState } from '@/components/settings/users/use-settings-dirty-state';
 import { AuthProvider, useAuth } from '@/components/auth-provider';
-import { fetchOrders } from '@/lib/api';
+import { fetchOrderDetails, fetchOrders } from '@/lib/api';
+import { LEGACY_COMPANY_ID } from '@/lib/company-context';
 import {
   AUTH_SESSION_STORAGE_KEY,
   loadAuthSessionFromStorage,
@@ -90,6 +93,104 @@ function Identity({ onActionDone }: { onActionDone?: () => void } = {}) {
 }
 
 describe('AuthProvider', () => {
+  function seedCompanyAccess() {
+    const operator = account(7, 'operator');
+    const tenantId = 'c'.repeat(32);
+    window.sessionStorage.setItem('sm-techno-active-company:7', tenantId);
+    saveAuthSessionToStorage(session('test-company-session', operator));
+    const orderScopes: { header: string | null; query: string | null }[] = [];
+    server.use(
+      http.get('/api/auth/me', () => HttpResponse.json({ user: operator })),
+      http.get('/api/companies', () => HttpResponse.json({
+        isOwner: false,
+        items: [
+          { id: LEGACY_COMPANY_ID, name: 'СМ ТЕХНО', role: 'manager', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } },
+          { id: tenantId, name: 'SIRNICE', role: 'admin', isLegacy: false, timezone: 'Europe/Moscow', capabilities: { onec: false } },
+        ],
+      })),
+      http.get('/api/orders', ({ request }) => {
+        orderScopes.push({
+          header: request.headers.get('x-company-id'),
+          query: new URL(request.url).searchParams.get('companyId'),
+        });
+        return HttpResponse.json({ detail: 'Forbidden' }, { status: 403 });
+      }),
+    );
+    return { tenantId, orderScopes };
+  }
+
+  test.each(['/orders/1', '/orders/%31', '/commercial-offers/1', '/crm?documents=1', '/documents?clientId=1', '/manager?managerId=1'])(
+    'legacy detail %s uses legacy even after SIRNICE was selected',
+    async (href) => {
+      const { orderScopes } = seedCompanyAccess();
+      window.history.replaceState(null, '', href);
+      render(<AuthProvider><Identity /></AuthProvider>);
+      expect(await screen.findByText('operator:user')).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: 'Запросить заказы' }));
+      expect(await screen.findByText('Доступ запрещён без завершения сессии')).toBeVisible();
+      expect(orderScopes).toEqual([{ header: LEGACY_COMPANY_ID, query: null }]);
+    },
+  );
+
+  test.each(['/orders', '/commercial-offers/new', '/orders/1?companyId=EXPLICIT'])(
+    '%s can use the remembered or explicit SIRNICE context without a business query selector',
+    async (href) => {
+      const { tenantId, orderScopes } = seedCompanyAccess();
+      window.history.replaceState(null, '', href.replace('EXPLICIT', tenantId));
+      if (href.includes('EXPLICIT')) window.sessionStorage.setItem('sm-techno-active-company:7', LEGACY_COMPANY_ID);
+      render(<AuthProvider><Identity /></AuthProvider>);
+      expect(await screen.findByText('operator:admin')).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: 'Запросить заказы' }));
+      expect(await screen.findByText('Доступ запрещён без завершения сессии')).toBeVisible();
+      expect(orderScopes).toEqual([{ header: tenantId, query: null }]);
+      expect(loadAuthSessionFromStorage()?.user.role).toBe('user');
+    },
+  );
+
+  test.each([false, true])('colliding order IDs resolve by the link selector (explicit: %s)', async (explicit) => {
+    const { tenantId } = seedCompanyAccess();
+    const context = explicit ? tenantId : LEGACY_COMPANY_ID;
+    window.history.replaceState(null, '', explicit ? `/orders/1?companyId=${tenantId}` : '/orders/1');
+    server.use(http.get('/api/orders/1', ({ request }) => {
+      const companyId = request.headers.get('x-company-id');
+      if (companyId !== tenantId && companyId !== LEGACY_COMPANY_ID) return HttpResponse.json({}, { status: 403 });
+      return HttpResponse.json({ order: { id: 1, comment: companyId === tenantId ? 'Заказ SIRNICE' : 'Заказ СМ ТЕХНО' }, lines: [] });
+    }));
+    function OrderDetails() {
+      const { companyId } = useAuth();
+      const [result, setResult] = useState('');
+      return (
+        <div>
+          <span>{companyId}</span>
+          <button onClick={() => void fetchOrderDetails(1).then(({ order }) => setResult(order.comment))}>Прочитать заказ</button>
+          <output>{result}</output>
+        </div>
+      );
+    }
+    render(<AuthProvider><OrderDetails /></AuthProvider>);
+    expect(await screen.findByText(context)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Прочитать заказ' }));
+    expect(await screen.findByText(explicit ? 'Заказ SIRNICE' : 'Заказ СМ ТЕХНО')).toBeVisible();
+  });
+
+  test('canceling a switch with unsaved edits keeps the tab and its requests in the original company', async () => {
+    const { tenantId, orderScopes } = seedCompanyAccess();
+    function UnsavedEditor() {
+      const guard = useSettingsDirtyState(true);
+      return <><CompanySwitcher /><Identity />{guard.confirming && <button onClick={guard.cancel}>Отменить переход</button>}</>;
+    }
+    render(<AuthProvider><UnsavedEditor /></AuthProvider>);
+    const switcher = await screen.findByRole('combobox', { name: 'Компания' });
+    await userEvent.selectOptions(switcher, LEGACY_COMPANY_ID);
+    await userEvent.click(await screen.findByRole('button', { name: 'Отменить переход' }));
+    expect(switcher).toHaveValue(tenantId);
+    expect(window.sessionStorage.getItem('sm-techno-active-company:7')).toBe(tenantId);
+    expect(window.location.pathname).toBe('/');
+    await userEvent.click(screen.getByRole('button', { name: 'Запросить заказы' }));
+    expect(await screen.findByText('Доступ запрещён без завершения сессии')).toBeVisible();
+    expect(orderScopes).toEqual([{ header: tenantId, query: null }]);
+  });
+
   test('renders a compact login without marketing copy', async () => {
     render(
       <AuthProvider>

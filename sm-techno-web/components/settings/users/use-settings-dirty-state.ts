@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { COMPANY_SWITCH_REQUEST } from '@/lib/company-context';
 
 /** The callback boundary lets the route supply navigation without importing a router here. */
 export function useSettingsDirtyState(dirty: boolean) {
@@ -100,11 +101,22 @@ export function useSettingsDirtyState(dirty: boolean) {
         window.location.assign(target.href);
       });
     };
+    const onCompanySwitch = (raw: Event) => {
+      if (raw.defaultPrevented) return;
+      const event = raw as CustomEvent<() => void>;
+      event.preventDefault();
+      request(() => {
+        allowUnload = true;
+        event.detail();
+      });
+    };
+    window.addEventListener(COMPANY_SWITCH_REQUEST, onCompanySwitch);
     window.addEventListener('beforeunload', beforeUnload);
     document.addEventListener('click', onLink, true);
     if (navigation) navigation.addEventListener('navigate', onNavigate);
     else window.addEventListener('popstate', onPopState, true);
     return () => {
+      window.removeEventListener(COMPANY_SWITCH_REQUEST, onCompanySwitch);
       window.removeEventListener('beforeunload', beforeUnload);
       document.removeEventListener('click', onLink, true);
       navigation?.removeEventListener('navigate', onNavigate);

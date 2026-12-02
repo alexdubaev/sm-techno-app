@@ -1,0 +1,12 @@
+# Память проекта для следующих задач
+- Проектные правила и базовые команды описаны в `AGENTS.md`, frontend-особенности — в `sm-techno-web/AGENTS.md`.
+- Границы компании и маршрутизация описаны в `stock_sync_web/company_context.py`, `stock_sync_api.py`, `sm-techno-web/lib/company-context.ts`.
+- При общем входе активную компанию выбирает `useAuth()`, а контекст внутренних ссылок добавляет `withCompanyContext()`.
+- Идентификатор существующего владельца задаётся конфигурацией `SM_TECHNO_OWNER_USER_ID`.
+- Решения по границе компании и истории см. в `docs/adr/0005-company-database-boundary.md`, `docs/adr/0006-assignment-and-payment-history.md`, `docs/adr/0007-call-activity-reporting.md`.
+- Для сценария компаний проверять `python -m pytest tests/auth/test_company_crm_pipeline.py -q --strict-markers`.
+- Frontend-проверки включают `npm ci --offline`, `npm run test:settings` (107), `npm run test:auth` (291), `npm run lint:ci`, `npx tsc --noEmit --incremental false` и `npm run build`.
+- Backend-проверка авторизации выполняется командой `python -m pytest tests/auth -q --strict-markers` (174).
+- E2E запускать только штатным `npm run test:auth:e2e` с allowlist окружения.
+- Локальная приёмка использует FastAPI TestClient, Next dev, временные БД и каталоги файлов с синтетическим Fernet-ключом.
+- `.autopilot/PROGRESS.md` связывает описание задачи с результатами приёмки. Ветка `codex/<slug>` и Git фиксируют проверенный SHA.

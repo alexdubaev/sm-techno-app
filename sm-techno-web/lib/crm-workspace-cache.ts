@@ -1,3 +1,4 @@
+import { getActiveCompanyId, LEGACY_COMPANY_ID } from "@/lib/company-context";
 import type { CrmTab, CrmWorkspaceClient } from "@/lib/types";
 
 type CrmWorkspaceTab = "primary" | number;
@@ -15,10 +16,14 @@ function cacheKey(ownerId: number, tab: CrmWorkspaceTab) {
 }
 
 export function readCrmWorkspaceCache(ownerId: number, tab: CrmWorkspaceTab): CrmWorkspaceCacheEntry | null {
+  const companyId = getActiveCompanyId();
+  if (companyId && companyId !== LEGACY_COMPANY_ID) return null;
   return workspaceCache.get(cacheKey(ownerId, tab)) ?? null;
 }
 
 export function saveCrmWorkspaceCache(ownerId: number, tab: CrmWorkspaceTab, entry: CrmWorkspaceCacheEntry) {
+  const companyId = getActiveCompanyId();
+  if (companyId && companyId !== LEGACY_COMPANY_ID) return;
   workspaceCache.set(cacheKey(ownerId, tab), entry);
 }
 

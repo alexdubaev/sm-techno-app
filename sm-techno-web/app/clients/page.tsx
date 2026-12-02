@@ -2,6 +2,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode, type SVGProps } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -238,7 +239,7 @@ export default function ClientsPage() {
 
         {error ? <Alert tone="error">{error}</Alert> : null}
         {notice ? <Alert tone="success">{notice}</Alert> : null}
-        {documentClientId ? <Link className="text-sm font-semibold underline" href={`/crm?documents=${documentClientId}`}>Открыть документы клиента</Link> : null}
+        {documentClientId ? <Link className="text-sm font-semibold underline" href={withCompanyNavigation(`/crm?documents=${documentClientId}`)}>Открыть документы клиента</Link> : null}
         <DocumentExtractionPanel purpose="requisites" onConfirmed={(job) => {
           if(job.kind!=='requisites') return;
           setReviewedSource(job);setForm(populateClientForm(createEmptyForm(),job.result?.payload ?? {}));
@@ -564,7 +565,7 @@ export default function ClientsPage() {
                           <div className="line-clamp-2 text-[11px] font-semibold leading-[15px]">
                             {formatClientDisplayName(client)}
                           </div>
-                          {(client.crmClientId || client.source === "local") ? <Link href={`/crm?documents=${localClientId}`} className="mt-1 inline-block text-[11px] underline">Документы клиента</Link> : null}
+                          {(client.crmClientId || client.source === "local") ? <Link href={withCompanyNavigation(`/crm?documents=${localClientId}`)} className="mt-1 inline-block text-[11px] underline">Документы клиента</Link> : null}
                           {client.fullName && client.fullName !== client.documentName ? (
                             <div className="mt-0.5 line-clamp-1 text-[9px] text-[var(--text-secondary)]">
                               {client.fullName}

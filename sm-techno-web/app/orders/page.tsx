@@ -2,6 +2,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
+import { withCompanyNavigation } from '@/lib/company-context';
 import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -148,7 +149,7 @@ export default function OrdersPage() {
                         >
                           <td className="px-3 py-1.5 font-semibold tabular-nums">
                             <Link
-                              href={`/orders/${order.id}`}
+                              href={withCompanyNavigation(`/orders/${order.id}`)}
                               className="transition-colors hover:text-[var(--brand-dark)]"
                             >
                               {order.localNumber}
@@ -162,7 +163,7 @@ export default function OrdersPage() {
                               {sanitizeMetaValue(order.counterpartyName)}
                             </div>
                             {order.crmClientId ? (
-                              <Link href={`/crm?documents=${order.crmClientId}`} className="text-[11px] underline">
+                              <Link href={withCompanyNavigation(`/crm?documents=${order.crmClientId}`)} className="text-[11px] underline">
                                 Документы клиента
                               </Link>
                             ) : null}
@@ -196,7 +197,7 @@ export default function OrdersPage() {
                           </td>
                           <td className="px-3 py-1.5 text-center">
                             <Link
-                              href={`/orders/${order.id}`}
+                              href={withCompanyNavigation(`/orders/${order.id}`)}
                               className="app-action-button app-action-button--xs app-action-button--secondary"
                             >
                               Открыть

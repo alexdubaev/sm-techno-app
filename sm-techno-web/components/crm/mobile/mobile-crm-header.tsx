@@ -27,6 +27,7 @@ type ActiveTab = 'primary' | number;
 type MobileCrmHeaderProps = {
   activeTab: ActiveTab;
   archiveMode: boolean;
+  usesAllocation?: boolean;
   canEditWorkspace: boolean;
   isAdmin: boolean;
   isExporting: boolean;
@@ -57,6 +58,7 @@ type MobileCrmHeaderProps = {
 export function MobileCrmHeader({
   activeTab,
   archiveMode,
+  usesAllocation = false,
   canEditWorkspace,
   isAdmin,
   isExporting,
@@ -118,8 +120,8 @@ export function MobileCrmHeader({
                 disabled={isRefreshing}
                 aria-label={
                   isRefreshing
-                    ? 'CRM обновляется из 1С'
-                    : 'Обновить CRM из 1С'
+                    ? 'CRM обновляется'
+                    : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'
                 }
                 className="app-icon-button size-11 rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
               >
@@ -129,7 +131,7 @@ export function MobileCrmHeader({
                 />
               </button>
             ) : null}
-            {canEditWorkspace ? (
+            {canEditWorkspace && !usesAllocation ? (
               <button data-app-action="primary"
                 type="button"
                 onClick={onAddClient}
@@ -168,7 +170,7 @@ export function MobileCrmHeader({
 
                 {!archiveMode ? (
                   <div className="mt-3 grid gap-3 border-t border-[var(--border-color)] pt-3">
-                  <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
+                  {!usesAllocation ? <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>Синхронизация</span>
                     <select
                       value={syncFilter}
@@ -192,7 +194,7 @@ export function MobileCrmHeader({
                       <option value="conflict">Конфликт</option>
                       <option value="sync_error">С ошибкой</option>
                     </select>
-                  </label>
+                  </label> : null}
                   {canEditWorkspace ? (
                     <div>
                       <button
@@ -241,7 +243,7 @@ export function MobileCrmHeader({
                   </div>
                 ) : null}
 
-                {canEditWorkspace ? (
+                {canEditWorkspace && !usesAllocation ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
                     <button data-app-action="primary"
                       type="button"

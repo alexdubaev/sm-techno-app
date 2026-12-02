@@ -95,6 +95,15 @@ class BankAssignmentRepository:
                       dependencies=dict(clients=[{key: row[key] for key in
                           ('id', 'inn', 'kpp', 'is_inactive', 'crm_archived_at')} for row in identities],
                           intervals=intervals, versions=versions))
+        transitions = [dict(row) for row in conn.execute(f'''SELECT a.* FROM crm_client_allocations a
+            JOIN crm_client_allocations prior ON prior.client_id=a.client_id AND prior.ended_at=a.assigned_at
+            WHERE a.client_id IN ({placeholders}) AND a.business_date=?
+            ORDER BY a.client_id,a.id''', (*ids, on_date))]
+        if transitions:
+            result['dependencies']['allocationTransitions'] = transitions
+            result['explanation'] = ('В день оплаты изменился ответственный. '
+                                     'Проверьте поступление в общих продажах и выберите менеджера вручную.')
+            return result
         effective = [row for row in intervals if row['start_date'] <= on_date and
                      (row['end_date'] is None or row['end_date'] > on_date)]
         if not effective:
@@ -122,6 +131,20 @@ class BankAssignmentRepository:
                                  'закрепление сохранено в другой карточке этого клиента.')
         return result
 
+    def resolve_operation_assignment(self, conn, client_id, on_date, operation_id):
+        attribution = self.resolve_payment_assignment(conn, client_id, on_date)
+        if not self.db.crm_allocation_enabled:
+            return attribution
+        decision = conn.execute('SELECT manual_json FROM bank_decisions WHERE operation_id=?', (operation_id,)).fetchone()
+        manual = json.loads(decision['manual_json']) if decision else {}
+        manager_id = manual.get('adjudicatedManagerId')
+        if manager_id and manual.get('clientId') == client_id:
+            selected = conn.execute('''SELECT m.id AS manager_id,m.display_name AS manager_name,
+                m.user_id,u.is_active AS manager_active FROM manager_accounts m
+                JOIN users u ON u.id=m.user_id WHERE m.id=?''', (manager_id,)).fetchone()
+            attribution['assignment'] = dict(selected) if selected else None
+        return attribution
+
     @staticmethod
     def _intervals(conn, client_id):
         return [dict(r) for r in conn.execute('''SELECT a.*,m.display_name AS manager_name
@@ -140,6 +163,8 @@ class BankAssignmentRepository:
 
     def set_assignment(self, actor, client_id, manager_id, start_date, reason, version, *, refresh_pending=None):
         self._admin(actor)
+        if self.db.crm_allocation_enabled:
+            raise ManagerConflict('Измените ответственного в общей базе CRM.')
         with self.db.transaction(immediate=True) as conn:
             return self._set_assignment_in_transaction(conn, actor, client_id, manager_id, start_date, reason,
                                                        version, refresh_pending=refresh_pending)

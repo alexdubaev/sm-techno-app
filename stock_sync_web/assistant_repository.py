@@ -413,13 +413,17 @@ class AssistantRepository:
             conn.execute("INSERT INTO document_assistant_operations(operation_key,actor_user_id,job_id,action,status,result_type,result_id,created_at,updated_at) VALUES(?,?,?,'review','completed','job',?,?,?)",(operation_key,actor_user_id,job_id,job_id,now,now))
         return self.get_job(job_id)
 
-    def preview_document_candidates(self, inn, kpp):
+    def preview_document_candidates(self, inn, kpp, *, actor_id=None):
         with self.db.connect() as conn:
-            rows=conn.execute("""SELECT c.id,c.document_name,c.full_name,c.name,
+            scope, params = "1=1", ()
+            if actor_id is not None:
+                from stock_sync_web.crm_allocation import CrmAllocationRepository
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id")
+            rows=conn.execute(f"""SELECT c.id,c.document_name,c.full_name,c.name,
                 COALESCE(NULLIF(c.inn,''),p.inn,'') AS inn,COALESCE(NULLIF(c.kpp,''),p.kpp,'') AS kpp
                 FROM crm_clients c LEFT JOIN counterparties p ON p.id=c.linked_counterparty_id
                 WHERE c.crm_archived_at IS NULL AND COALESCE(NULLIF(c.inn,''),p.inn,'')=?
-                AND (?='' OR COALESCE(NULLIF(c.kpp,''),p.kpp,'')=?) ORDER BY c.id""",(inn,kpp,kpp)).fetchall()
+                AND (?='' OR COALESCE(NULLIF(c.kpp,''),p.kpp,'')=?) AND ({scope}) ORDER BY c.id""",(inn,kpp,kpp,*params)).fetchall()
             candidates=[]
             for row in rows:
                 docs=conn.execute("""SELECT d.id,d.number,s.contract_version_asset_id FROM documents d

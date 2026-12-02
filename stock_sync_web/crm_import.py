@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 
 
 CLIENT_FIELDS = {
-    "Компания": "document_name", "ИНН": "inn", "КПП": "kpp", "Город": "city",
+    "Компания": "document_name", "ИНН": "inn", "КПП": "kpp", "Город": "city", "Регион": "region",
     "Сайт": "website", "Основной контакт": "contact_person", "Телефон": "phone",
     "Почта": "email", "Telegram": "telegram", "MAX": "max_link", "Комментарий": "notes",
 }
@@ -52,6 +52,7 @@ class WorkbookRows:
     clients: list[dict[str, Any]]
     contacts: list[dict[str, Any]]
     errors: list[dict[str, Any]]
+    columns: dict[str, list[str]]
 
 
 class ImportValidationError(ValueError):
@@ -71,6 +72,7 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
         raise ValueError("Загрузите корректную книгу XLSX CRM.") from exc
     errors: list[dict[str, Any]] = []
     result: dict[str, list[dict[str, Any]]] = {}
+    columns: dict[str, list[str]] = {}
     try:
         if "Клиенты" not in book.sheetnames:
             raise ValueError("В книге отсутствует лист «Клиенты».")
@@ -83,6 +85,7 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
                 raise ValueError("В книге слишком много строк или колонок.")
             iterator = sheet.iter_rows()
             header = [text(cell.value) for cell in next(iterator, ())]
+            columns[name] = header
             required = "Компания" if name == "Клиенты" else "Контактное лицо"
             if required not in header or len([h for h in header if h]) != len(set(h for h in header if h)):
                 raise ValueError(f"Проверьте заголовки листа «{name}».")
@@ -101,7 +104,7 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
         raise ValueError("Загрузите корректную книгу XLSX CRM.") from exc
     finally:
         book.close()
-    return WorkbookRows(result["Клиенты"], result["Контакты"], errors)
+    return WorkbookRows(result["Клиенты"], result["Контакты"], errors, columns)
 
 
 def _same_channel(left: dict[str, Any], right: dict[str, Any]) -> bool:
@@ -112,17 +115,24 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
                     new_tab_name: str | None, include_existing_clients: bool,
                     clients: list[dict[str, Any]], contacts: list[dict[str, Any]],
                     assignments: list[dict[str, Any]], colors: frozenset[str],
-                    archived_clients: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                    archived_clients: list[dict[str, Any]] | None = None, company_queue: bool = False) -> dict[str, Any]:
     preview = dict(ownerId=owner_id, target=dict(tabId=target_tab_id, newTabName=new_tab_name),
                    clientsToCreate=0, clientsToUpdate=0, unchangedClients=0, clientsToAssign=0,
                    contactsToCreate=0, contactsToUpdate=0, duplicateConflicts=0,
                    skippedOneCLinked=0, skippedArchived=0, errors=list(book.errors))
+    if company_queue:
+        recognized = {"Клиенты": CLIENT_FIELDS, "Контакты": CONTACT_FIELDS | {"Компания": "client", "Основной контакт": "is_primary"}}
+        preview["columns"] = [
+            dict(sheet=sheet, source=header, recognized=header in recognized[sheet])
+            for sheet, headers in book.columns.items()
+            for header in headers if header and not header.startswith("__")
+        ]
     client_actions: list[dict[str, Any]] = []
     contact_actions: list[dict[str, Any]] = []
-    accessible = [c for c in clients if c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id]
+    accessible = [c for c in clients if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id]
     archived_accessible = [
         c for c in (archived_clients or [])
-        if c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id
+        if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id
     ]
     staged = list(accessible)
     resolved: dict[int, dict[str, Any]] = {}
@@ -153,10 +163,16 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
                 if normalized(client.get("document_name")) == normalized(values["document_name"])
                 and _same_channel(values, client)
             ]
+        if not matches and company_queue and not values.get("inn") and values.get("document_name") and not (phone(values.get("phone")) or normalized(values.get("email"))):
+            matches = [
+                client for client in candidates
+                if not client.get("inn") and normalized(client.get("document_name")) == normalized(values["document_name"])
+                and all(normalized(client.get(key)) == normalized(values.get(key)) for key in ("city", "region"))
+            ]
         return matches
 
     for row in book.clients:
-        values = {field: row[header] for header, field in CLIENT_FIELDS.items() if row.get(header)}
+        values = {field: row[header] for header, field in CLIENT_FIELDS.items() if row.get(header) and (company_queue or field != "region")}
         raw_id = row.get("__crm_client_id")
         client_id = positive_id(raw_id)
         if raw_id and not client_id:
@@ -213,7 +229,8 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
             error("Клиенты", row, "ambiguous_client", "Найдено несколько клиентов с такими реквизитами.")
             continue
         existing = matches[0] if matches else None
-        if not existing and not (values.get("inn") or (values.get("document_name") and (phone(values.get("phone")) or normalized(values.get("email"))))):
+        has_queue_name = company_queue and bool(values.get("document_name"))
+        if not existing and not has_queue_name and not (values.get("inn") or (values.get("document_name") and (phone(values.get("phone")) or normalized(values.get("email"))))):
             error("Клиенты", row, "insufficient_identity", "Укажите ИНН либо компанию и телефон или почту.")
             continue
         key = existing["id"] if existing else -row["_row"]
@@ -227,7 +244,7 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
         changes = {field: value for field, value in values.items() if not existing or text(existing.get(field)) != value}
         skipped = bool(existing and existing.get("linked_counterparty_id") is not None)
         assignment = next((a for a in assignments if a["crm_client_id"] == key), None)
-        assign = not existing or include_existing_clients
+        assign = not company_queue and (not existing or include_existing_clients)
         if not skipped and assign and assignment and assignment.get("archived_at"):
             error("Клиенты", row, "archived_assignment", "Архивное назначение сначала должен восстановить администратор.")
         action = dict(key=key, existing=existing, values=values, changes=changes, skipped=skipped,
@@ -286,11 +303,11 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
             error("Контакты", row, "invalid_contact_id", "Некорректный идентификатор контакта.")
             continue
         matches = [c for c in contacts if c["id"] == contact_id] if contact_id else []
-        if matches and (matches[0]["crm_client_id"] != key or matches[0]["owner_user_id"] != owner_id):
+        if matches and (matches[0]["crm_client_id"] != key or (not company_queue and matches[0]["owner_user_id"] != owner_id)):
             error("Контакты", row, "inaccessible_contact", "Контакт не принадлежит выбранному клиенту и владельцу.")
             continue
         if not matches:
-            matches = [c for c in staged_contacts if c["crm_client_id"] == key and c["owner_user_id"] == owner_id and normalized(c.get("name")) == normalized(values.get("name")) and _same_channel(values, c)]
+            matches = [c for c in staged_contacts if c["crm_client_id"] == key and (company_queue or c["owner_user_id"] == owner_id) and normalized(c.get("name")) == normalized(values.get("name")) and _same_channel(values, c)]
         if len(matches) > 1:
             error("Контакты", row, "ambiguous_contact", "Найдено несколько одинаковых контактов.")
             continue

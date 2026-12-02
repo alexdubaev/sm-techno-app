@@ -19,7 +19,7 @@ type PanelProps = {
   onActiveJobChange?: (job: DocumentAssistantJob | null) => void;
   clientId?: number;
   onConfirmed?: (job: DocumentAssistantJob) => void;
-  purpose?: "requisites" | "invoice";
+  purpose?: "requisites" | "invoice" | "articles";
   restoredJob?: DocumentAssistantJob | null;
   /** Start upload and recognition right after a file is chosen or dropped. */
   autoStart?: boolean;
@@ -31,7 +31,7 @@ type PanelProps = {
   autoSelectLatest?: boolean;
 };
 
-const confirmedActionLabels: Partial<Record<DocumentAssistantKind,string>>={requisites:'Использовать проверенные реквизиты',invoice:'Использовать проверенный счёт',articles:'Сформировать КП по проверенным артикулам'};
+const confirmedActionLabels: Partial<Record<DocumentAssistantKind,string>>={requisites:'Использовать проверенные реквизиты',invoice:'Использовать проверенный счёт',articles:'Подобрать позиции по каталогу'};
 const statusTone: Record<DocumentAssistantJob['status'],string>={queued:'text-[var(--text-primary)]',running:'text-[var(--text-primary)]',review:'text-[#7a4a05]',failed:'text-[#912018]',confirmed:'text-[#14532d]'};
 
 const jobKey=(item: DocumentAssistantJob) => `${item.id}:${item.version}:${item.status}`;
@@ -130,7 +130,7 @@ export function DocumentExtractionPanel({clientId,onConfirmed,purpose,restoredJo
   const compact=Boolean(job) && !busy && !dragging;
   const jobFileName=job ? fileNames[job.id] : undefined;
   const confirmedActionLabel=job ? confirmedActionLabels[job.kind] : undefined;
-  const title=purpose==='invoice' ? 'Счёт для спецификации' : purpose==='requisites' ? 'Реквизиты клиента' : 'Распознать документ клиента';
+  const title=purpose==='invoice' ? 'Счёт для спецификации' : purpose==='requisites' ? 'Реквизиты клиента' : purpose==='articles' ? 'Распознать заявку клиента' : 'Распознать документ клиента';
   return <section aria-label="Распознавание документов" className={card}>
     <div><h3 className={cardTitle} {...(stepAnchor ? {tabIndex:-1,'data-step-anchor':stepAnchor} : {})}>{title}</h3><p className="mt-1 text-sm text-[var(--text-secondary)]">{autoStart ? 'Выберите или перетащите файл — распознавание начнётся сразу. Затем проверьте поля.' : 'Загрузите документ или фото. Проверьте результат и исправьте поля перед использованием.'}</p></div>
     <form role="presentation" className="grid min-w-0 gap-3"

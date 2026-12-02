@@ -14,6 +14,7 @@ from typing import Any
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.database import WebDatabase
+from stock_sync_web.crm_allocation import CrmAllocationRepository
 from stock_sync_web.crm_import import ImportValidationError, plan_crm_import, read_crm_workbook
 
 
@@ -52,13 +53,15 @@ class CrmRepository:
                            target_tab_id: int | None, new_tab_name: str | None,
                            include_existing_clients: bool) -> dict[str, Any]:
         name = (new_tab_name or "").strip() or None
-        if (target_tab_id is not None) == (name is not None):
+        if self.db.crm_allocation_enabled:
+            target_tab_id, name = None, None
+        elif (target_tab_id is not None) == (name is not None):
             raise ValueError("Выберите одну целевую вкладку или укажите название новой.")
         if target_tab_id is not None:
             tab = conn.execute("SELECT * FROM crm_tabs WHERE id = ? AND owner_user_id = ?", (target_tab_id, owner_id)).fetchone()
             if not tab or tab["system_kind"] not in {"work", "custom"} or tab["name"].strip().casefold() == "клиенты 1с":
                 raise ValueError("Выберите личную рабочую вкладку выбранного владельца.")
-        else:
+        elif not self.db.crm_allocation_enabled:
             name = self._validate_custom_tab_name(name)
             existing_names = conn.execute("SELECT name FROM crm_tabs WHERE owner_user_id = ?", (owner_id,)).fetchall()
             if any(row["name"].casefold() == name.casefold() for row in existing_names):
@@ -69,9 +72,10 @@ class CrmRepository:
             include_existing_clients=include_existing_clients,
             clients=[row for row in client_rows if row.get("crm_archived_at") is None],
             archived_clients=[row for row in client_rows if row.get("crm_archived_at") is not None],
-            contacts=[dict(row) for row in conn.execute("SELECT * FROM crm_contacts WHERE owner_user_id = ?", (owner_id,))],
-            assignments=[dict(row) for row in conn.execute("SELECT * FROM crm_assignments WHERE owner_user_id = ?", (owner_id,))],
-            colors=CRM_COLOR_KEYS,
+            contacts=[dict(row) for row in conn.execute(
+                "SELECT * FROM crm_contacts WHERE owner_user_id = ? OR ?", (owner_id, self.db.crm_allocation_enabled))],
+            assignments=[] if self.db.crm_allocation_enabled else [dict(row) for row in conn.execute("SELECT * FROM crm_assignments WHERE owner_user_id = ?", (owner_id,))],
+            colors=CRM_COLOR_KEYS, company_queue=self.db.crm_allocation_enabled,
         )
 
     def preview_excel_import_for_actor(self, *, actor_id: int, owner_id: int, content: bytes,
@@ -81,10 +85,19 @@ class CrmRepository:
         book = read_crm_workbook(content)
         conn = self.db.connect()
         try:
-            return self._excel_import_plan(conn, book, owner_id=owner_id, target_tab_id=target_tab_id,
+            if self.db.crm_allocation_enabled:
+                CrmAllocationRepository._require_admin(conn, actor_id)
+            preview = self._excel_import_plan(conn, book, owner_id=owner_id, target_tab_id=target_tab_id,
                                            new_tab_name=new_tab_name, include_existing_clients=include_existing_clients)["preview"]
+            return self._import_result(preview)
         finally:
             conn.close()
+
+    def _import_result(self, preview):
+        if self.db.crm_allocation_enabled:
+            preview["target"] = dict(tabId=None, newTabName=None, queue=True)
+            preview["clientsToAssign"] = 0
+        return preview
 
     def import_excel_for_actor(self, *, actor_id: int, owner_id: int, content: bytes,
                                target_tab_id: int | None = None, new_tab_name: str | None = None,
@@ -97,12 +110,14 @@ class CrmRepository:
             # Reserve the writer before reading matching candidates so another
             # import cannot create duplicates between this plan and its writes.
             conn.execute("BEGIN IMMEDIATE")
+            if self.db.crm_allocation_enabled:
+                CrmAllocationRepository._require_admin(conn, actor_id)
             plan = self._excel_import_plan(conn, book, owner_id=owner_id, target_tab_id=target_tab_id,
                                           new_tab_name=new_tab_name, include_existing_clients=include_existing_clients)
-            preview = plan["preview"]
+            preview = self._import_result(plan["preview"])
             if preview["errors"] or preview["duplicateConflicts"]:
                 raise ImportValidationError(preview)
-            if target_tab_id is None:
+            if target_tab_id is None and not self.db.crm_allocation_enabled:
                 order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM crm_tabs WHERE owner_user_id = ?", (owner_id,)).fetchone()[0]
                 cursor = conn.execute("INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at) VALUES (?, ?, 'custom', ?, ?, ?)", (owner_id, preview["target"]["newTabName"], order, now, now))
                 target_tab_id = int(cursor.lastrowid)
@@ -127,6 +142,8 @@ class CrmRepository:
                     assignments_sql = ", ".join(f"{field} = ?" for field in changes)
                     conn.execute(f"UPDATE crm_clients SET {assignments_sql}, updated_at = ? WHERE id = ?", (*changes.values(), now, client_id))
                 ids[action["key"]] = client_id
+                if self.db.crm_allocation_enabled:
+                    continue
                 assignment = action["assignment"]
                 if not action["assign"]:
                     if assignment and not assignment["archived_at"] and assignment["tab_id"] == target_tab_id and action["color"]:
@@ -147,13 +164,15 @@ class CrmRepository:
                 if not changes:
                     continue
                 if changes.get("is_primary"):
-                    conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE owner_user_id = ? AND crm_client_id = ? AND is_primary = 1", (now, owner_id, client_id))
+                    conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE (owner_user_id = ? OR ?) AND crm_client_id = ? AND is_primary = 1", (now, owner_id, self.db.crm_allocation_enabled, client_id))
                 if action["existing"]:
                     assignments_sql = ", ".join(f"{field} = ?" for field in changes)
-                    conn.execute(f"UPDATE crm_contacts SET {assignments_sql}, updated_at = ? WHERE id = ? AND owner_user_id = ?", (*changes.values(), now, action["existing"]["id"], owner_id))
+                    conn.execute(f"UPDATE crm_contacts SET {assignments_sql}, updated_at = ? WHERE id = ? AND (owner_user_id = ? OR ?)", (*changes.values(), now, action["existing"]["id"], owner_id, self.db.crm_allocation_enabled))
                 else:
                     values = action["values"]
                     conn.execute("INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, phone, email, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (owner_id, client_id, values["name"], values.get("phone"), values.get("email"), values.get("is_primary", 0), now, now))
+            if self.db.crm_allocation_enabled:
+                return dict(preview, targetTab=None)
             tab = conn.execute("SELECT id, name, system_kind FROM crm_tabs WHERE id = ?", (target_tab_id,)).fetchone()
             return dict(preview, targetTab=dict(id=tab["id"], name=tab["name"], systemKind=tab["system_kind"]))
 
@@ -183,6 +202,8 @@ class CrmRepository:
         return bool(row and str(row["role"] or "") == "admin")
 
     def _require_client_access(self, conn: sqlite3.Connection, actor_id: int, client_id: int) -> sqlite3.Row:
+        if self.db.crm_allocation_enabled:
+            return CrmAllocationRepository.require_client(conn, actor_id, client_id)
         client = self._require_row(
             conn,
             "SELECT id, linked_counterparty_id, crm_owner_user_id FROM crm_clients WHERE id = ? AND crm_archived_at IS NULL",
@@ -196,10 +217,12 @@ class CrmRepository:
                 raise PermissionError("Нет доступа к личному клиенту.")
         return client
 
-    @staticmethod
-    def _validate_custom_tab_name(name: str) -> str:
+    def _validate_custom_tab_name(self, name: str) -> str:
         normalized = name.strip()
-        if not normalized or normalized.casefold() in {"в работе", "клиенты 1с"}:
+        reserved = {"в работе", "клиенты 1с"}
+        if self.db.crm_allocation_enabled:
+            reserved.add("обзвон")
+        if not normalized or normalized.casefold() in reserved:
             raise ValueError("Укажите уникальное название пользовательской вкладки.")
         return normalized
 
@@ -210,12 +233,14 @@ class CrmRepository:
                 "SELECT * FROM crm_tabs WHERE owner_user_id = ? AND system_kind = 'work'", (owner_id,)
             ).fetchone()
             if not row:
-                cursor = conn.execute(
-                    """INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at)
-                       VALUES (?, 'В работе', 'work', 0, ?, ?)""",
-                    (owner_id, now, now),
+                conn.execute(
+                    """INSERT OR IGNORE INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at)
+                       VALUES (?, ?, 'work', 0, ?, ?)""",
+                    (owner_id, "Обзвон" if self.db.crm_allocation_enabled else "В работе", now, now),
                 )
-                row = conn.execute("SELECT * FROM crm_tabs WHERE id = ?", (cursor.lastrowid,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM crm_tabs WHERE owner_user_id=? AND system_kind='work'", (owner_id,)
+                ).fetchone()
         return dict(row)
 
     def _get_work_tab(self, owner_id: int) -> dict[str, Any] | None:
@@ -245,9 +270,11 @@ class CrmRepository:
         now = utc_now()
         with self.db.transaction() as conn:
             self._require_workspace_write(actor_id, owner_id)
+            if self.db.crm_allocation_enabled:
+                CrmAllocationRepository._require_admin(conn, actor_id)
             work = conn.execute("SELECT * FROM crm_tabs WHERE owner_user_id = ? AND system_kind = 'work'", (owner_id,)).fetchone()
             if not work:
-                cursor = conn.execute("INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at) VALUES (?, 'В работе', 'work', 0, ?, ?)", (owner_id, now, now))
+                cursor = conn.execute("INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at) VALUES (?, ?, 'work', 0, ?, ?)", (owner_id, "Обзвон" if self.db.crm_allocation_enabled else "В работе", now, now))
                 work = conn.execute("SELECT * FROM crm_tabs WHERE id = ?", (cursor.lastrowid,)).fetchone()
             cursor = conn.execute("INSERT INTO crm_clients(name, legal_type, document_name, full_name, inn, kpp, city, telegram, max_link, crm_owner_user_id, sync_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?)", (document_name, values.get("legal_type") or "legal_entity", document_name, str(values.get("full_name") or document_name), values.get("inn") or None, values.get("kpp") or None, values.get("city") or None, str(values.get("telegram") or "").strip(), str(values.get("max_link") or "").strip(), owner_id, now, now))
             client_id = int(cursor.lastrowid)
@@ -401,6 +428,11 @@ class CrmRepository:
                     + " ORDER BY COALESCE(p.position, 0), crm_clients.name COLLATE NOCASE",
                     (owner_id, tab_id),
                 ).fetchall()
+            elif primary_only and self.db.crm_allocation_enabled:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id")
+                rows = conn.execute(f"""SELECT c.* FROM crm_clients c
+                    WHERE c.crm_archived_at IS NULL AND c.is_inactive=0 AND ({scope})
+                    ORDER BY c.name COLLATE NOCASE,c.id""", params).fetchall()
             elif primary_only:
                 # Imported cards are shared, but each owner's visual placement
                 # is private.  Materialize a missing owner/card preference only
@@ -434,6 +466,10 @@ class CrmRepository:
                     + " ORDER BY COALESCE(p.position, 0), crm_clients.name COLLATE NOCASE",
                     (owner_id,),
                 ).fetchall()
+            if self.db.crm_allocation_enabled and not primary_only:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id")
+                allowed = {row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
+                rows = [row for row in rows if row["id"] in allowed]
         return [dict(row) for row in rows]
 
     def list_active_work_owners_for_client_ids(self, client_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
@@ -864,7 +900,7 @@ class CrmRepository:
         now = utc_now()
         with self.db.transaction() as conn:
             if is_primary:
-                conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE owner_user_id = ? AND crm_client_id = ?", (now, owner_id, client_id))
+                conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE (owner_user_id = ? OR ?) AND crm_client_id = ?", (now, owner_id, self.db.crm_allocation_enabled, client_id))
             cursor = conn.execute("INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, position, email, phone, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (owner_id, client_id, name.strip(), position.strip() or None, email.strip() or None, phone.strip() or None, 1 if is_primary else 0, now, now))
             row = conn.execute("SELECT * FROM crm_contacts WHERE id = ?", (cursor.lastrowid,)).fetchone()
         return dict(row)
@@ -882,12 +918,12 @@ class CrmRepository:
         with self.db.transaction() as conn:
             self._require_workspace_write(actor_id, owner_id)
             self._require_personal_access(conn, actor_id, owner_id, client_id)
-            contact = conn.execute("SELECT id, position FROM crm_contacts WHERE id = ? AND owner_user_id = ? AND crm_client_id = ?", (contact_id, owner_id, client_id)).fetchone()
+            contact = conn.execute("SELECT id, position FROM crm_contacts WHERE id = ? AND (owner_user_id = ? OR ?) AND crm_client_id = ?", (contact_id, owner_id, self.db.crm_allocation_enabled, client_id)).fetchone()
             if contact is None:
                 raise ValueError("Контакт не найден.")
             stored_position = contact["position"] if position is None else position.strip() or None
             if is_primary:
-                conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE owner_user_id = ? AND crm_client_id = ? AND id != ?", (now, owner_id, client_id, contact_id))
+                conn.execute("UPDATE crm_contacts SET is_primary = 0, updated_at = ? WHERE (owner_user_id = ? OR ?) AND crm_client_id = ? AND id != ?", (now, owner_id, self.db.crm_allocation_enabled, client_id, contact_id))
             conn.execute("UPDATE crm_contacts SET name = ?, position = ?, email = ?, phone = ?, is_primary = ?, updated_at = ? WHERE id = ?", (name.strip(), stored_position, email.strip() or None, phone.strip() or None, 1 if is_primary else 0, now, contact_id))
             row = conn.execute("SELECT * FROM crm_contacts WHERE id = ?", (contact_id,)).fetchone()
         return dict(row)
@@ -896,13 +932,13 @@ class CrmRepository:
         with self.db.transaction() as conn:
             self._require_workspace_write(actor_id, owner_id)
             self._require_personal_access(conn, actor_id, owner_id, client_id)
-            cursor = conn.execute("DELETE FROM crm_contacts WHERE id = ? AND owner_user_id = ? AND crm_client_id = ?", (contact_id, owner_id, client_id))
+            cursor = conn.execute("DELETE FROM crm_contacts WHERE id = ? AND (owner_user_id = ? OR ?) AND crm_client_id = ?", (contact_id, owner_id, self.db.crm_allocation_enabled, client_id))
             if cursor.rowcount != 1:
                 raise ValueError("Контакт не найден.")
 
     def _list_contacts(self, owner_id: int, client_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
-            rows = conn.execute("SELECT * FROM crm_contacts WHERE owner_user_id = ? AND crm_client_id = ? ORDER BY is_primary DESC, id", (owner_id, client_id)).fetchall()
+            rows = conn.execute("SELECT * FROM crm_contacts WHERE (owner_user_id = ? OR ?) AND crm_client_id = ? ORDER BY is_primary DESC, id", (owner_id, self.db.crm_allocation_enabled, client_id)).fetchall()
         return [dict(row) for row in rows]
 
     def list_contacts_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> list[dict[str, Any]]:
@@ -918,9 +954,10 @@ class CrmRepository:
             return {}
         placeholders = ", ".join("?" for _ in normalized_ids)
         with self.db.connect() as conn:
+            scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "crm_contacts.crm_client_id") if self.db.crm_allocation_enabled else ("1=1", ())
             rows = conn.execute(
-                f"SELECT * FROM crm_contacts WHERE owner_user_id = ? AND crm_client_id IN ({placeholders}) ORDER BY crm_client_id, is_primary DESC, id",
-                (owner_id, *normalized_ids),
+                f"SELECT * FROM crm_contacts WHERE (owner_user_id = ? OR ?) AND crm_client_id IN ({placeholders}) AND ({scope}) ORDER BY crm_client_id, is_primary DESC, id",
+                (owner_id, self.db.crm_allocation_enabled, *normalized_ids, *params),
             ).fetchall()
         grouped: dict[int, list[dict[str, Any]]] = {client_id: [] for client_id in normalized_ids}
         for row in rows:
@@ -952,6 +989,11 @@ class CrmRepository:
     def list_events_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
             self._require_personal_access(conn, actor_id, owner_id, client_id)
+            if self.db.crm_allocation_enabled:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "e.crm_client_id")
+                return [dict(row) for row in conn.execute(
+                    f"""SELECT e.* FROM crm_events e WHERE e.crm_client_id=? AND e.kind='call' AND ({scope})
+                    ORDER BY e.created_at,e.id""", (client_id, *params))]
         return self._list_events(owner_id, client_id)
 
     def get_client_note_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> dict[str, Any] | None:
@@ -1000,15 +1042,16 @@ class CrmRepository:
             self._require_personal_access(conn, actor_id, owner_id, client_id)
         return self._add_reminder(owner_id, client_id, due_at=due_at)
 
-    def _list_reminders(self, owner_id: int) -> list[dict[str, Any]]:
+    def _list_reminders(self, owner_id: int, actor_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
+            scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id") if self.db.crm_allocation_enabled else ("1=1", ())
             rows = conn.execute(
-                """SELECT r.* FROM crm_reminders r
+                f"""SELECT r.* FROM crm_reminders r
                    JOIN crm_clients c ON c.id = r.crm_client_id
                    WHERE r.owner_user_id = ? AND r.status = 'active'
-                     AND c.crm_archived_at IS NULL
+                     AND c.crm_archived_at IS NULL AND ({scope})
                    ORDER BY r.due_at, r.id""",
-                (owner_id,),
+                (owner_id, *params),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -1016,17 +1059,18 @@ class CrmRepository:
         with self.db.connect() as conn:
             if actor_id != owner_id and not self._is_admin(conn, actor_id):
                 raise PermissionError("Нельзя открывать чужую CRM.")
-        return self._list_reminders(owner_id)
+        return self._list_reminders(owner_id, actor_id)
 
     def list_due_reminders_for_current_actor(self, *, actor_id: int, now_utc: str) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
+            scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "c.id") if self.db.crm_allocation_enabled else ("1=1", ())
             rows = conn.execute(
-                """SELECT r.*, COALESCE(c.document_name, c.name, '') AS client_label
+                f"""SELECT r.*, COALESCE(c.document_name, c.name, '') AS client_label
                    FROM crm_reminders r JOIN crm_clients c ON c.id = r.crm_client_id
                    WHERE r.owner_user_id = ? AND r.status = 'active' AND r.due_at <= ?
-                     AND c.crm_archived_at IS NULL
+                     AND c.crm_archived_at IS NULL AND ({scope})
                    ORDER BY r.due_at, r.id""",
-                (actor_id, canonical_utc_instant(now_utc)),
+                (actor_id, canonical_utc_instant(now_utc), *params),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -1054,6 +1098,8 @@ class CrmRepository:
                 (reminder_id, owner_id),
                 "Напоминание не найдено.",
             )
+            if self.db.crm_allocation_enabled:
+                self._require_client_access(conn, actor_id, reminder["crm_client_id"])
             if str(reminder["status"] or "") != "active" or str(reminder["updated_at"] or "") != expected_updated_at:
                 raise ValueError("Конфликт версии напоминания. Загрузите актуальные данные.")
             cursor = conn.execute(
@@ -1100,6 +1146,8 @@ class CrmRepository:
                 (reminder_id, owner_id),
                 "Напоминание не найдено.",
             )
+            if self.db.crm_allocation_enabled:
+                self._require_client_access(conn, actor_id, reminder["crm_client_id"])
             if str(reminder["status"] or "") != "active" or str(reminder["updated_at"] or "") != expected_updated_at:
                 raise ValueError("Конфликт версии напоминания. Загрузите актуальные данные.")
             cursor = conn.execute(
@@ -1270,6 +1318,8 @@ class CrmRepository:
             )
 
     def _require_primary_client(self, conn: sqlite3.Connection, client_id: int) -> None:
+        if self.db.crm_allocation_enabled:
+            raise PermissionError("Основная вкладка 1С недоступна для этой компании.")
         self._require_row(
             conn,
             "SELECT id FROM crm_clients WHERE id = ? AND linked_counterparty_id IS NOT NULL AND COALESCE(is_inactive, 0) = 0 AND crm_archived_at IS NULL",

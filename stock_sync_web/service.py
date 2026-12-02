@@ -9,6 +9,7 @@ import re
 import shutil
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from functools import cached_property
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -28,6 +29,11 @@ from stock_sync_web.vps_integrity import STORAGE_STAGING_DIR_NAME, storage_opera
 CLIENT_PRICE_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "assets" / "templates" / "client_price_template.xlsx"
 ROOT_DIR = Path(__file__).resolve().parent.parent
 COMMERCIAL_OFFER_TEMPLATE_PATH = ROOT_DIR / "assets" / "templates" / "commercial_offer_template.xlsx"
+COMPANY_TEMPLATE_DIR = ROOT_DIR / "assets" / "templates"
+COMPANY_DOCUMENT_TEMPLATE_PATHS = {
+    key: COMPANY_TEMPLATE_DIR / f"company_{key}_template.docx"
+    for key in ("contract", "specification", "specification_invoice")
+}
 COMMERCIAL_OFFER_STORAGE_DIR = ROOT_DIR / "storage" / "commercial_offers"
 DOCUMENT_TEMPLATE_PATHS = {
     "contract": ROOT_DIR / "assets" / "templates" / "contract_template.docx",
@@ -35,6 +41,7 @@ DOCUMENT_TEMPLATE_PATHS = {
 }
 DOCUMENT_STORAGE_DIR = ROOT_DIR / "storage" / "documents"
 CRM_LOCAL_ONLY_POLICY_MESSAGE = "CRM не отправляет клиентов или изменения в 1С; создание выполняется в разделе «Клиенты»."
+ONEC_DISABLED_MESSAGE = "В выбранной компании обмен с 1С не подключён."
 
 
 class CommercialOfferCleanupError(OSError):
@@ -58,19 +65,26 @@ class WebStockSyncService:
         self,
         db: WebDatabase | None = None,
         *,
-        commercial_offer_template_path: Path | str = COMMERCIAL_OFFER_TEMPLATE_PATH,
+        commercial_offer_template_path: Path | str | None = None,
         commercial_offer_storage_dir: Path | str = COMMERCIAL_OFFER_STORAGE_DIR,
         document_template_paths: dict[str, Path | str] | None = None,
         document_storage_dir: Path | str = DOCUMENT_STORAGE_DIR,
+        onec_enabled: bool = True,
     ) -> None:
         self.db = db or WebDatabase()
-        self.commercial_offer_template_path = Path(commercial_offer_template_path)
+        self.onec_enabled = onec_enabled
+        self.db.crm_allocation_enabled = not onec_enabled
+        default_offer_template = (
+            COMMERCIAL_OFFER_TEMPLATE_PATH if onec_enabled
+            else COMPANY_TEMPLATE_DIR / "company_commercial_offer_template.xlsx"
+        )
+        self.commercial_offer_template_path = Path(commercial_offer_template_path or default_offer_template)
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
         self.commercial_offer_exports_dir = self.commercial_offer_storage_dir / "exports"
         self.commercial_offer_uploads_dir.mkdir(parents=True, exist_ok=True)
         self.commercial_offer_exports_dir.mkdir(parents=True, exist_ok=True)
-        template_paths = document_template_paths or DOCUMENT_TEMPLATE_PATHS
+        template_paths = document_template_paths or (DOCUMENT_TEMPLATE_PATHS if onec_enabled else COMPANY_DOCUMENT_TEMPLATE_PATHS)
         self.document_template_paths = {key: Path(value) for key, value in template_paths.items()}
         self.document_storage_dir = Path(document_storage_dir)
         self.document_exports_dir = self.document_storage_dir / "exports"
@@ -83,6 +97,12 @@ class WebStockSyncService:
 
     def bootstrap(self) -> bool:
         return self.db.ensure_default_admin()
+
+    @cached_property
+    def company_registry(self):
+        from stock_sync_web.company_context import CompanyRegistry
+
+        return CompanyRegistry(self)
 
     def runtime_readiness(self) -> dict[str, str]:
         """Check only local startup dependencies; 1C availability is not readiness."""
@@ -161,6 +181,8 @@ class WebStockSyncService:
         onec_username: str = "",
         onec_password: str = "",
     ) -> OneCClient:
+        if not self.onec_enabled:
+            raise ValueError(ONEC_DISABLED_MESSAGE)
         settings = self.get_system_settings()
         base_url = settings["base_url"].strip()
         if not base_url:
@@ -579,11 +601,11 @@ class WebStockSyncService:
     def import_stock_excel(self, path: str | Path) -> dict[str, int]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         created = 0
         updated = 0
         if import_bundle["stock_rows"]:
-            created, updated = self.db.import_stock_rows(import_bundle["stock_rows"])
+            created, updated = self.db.import_stock_rows(import_bundle["stock_rows"], catalog_only=not self.onec_enabled)
         location_result = {"updated": 0, "skipped": 0}
         if import_bundle["location_rows"]:
             location_result = self.db.import_storage_location_rows(import_bundle["location_rows"])
@@ -597,7 +619,7 @@ class WebStockSyncService:
     def preview_stock_excel(self, path: str | Path) -> dict[str, Any]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         stock_rows = import_bundle["stock_rows"]
         created, updated = self.db.preview_stock_import_rows(stock_rows)
         plan_hash = self._stock_import_plan_hash(import_bundle)
@@ -608,12 +630,14 @@ class WebStockSyncService:
             "unchanged": 0,
             "locationUpdated": len(import_bundle["location_rows"]),
             "errors": [],
+            **({"warnings": [f"Артикулы уже есть в каталоге: {updated}. Их данные будут обновлены."] if updated else []}
+               if not self.onec_enabled else {}),
         }
 
     def commit_stock_excel(self, path: str | Path, expected_plan_hash: str) -> dict[str, int]:
         from stock_sync_desktop.excel_tools import read_stock_import_bundle
 
-        import_bundle = read_stock_import_bundle(path)
+        import_bundle = read_stock_import_bundle(path, catalog_only=not self.onec_enabled)
         if self._stock_import_plan_hash(import_bundle) != expected_plan_hash:
             raise ValueError("Импортируемый файл изменился после проверки. Проверьте его заново.")
         return self.import_stock_excel(path)
@@ -840,6 +864,11 @@ class WebStockSyncService:
         self, row: dict[str, Any], *, actor_user_id: int | None
     ) -> None:
         """Keep private, unlinked CRM leads out of legacy shared-client flows."""
+        if not self.onec_enabled:
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                CrmAllocationRepository.require_client(conn, actor_user_id, row["id"])
+            return
         if actor_user_id is None:
             return
         owner_user_id = row.get("crm_owner_user_id")
@@ -868,6 +897,12 @@ class WebStockSyncService:
 
     def list_clients(self, *, actor_user_id: int | None = None) -> list[dict[str, Any]]:
         local_rows = self.db.list_crm_clients()
+        if not self.onec_enabled:
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_user_id, "c.id")
+                visible = {r["id"] for r in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
+            local_rows = [r for r in local_rows if r["id"] in visible]
         linked_counterparty_ids = {
             int(row["linked_counterparty_id"])
             for row in local_rows
@@ -911,7 +946,7 @@ class WebStockSyncService:
                 "onec_synced_at": "",
                 "is_linked_to_onec": True,
             }
-            for row in self.db.list_counterparties()
+            for row in (self.db.list_counterparties() if self.onec_enabled else [])
             if int(row["id"]) not in linked_counterparty_ids
         ]
         local_clients = [
@@ -989,6 +1024,17 @@ class WebStockSyncService:
         }
         card = self._normalize_client_card_payload(raw_payload)
         self._ensure_no_client_inn_duplicate(card)
+
+        if not self.onec_enabled:
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                CrmAllocationRepository._require_admin(conn, actor_user_id)
+            row = self.db.create_crm_client_card(card, owner_user_id=actor_user_id)
+            if on_local_created is not None:
+                on_local_created(int(row["id"]))
+            return self._format_local_client(row), {
+                "status": "local", "message": "", "onecRefKey": "", "outcome": "not_sent",
+            }
 
         onec_client: OneCClient | None = None
         remote_check_error = ""
@@ -1359,6 +1405,14 @@ class WebStockSyncService:
             "is_linked_to_onec": bool(row.get("linked_counterparty_id")),
         }
 
+    def _document_seller(self) -> dict[str, str] | None:
+        from stock_sync_web.company_context import get_seller_requisites
+
+        seller = get_seller_requisites(self)
+        if not self.onec_enabled and not (seller and seller.get("document_name") and seller.get("inn")):
+            raise ValueError("Проверьте наименование и ИНН продавца в настройках компании.")
+        return seller
+
     def create_commercial_offer_from_excel(
         self,
         *,
@@ -1404,6 +1458,7 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
+                seller=self._document_seller(),
             )
             with storage_operation_lock(self._storage_operation_root()):
                 offer_id = self.db.create_commercial_offer(
@@ -1469,6 +1524,7 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
+                seller=self._document_seller(),
             )
             with storage_operation_lock(self._storage_operation_root()):
                 offer_id = self.db.create_commercial_offer(
@@ -1500,13 +1556,15 @@ class WebStockSyncService:
             raise
 
     def list_commercial_offers_for_user(self, *, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
-        return self.db.list_commercial_offers(user_id=user_id, include_all=is_admin)
+        rows = self.db.list_commercial_offers(user_id=user_id, include_all=is_admin or not self.onec_enabled)
+        return self._filter_client_records(rows, user_id)
 
     def get_commercial_offer_for_user(self, *, offer_id: int, user_id: int, is_admin: bool) -> dict[str, Any]:
         bundle = self.db.get_commercial_offer_bundle(offer_id)
         owner_id = bundle["offer"].get("created_by_user_id")
-        if not is_admin and int(owner_id or 0) != int(user_id):
+        if self.onec_enabled and not is_admin and int(owner_id or 0) != int(user_id):
             raise ValueError("КП не найдено.")
+        self._require_record_client(bundle["offer"], user_id)
         return bundle
 
     def mark_commercial_offer_sent_for_user(
@@ -1519,7 +1577,7 @@ class WebStockSyncService:
         notes: str,
     ) -> dict[str, Any]:
         self.get_commercial_offer_for_user(offer_id=offer_id, user_id=user_id, is_admin=is_admin)
-        self.db.mark_commercial_offer_sent(offer_id, sent_to=sent_to, notes=notes)
+        self.db.mark_commercial_offer_sent(offer_id, sent_to=sent_to, notes=notes, actor_id=user_id)
         return self.db.get_commercial_offer_bundle(offer_id)
 
     def delete_commercial_offer_for_admin(self, *, offer_id: int) -> None:
@@ -1553,11 +1611,32 @@ class WebStockSyncService:
             raise ValueError("Файл не найден на диске.")
         return path, filename
 
+    def _require_record_client(self, record, user_id):
+        if self.onec_enabled:
+            return
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.db.transaction() as conn:
+            if CrmAllocationRepository._active_admin(conn, user_id):
+                return
+            CrmAllocationRepository.require_client(conn, user_id, record.get("crm_client_id"))
+
+    def _filter_client_records(self, records, user_id):
+        if self.onec_enabled:
+            return records
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.db.transaction() as conn:
+            if CrmAllocationRepository._active_admin(conn, user_id):
+                return records
+            scope, params = CrmAllocationRepository.client_scope(conn, user_id, "c.id")
+            visible = {row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
+        return [record for record in records if record.get("crm_client_id") in visible]
+
     def list_documents_for_user(self, *, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
-        return self.db.list_documents(user_id=user_id, include_all=True)
+        return self._filter_client_records(self.db.list_documents(user_id=user_id, include_all=True), user_id)
 
     def get_document_for_user(self, *, document_id: int, user_id: int, is_admin: bool) -> dict[str, Any]:
         document = self.db.get_document(document_id)
+        self._require_record_client(document, user_id)
         return document
 
     def delete_document_for_user(self, *, document_id: int, user_id: int, is_admin: bool) -> None:
@@ -1649,6 +1728,7 @@ class WebStockSyncService:
             document_number=document_number,
             document_date=normalized_date,
             lines=lines,
+            seller=self._document_seller(),
         )
         missing_fields = find_missing_client_fields(
             context,
@@ -1663,6 +1743,7 @@ class WebStockSyncService:
             document_type=normalized_type,
             client_name=context["client"]["document_name"],
             document_number=document_number,
+            seller_name=(context.get("seller") or {}).get("document_name"),
         )
         output_path = self.document_exports_dir / f"{file_id}_{document_filename}"
         staged_output = self._document_staging_path(output_path)
@@ -1736,6 +1817,8 @@ class WebStockSyncService:
                     from stock_sync_web.assistant_service import DocumentAssistantService
                     DocumentAssistantService(self).read_asset({"id": user_id, "role": "admin" if is_admin else "user"}, asset["id"])
                     return path, asset["original_filename"]
+        if not self.onec_enabled:
+            return path, self._safe_filename(path.name.partition("_")[2] or path.name)
         filename = self._build_document_filename(
             document_type=str(document.get("document_type") or ""),
             client_name=str(document.get("client_name") or document.get("client_name_snapshot") or ""),
@@ -1784,6 +1867,8 @@ class WebStockSyncService:
     ) -> dict[str, Any]:
         normalized_source = str(client_source or "").strip().lower()
         if normalized_source in {"", "manual"}:
+            if not self.onec_enabled:
+                self._require_record_client({}, actor_user_id)
             snapshot_name = client_name.strip()
             if not snapshot_name:
                 raise ValueError("Укажите клиента.")
@@ -1793,7 +1878,7 @@ class WebStockSyncService:
                 "crm_client_id": None,
                 "client_name": snapshot_name,
             }
-        if normalized_source == "onec" and client_id:
+        if normalized_source == "onec" and client_id and self.onec_enabled:
             target = next(
                 (row for row in self.db.list_counterparties() if int(row["id"]) == int(client_id)),
                 None,
@@ -1830,7 +1915,7 @@ class WebStockSyncService:
         actor_user_id: int | None,
     ) -> dict[str, Any]:
         normalized_source = str(client_source or "").strip().lower()
-        if normalized_source == "onec" and client_id:
+        if normalized_source == "onec" and client_id and self.onec_enabled:
             target = next(
                 (row for row in self.db.list_counterparties() if int(row["id"]) == int(client_id)),
                 None,
@@ -1853,6 +1938,8 @@ class WebStockSyncService:
             target = self.db.get_crm_client(int(client_id))
             if not target:
                 raise ValueError("Локальный клиент не найден.")
+            if not self.onec_enabled:
+                self._require_legacy_client_access(target, actor_user_id=actor_user_id)
             self._require_legacy_client_active(target)
             return {
                 "client_source": "local",
@@ -1965,11 +2052,14 @@ class WebStockSyncService:
         }
 
     @staticmethod
-    def _build_document_filename(*, document_type: str, client_name: str, document_number: str) -> str:
+    def _build_document_filename(
+        *, document_type: str, client_name: str, document_number: str, seller_name: str | None = None,
+    ) -> str:
         normalized_type = str(document_type or "").strip().lower()
         number = str(document_number or "").strip()
         if normalized_type == "contract":
-            parts = ["Договор", "ООО", "СМ", "ТЕХНО", str(client_name or "").strip(), number]
+            seller_parts = seller_name.split() if seller_name else ["ООО", "СМ", "ТЕХНО"]
+            parts = ["Договор", *seller_parts, str(client_name or "").strip(), number]
             stem = "_".join(part for part in parts if part)
             return WebStockSyncService._safe_filename(f"{stem}.docx")
 

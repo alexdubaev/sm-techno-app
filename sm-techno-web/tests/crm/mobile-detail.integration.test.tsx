@@ -260,6 +260,17 @@ function mobileWorkspaceProps(
 }
 
 describe('mobile detail daily actions', () => {
+  it('shows local company call history without loading 1C-only links and conflicts', async () => {
+    vi.mocked(api.fetchCrmLinkCandidates).mockRejectedValue(new Error('Локальный клиент не принадлежит выбранной CRM.'));
+    vi.mocked(api.fetchCrmEvents).mockResolvedValue([{
+      id: 1, kind: 'call', body: 'Дозвонился · Согласовали условия', authorUserId: 7,
+      createdAt: '2026-12-02T08:00:00Z', updatedAt: '2026-12-02T08:00:00Z',
+    }]);
+    render(<MobileClientDetail {...props} pipelineCompanyId="local-company" initialSection="history" />);
+    expect(await screen.findByText('Дозвонился · Согласовали условия')).toBeVisible();
+    expect(api.fetchCrmLinkCandidates).not.toHaveBeenCalled();
+    expect(api.fetchCrmSyncConflicts).not.toHaveBeenCalled();
+  });
   it('does not open a mobile dialog or load mobile detail at the desktop boundary', async () => {
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,

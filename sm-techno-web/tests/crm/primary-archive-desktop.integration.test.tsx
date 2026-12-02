@@ -36,6 +36,8 @@ vi.mock('@/components/crm/mobile/mobile-crm-workspace', () => ({
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   archivePrimaryCrmClient: vi.fn(),
+  fetchBankClient: vi.fn(),
+  fetchManagers: vi.fn(),
   fetchCrmAudit: vi.fn(),
   fetchCrmContacts: vi.fn(),
   fetchCrmClientNote: vi.fn(),
@@ -93,6 +95,10 @@ beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(api.archivePrimaryCrmClient).mockResolvedValue({ ok: true });
   vi.mocked(api.restorePrimaryCrmClient).mockResolvedValue({ ok: true });
+  vi.mocked(api.fetchBankClient).mockResolvedValue({
+    clientId: activeClient.id, version: 0, assignment: null, history: [], payments: [], pending: null,
+  });
+  vi.mocked(api.fetchManagers).mockResolvedValue([]);
   vi.mocked(api.fetchCrmTabs).mockResolvedValue([
     { id: 3, name: 'В работе', systemKind: 'work', sortOrder: 0 },
   ]);
@@ -167,7 +173,7 @@ describe('desktop primary client archive', () => {
     const row = await screen.findByRole('row', { name: /ООО «Агроснаб»/ });
     await user.click(within(row).getByRole('button', { name: 'Открыть' }));
     const detail = screen.getByRole('dialog', { name: 'ООО «Агроснаб»' });
-    await user.click(within(detail).getByRole('button', { name: 'Архивировать' }));
+    await user.click(await within(detail).findByRole('button', { name: 'Архивировать' }));
     expect(
       within(detail).getByText(
         'Клиент будет скрыт от всех пользователей CRM. Архивация не влияет на данные в 1С.',
