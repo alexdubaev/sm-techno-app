@@ -16,6 +16,7 @@ function normalized(value: string) {
 
 export function getCrmDisplayContacts(
   client: CrmWorkspaceClient,
+  localCompany = false,
 ): CrmDisplayContact[] {
   const localContacts = [...(client.contacts ?? [])]
     .sort((left, right) => Number(right.isPrimary) - Number(left.isPrimary))
@@ -39,13 +40,13 @@ export function getCrmDisplayContacts(
   const legacyContact: CrmDisplayContact | null =
     hasLegacyContact && !legacyIsDuplicate
       ? {
-          key: `onec:${client.id}`,
-          name: client.contactPerson || 'Контакт из 1С',
+          key: `${localCompany ? 'company' : 'onec'}:${client.id}`,
+          name: client.contactPerson || (localCompany ? 'Контакты компании' : 'Контакт из 1С'),
           position: '',
           phone: client.phone,
           email: client.email,
           isPrimary: false,
-          isFromOneC: true,
+          isFromOneC: !localCompany,
         }
       : null;
   const primaryContact = localContacts.find((contact) => contact.isPrimary);

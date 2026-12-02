@@ -76,7 +76,7 @@ export function MobileClientCard({
     key: string;
   } | null>(null);
   const [isContactSheetOpen, setIsContactSheetOpen] = useState(false);
-  const contactOptions = getCrmDisplayContacts(client);
+  const contactOptions = getCrmDisplayContacts(client, usesAllocation);
   const contactRevision = getCrmContactSelectionRevision(contactOptions);
   const selectedContactKey =
     contactSelection?.revision === contactRevision ? contactSelection.key : null;

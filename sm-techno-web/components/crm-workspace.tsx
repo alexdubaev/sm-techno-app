@@ -1204,18 +1204,18 @@ function InsertionMarker() { return <div aria-hidden="true" className="h-1 round
 
 function ClientTableRow(props: RowProps) {
   const { client, color } = props;
-  const contactSelection = useWorkspaceContactSelection(client);
+  const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
   return <tr data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="text-[10px] text-[var(--text-primary)]">{props.dragControls ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><DragHandle client={client} controls={props.dragControls} /></td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Company client={client} onOpenAssignment={props.onOpenAssignment} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{contactSelection.selected?.position || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Contact contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block truncate">{client.city || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Status status={client.syncStatus} /></td>{props.activeTab === "primary" ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]">{props.usesAllocation ? props.ownerLabel ?? "Назначен" : <WorkOwnersStatus owners={client.workOwners} variant="desktop" />}</td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Actions {...props} /></td></tr>;
 }
 
 function ClientCard(props: RowProps) {
   const { client, color } = props;
-  const contactSelection = useWorkspaceContactSelection(client);
+  const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
   return <article data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="rounded-[14px] border border-[var(--border-color)] px-3 py-3"><div className="flex items-start justify-between gap-3">{props.dragControls ? <DragHandle client={client} controls={props.dragControls} /> : null}<Company client={client} onOpenAssignment={props.onOpenAssignment} /><Status status={client.syncStatus} /></div><div className="mt-2 grid gap-1.5 text-[11px] text-[var(--text-secondary)]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} />{contactSelection.selected?.position ? <span>{contactSelection.selected.position}</span> : null}<Contact contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} /><span>{client.city || "Город не указан"}</span>{props.ownerLabel ?? (props.activeTab === "primary" && !props.usesAllocation ? <WorkOwnersStatus owners={client.workOwners} variant="mobile" /> : null)}</div><div className="mt-3"><Actions {...props} /></div></article>;
 }
 
-function useWorkspaceContactSelection(client: CrmWorkspaceClient) {
-  const options = getCrmDisplayContacts(client);
+function useWorkspaceContactSelection(client: CrmWorkspaceClient, usesAllocation: boolean) {
+  const options = getCrmDisplayContacts(client, usesAllocation);
   const revision = getCrmContactSelectionRevision(options);
   const [selection, setSelection] = useState<{ revision: string; key: string } | null>(null);
   const selectedKey = selection?.revision === revision ? selection.key : null;
