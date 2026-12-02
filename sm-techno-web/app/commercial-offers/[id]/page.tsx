@@ -8,6 +8,7 @@ import { withCompanyNavigation } from '@/lib/company-context';
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
 import {
   ResizableTableHeader,
@@ -34,6 +35,7 @@ const OFFER_LINES_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function CommercialOfferDetailsPage() {
+  const { isObserver } = useAuth();
   const params = useParams<{ id: string }>();
   const offerId = Number(params?.id);
   const invalidOfferId = !Number.isFinite(offerId) || offerId <= 0;
@@ -248,7 +250,7 @@ export default function CommercialOfferDetailsPage() {
                 <MetaRow label="Заметка" value={offer.notes || "-"} />
               </div>
 
-              <form onSubmit={(event) => void handleMarkSent(event)} className="mt-3 grid gap-1.5">
+              {!isObserver && <form onSubmit={(event) => void handleMarkSent(event)} className="mt-3 grid gap-1.5">
                 <label>
                   <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
                     Кому отправлено
@@ -280,7 +282,7 @@ export default function CommercialOfferDetailsPage() {
                 >
                   {isSending ? "Сохраняем..." : "Отметить отправленным"}
                 </button>
-              </form>
+              </form>}
             </aside>
           </section>
         ) : (

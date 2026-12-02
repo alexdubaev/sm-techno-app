@@ -74,8 +74,11 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
     def administrator(actor=Depends(get_current_user)):
         return invoke(repository()._admin, actor)
 
+    def reader(actor=Depends(get_current_user)):
+        return invoke(repository()._reader, actor)
+
     @router.get('/accounts')
-    def accounts(actor=Depends(administrator)):
+    def accounts(actor=Depends(reader)):
         return invoke(repository().assignments.accounts, actor)
 
     @router.post('/accounts')
@@ -84,7 +87,7 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
                       payload.get('ownerInn'), payload.get('account'), payload.get('bik'), payload.get('reason'))
 
     @router.get('/uploads')
-    def uploads(actor=Depends(administrator)):
+    def uploads(actor=Depends(reader)):
         return invoke(repository().uploads, actor)
 
     @router.post('/uploads')
@@ -98,7 +101,7 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
             await file.close()
 
     @router.get('/uploads/{upload_id}')
-    def upload_detail(upload_id: int, actor=Depends(administrator)):
+    def upload_detail(upload_id: int, actor=Depends(reader)):
         return invoke(repository().get_upload, actor, upload_id)
 
     @router.post('/uploads/{upload_id}/refresh')
@@ -106,7 +109,7 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
         return invoke(repository().refresh_upload, actor, upload_id)
 
     @router.get('/uploads/{upload_id}/file')
-    def download(upload_id: int, actor=Depends(administrator)):
+    def download(upload_id: int, actor=Depends(reader)):
         raw, filename = invoke(repository().download, actor, upload_id)
         return Response(raw, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             headers={'Content-Disposition': "attachment; filename=bank-statement.xlsx; filename*=UTF-8''" + quote(filename, safe=''),
@@ -129,7 +132,7 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
         return invoke(repository().commit, actor, payload.get('items'), payload.get('idempotencyKey'))
 
     @router.get('/sales/{kind}/{sale_id}')
-    def sale_details(kind: str, sale_id: int, actor=Depends(administrator)):
+    def sale_details(kind: str, sale_id: int, actor=Depends(reader)):
         return invoke(repository().sale_details, actor, kind, sale_id)
 
     @router.post('/sales/{kind}/{sale_id}/manager-preview')
@@ -141,7 +144,7 @@ def create_bank_router(get_current_user, get_db, get_storage_root):
         return invoke(repository().assign_sale_manager, actor, kind, sale_id, payload)
 
     @router.get('/clients/search')
-    def search_clients(query: str = Query(..., min_length=1, max_length=200), actor=Depends(administrator)):
+    def search_clients(query: str = Query(..., min_length=1, max_length=200), actor=Depends(reader)):
         return invoke(repository().search_clients, actor, query)
 
     @router.get('/clients/{client_id}')

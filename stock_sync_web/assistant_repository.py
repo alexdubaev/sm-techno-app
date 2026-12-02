@@ -175,14 +175,26 @@ class AssistantRepository:
 
     def get_client_document_state(self, client_id):
         self.get_client_display(client_id)
-        with self.db.transaction(immediate=True) as conn:
-            state = self._state(conn,client_id)
+        from stock_sync_web.observer_access import is_observer_read
+
+        read_only = is_observer_read()
+        with self.db.transaction(immediate=not read_only) as conn:
+            if read_only:
+                conn.execute("BEGIN")
+                saved = conn.execute("SELECT * FROM client_document_state WHERE crm_client_id=?", (client_id,)).fetchone()
+                state = dict(saved) if saved else {
+                    "crm_client_id": client_id, "contract_document_id": None,
+                    "contract_version_asset_id": None, "next_spec_number": 1, "version": 1,
+                }
+            else:
+                state = self._state(conn, client_id)
             contracts = conn.execute("SELECT id FROM documents WHERE (crm_client_id=? OR (crm_client_id IS NULL AND client_source='onec' AND counterparty_id=(SELECT linked_counterparty_id FROM crm_clients WHERE id=?))) AND document_type='contract' ORDER BY id",(client_id,client_id)).fetchall()
             if len(contracts) > 1:
                 raise DocumentConflict('У клиента несколько прежних договоров. Администратору необходимо согласовать единственный договор.')
             if contracts and state['contract_document_id'] is None:
                 # One existing legacy contract is unambiguous; its file is versioned on the first replacement.
-                conn.execute('UPDATE client_document_state SET contract_document_id=?,next_spec_number=1 WHERE crm_client_id=?',(contracts[0]['id'],client_id))
+                if not read_only:
+                    conn.execute('UPDATE client_document_state SET contract_document_id=?,next_spec_number=1 WHERE crm_client_id=?',(contracts[0]['id'],client_id))
                 state['contract_document_id'] = contracts[0]['id']
                 state['next_spec_number'] = 1
             return state

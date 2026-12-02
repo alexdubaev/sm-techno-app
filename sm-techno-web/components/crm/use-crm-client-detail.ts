@@ -44,6 +44,7 @@ export type CrmClientDetailControllerOptions = {
   activeTab: ActiveTab;
   ownerName: string;
   isAdmin: boolean;
+  readOnly?: boolean;
   canEditWorkspace: boolean;
   canManageReminders: boolean;
   canResolveSyncConflicts: boolean;
@@ -153,6 +154,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     activeTab,
     ownerName,
     isAdmin,
+    readOnly,
     canEditWorkspace: requestedCanEditWorkspace,
     canManageReminders: requestedCanManageReminders,
     canResolveSyncConflicts: requestedCanResolveSyncConflicts,
@@ -243,7 +245,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
       fetchCrmClientNote(currentClient.id, ownerId),
       fetchCrmReminders(ownerId),
       fetchCrmAudit(currentClient.id, ownerId),
-      !localCompany && currentClient.linkedCounterpartyId === null
+      !readOnly && !localCompany && currentClient.linkedCounterpartyId === null
         ? fetchCrmLinkCandidates(currentClient.id, ownerId)
         : Promise.resolve<CrmLinkCandidate[]>([]),
       localCompany ? Promise.resolve<CrmSyncConflict[]>([]) : fetchCrmSyncConflicts(currentClient.id, ownerId),
@@ -267,7 +269,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     return () => {
       active = false;
     };
-  }, [currentClient.id, currentClient.linkedCounterpartyId, localCompany, ownerId, primaryArchiveMode]);
+  }, [currentClient.id, currentClient.linkedCounterpartyId, localCompany, ownerId, primaryArchiveMode, readOnly]);
 
   const saveContact = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -417,7 +417,6 @@ describe('Users settings', () => {
     await waitFor(() =>
       expect(props.updateUser).toHaveBeenCalledWith(1, {
         fullName: 'Иван Иванов',
-        role: 'admin',
         isActive: true,
         onecUsername: 'ivan_1c',
         onecPassword: 'replacement-onec',

@@ -19,7 +19,7 @@ import { SettingsAccessDenied } from "../settings-access";
 
 export default function UsersSettingsPage() {
   const router = useRouter();
-  const { isAdmin, refreshUser, user, company } = useAuth();
+  const { isAdmin, isObserver, refreshUser, user, company } = useAuth();
 
   const updateUser = useCallback(
     async (userId: number, payload: AppUserUpdatePayload) => {
@@ -35,9 +35,10 @@ export default function UsersSettingsPage() {
 
   return (
     <AppShell>
-      {isAdmin && (company?.isLegacy ?? true) ? (
+      {(isAdmin && (company?.isLegacy ?? true) || isObserver) ? (
         <UsersSettings
           loadUsers={fetchUsers}
+          readOnly={isObserver}
           createUser={createAppUser}
           updateUser={updateUser}
           deleteUser={deleteAppUser}

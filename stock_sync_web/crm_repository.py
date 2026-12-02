@@ -15,6 +15,7 @@ from typing import Any
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.database import WebDatabase
 from stock_sync_web.crm_allocation import CrmAllocationRepository
+from stock_sync_web.observer_access import is_observer_reader
 from stock_sync_web.crm_import import ImportValidationError, plan_crm_import, read_crm_workbook
 
 
@@ -201,6 +202,9 @@ class CrmRepository:
         row = conn.execute("SELECT role FROM users WHERE id = ?", (actor_id,)).fetchone()
         return bool(row and str(row["role"] or "") == "admin")
 
+    def _can_view_admin_data(self, conn: sqlite3.Connection, actor_id: int) -> bool:
+        return is_observer_reader(actor_id) or self._is_admin(conn, actor_id)
+
     def _require_client_access(self, conn: sqlite3.Connection, actor_id: int, client_id: int) -> sqlite3.Row:
         if self.db.crm_allocation_enabled:
             client = CrmAllocationRepository.require_client(conn, actor_id, client_id)
@@ -214,9 +218,9 @@ class CrmRepository:
             "Клиент не найден.",
         )
         if client["linked_counterparty_id"] is None:
-            if client["crm_owner_user_id"] is None and not self._is_admin(conn, actor_id):
+            if client["crm_owner_user_id"] is None and not self._can_view_admin_data(conn, actor_id):
                 raise PermissionError("Нет доступа к личному клиенту.")
-            if client["crm_owner_user_id"] not in (None, actor_id) and not self._is_admin(conn, actor_id):
+            if client["crm_owner_user_id"] not in (None, actor_id) and not self._can_view_admin_data(conn, actor_id):
                 raise PermissionError("Нет доступа к личному клиенту.")
         return client
 
@@ -293,13 +297,13 @@ class CrmRepository:
 
     def _require_personal_access(self, conn: sqlite3.Connection, actor_id: int, owner_id: int, client_id: int) -> None:
         self._require_client_access(conn, actor_id, client_id)
-        if actor_id != owner_id and not self._is_admin(conn, actor_id):
+        if actor_id != owner_id and not self._can_view_admin_data(conn, actor_id):
             raise PermissionError("Нельзя открывать чужую CRM.")
 
     def _require_sync_conflict_access(self, conn: sqlite3.Connection, actor_id: int, owner_id: int, client_id: int) -> None:
         """Keep shared primary rows visible without exposing another user's field conflicts."""
         client = self._require_client_access(conn, actor_id, client_id)
-        is_admin = self._is_admin(conn, actor_id)
+        is_admin = self._can_view_admin_data(conn, actor_id)
         if actor_id != owner_id and not is_admin:
             raise PermissionError("Нельзя открывать чужую CRM.")
         if not is_admin and int(client["crm_owner_user_id"] or 0) != int(actor_id):
@@ -378,7 +382,7 @@ class CrmRepository:
 
     def _require_owner_access(self, actor_id: int, owner_id: int) -> None:
         with self.db.connect() as conn:
-            if actor_id != owner_id and not self._is_admin(conn, actor_id):
+            if actor_id != owner_id and not self._can_view_admin_data(conn, actor_id):
                 raise PermissionError("Нельзя открывать чужую CRM.")
 
     @staticmethod
@@ -402,7 +406,7 @@ class CrmRepository:
     def list_tabs_for_actor(self, *, actor_id: int, owner_id: int) -> list[dict[str, Any]]:
         """Return only the target owner's personal tabs, after the actor guard."""
         self._require_owner_access(actor_id, owner_id)
-        if int(actor_id) == int(owner_id):
+        if int(actor_id) == int(owner_id) and not is_observer_reader(actor_id):
             self._ensure_work_tab(owner_id)
         with self.db.connect() as conn:
             rows = conn.execute(
@@ -441,7 +445,7 @@ class CrmRepository:
                 # is private.  Materialize a missing owner/card preference only
                 # when that owner opens the primary list; 1C synchronization does
                 # not write CRM presentation state.
-                if int(actor_id) == int(owner_id):
+                if int(actor_id) == int(owner_id) and not is_observer_reader(actor_id):
                     with self.db.transaction() as write_conn:
                         self._ensure_primary_preferences(write_conn, owner_id)
                         rows = write_conn.execute(
@@ -545,7 +549,7 @@ class CrmRepository:
         return int(row["version"])
 
     def get_card_version_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> int:
-        if int(actor_id) == int(owner_id):
+        if int(actor_id) == int(owner_id) and not is_observer_reader(actor_id):
             with self.db.transaction() as conn:
                 self._require_personal_access(conn, actor_id, owner_id, client_id)
                 return self._ensure_card_version(conn, client_id)
@@ -1088,7 +1092,7 @@ class CrmRepository:
 
     def list_reminders_for_actor(self, *, actor_id: int, owner_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
-            if actor_id != owner_id and not self._is_admin(conn, actor_id):
+            if actor_id != owner_id and not self._can_view_admin_data(conn, actor_id):
                 raise PermissionError("Нельзя открывать чужую CRM.")
         return self._list_reminders(owner_id, actor_id)
 
@@ -1621,7 +1625,8 @@ class CrmRepository:
         """Return the admin archive plus counts for the shared primary CRM list."""
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
-            self._require_admin(conn, actor_id)
+            if not is_observer_reader(actor_id):
+                self._require_admin(conn, actor_id)
             scope = self._primary_archive_scope()
             counts = conn.execute(
                 f"""SELECT

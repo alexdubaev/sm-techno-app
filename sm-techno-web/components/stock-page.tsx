@@ -127,7 +127,7 @@ const CLIENT_PRICE_EXPORT_ERROR =
   '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0432\u044b\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u043f\u0440\u0430\u0439\u0441 \u0434\u043b\u044f \u043a\u043b\u0438\u0435\u043d\u0442\u0430.';
 
 export function StockPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver } = useAuth();
   const warehouseSelectId = useId();
   const router = useRouter();
   const glassy = useUiTheme() === 'glassy';
@@ -215,7 +215,7 @@ export function StockPage() {
   }, [selectionCleared]);
 
   useEffect(() => {
-    const savedDraft = loadStockDraftLinesFromStorage();
+    const savedDraft = isObserver ? null : loadStockDraftLinesFromStorage();
     if (savedDraft) {
       setDraftLines(sanitizeDraftLines(savedDraft));
     }
@@ -271,15 +271,15 @@ export function StockPage() {
     }
 
     setIsHydrated(true);
-  }, []);
+  }, [isObserver]);
 
   useEffect(() => {
     if (!isHydrated) {
       return;
     }
 
-    saveStockDraftLinesToStorage(draftLines);
-  }, [draftLines, isHydrated]);
+    if (!isObserver) saveStockDraftLinesToStorage(draftLines);
+  }, [draftLines, isHydrated, isObserver]);
 
   useEffect(() => {
     if (!isHydrated) {
@@ -330,7 +330,7 @@ export function StockPage() {
         setError('Не удалось загрузить данные приложения.');
       });
 
-    if (isAdmin) {
+    if (isAdmin || isObserver) {
       void fetchSystemSettings()
         .then(setSettings)
         .catch(() => {
@@ -343,7 +343,7 @@ export function StockPage() {
       .catch(() => {
         setWarehouses([]);
       });
-  }, [isAdmin]);
+  }, [isAdmin, isObserver]);
 
   useEffect(() => {
     if (activeWarehouseId === null) {
@@ -1145,7 +1145,7 @@ export function StockPage() {
           </div>
         </header>
 
-        <StockValuationEntry />
+        {!isObserver && <StockValuationEntry />}
 
         <div className="stock-mobile md:hidden">
           <section className="stock-filters app-catalog-filters app-surface rounded-[18px] bg-white p-3 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
@@ -1497,7 +1497,7 @@ export function StockPage() {
                         htmlFor={warehouseSelectId}
                         className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]"
                       >
-                        Склад для счета
+                        {isObserver ? 'Склад' : 'Склад для счета'}
                       </label>
                       <select
                         id={warehouseSelectId}
@@ -1530,7 +1530,7 @@ export function StockPage() {
                     </div>
                   ) : null}
 
-                  <div className="mt-2 rounded-[12px] bg-[var(--panel-muted)] p-2">
+                  {!isObserver && <div className="mt-2 rounded-[12px] bg-[var(--panel-muted)] p-2">
                     <p className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
                       Количество
                     </p>
@@ -1681,7 +1681,7 @@ export function StockPage() {
                         выбранного склада.
                       </p>
                     )}
-                  </div>
+                  </div>}
 
                   <div className="stock-item-warehouses mt-2 rounded-[12px] border border-[var(--border-color)] bg-[#FCFDFE] p-2">
                     <div className="flex items-center justify-between gap-2">
@@ -1742,13 +1742,12 @@ export function StockPage() {
                 </>
               ) : (
                 <div className="mt-2 rounded-[12px] border border-dashed border-[var(--border-color)] bg-[#FBFCFE] px-3 py-3 text-[10px] leading-[15px] text-[var(--text-secondary)]">
-                  Выберите позицию в таблице слева. Здесь можно быстро подобрать
-                  склад и добавить товар в счет.
+                  {isObserver ? 'Выберите позицию в таблице слева, чтобы открыть карточку.' : 'Выберите позицию в таблице слева. Здесь можно быстро подобрать склад и добавить товар в счет.'}
                 </div>
               )}
             </section>
 
-            <section className="rounded-[16px] bg-white p-2.5 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
+            {!isObserver && <section className="rounded-[16px] bg-white p-2.5 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
               <div className="flex items-end justify-between gap-2">
                 <p className="text-[13px] font-[650] leading-tight text-[var(--text-primary)]">
                   Позиции в счете ({totals.positions})
@@ -1842,7 +1841,7 @@ export function StockPage() {
                 <DocumentIcon className="h-3.5 w-3.5 stroke-[2]" />
                 Перейти к счету
               </button>
-            </section>
+            </section>}
           </aside>
         </div>
       </div>

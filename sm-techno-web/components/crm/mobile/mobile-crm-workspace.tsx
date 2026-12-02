@@ -69,6 +69,7 @@ export type MobileCrmWorkspaceProps = {
   isSavingClient: boolean;
   importantReminders: ImportantReminder[];
   isAdmin: boolean;
+  readOnly?: boolean;
   isExporting: boolean;
   isLoading: boolean;
   isLoadingReminders: boolean;
@@ -148,6 +149,7 @@ export function MobileCrmWorkspace({
   isSavingClient,
   importantReminders,
   isAdmin,
+  readOnly = false,
   isExporting,
   isLoading,
   isLoadingReminders,
@@ -224,7 +226,7 @@ export function MobileCrmWorkspace({
       : 'Сбросьте поиск и фильтры, чтобы изменить порядок.';
   const reorderActionLabel = reorderMode ? 'Готово' : 'Изменить порядок';
   const isPrimaryArchiveView =
-    isAdmin && activeTab === 'primary' && primaryArchiveMode === 'archive';
+    (isAdmin || readOnly) && activeTab === 'primary' && primaryArchiveMode === 'archive';
   const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
 
   const toggleReorder = () => {
@@ -377,6 +379,7 @@ export function MobileCrmWorkspace({
           activeTab={activeTab}
           ownerName={ownerName}
           isAdmin={isAdmin}
+          readOnly={readOnly}
           canEditWorkspace={canEditWorkspace}
           canManageReminders={canEditWorkspace}
           canResolveSyncConflicts={isAdmin || canEditWorkspace}
@@ -408,6 +411,7 @@ export function MobileCrmWorkspace({
             archiveMode={isPrimaryArchiveView}
             canEditWorkspace={canEditWorkspace && !isPrimaryArchiveView}
             isAdmin={isAdmin}
+            readOnly={readOnly}
             isExporting={isExporting}
             isRefreshing={isRefreshing}
             ownerId={ownerId}
@@ -445,7 +449,7 @@ export function MobileCrmWorkspace({
             onTabChange={onTabChange}
           />
 
-          {isAdmin && activeTab === 'primary' ? (
+          {(isAdmin || readOnly) && activeTab === 'primary' ? (
             <MobilePrimaryArchiveSwitch
               activeCount={primaryArchive?.activeCount ?? totalClientCount}
               archivedCount={primaryArchive?.archivedCount ?? 0}
@@ -463,7 +467,7 @@ export function MobileCrmWorkspace({
 
           {isRefreshing && !isPrimaryArchiveView ? (
             <output className="mb-3 block rounded-[11px] border border-[#B9D8FF] bg-[#EFF6FF] px-3 py-2 text-[11px] font-semibold text-[#174EA6]">
-              {usesAllocation ? 'Обновляем CRM… Сохранённые карточки остаются доступны.' : 'Обновляем из 1С… Сохранённые карточки остаются доступны.'}
+              {usesAllocation || readOnly ? 'Обновляем CRM… Сохранённые карточки остаются доступны.' : 'Обновляем из 1С… Сохранённые карточки остаются доступны.'}
             </output>
           ) : null}
           {workspaceError && !isPrimaryArchiveView ? (
@@ -510,6 +514,7 @@ export function MobileCrmWorkspace({
                 </p>
               ) : null}
               <MobilePrimaryArchiveList
+                canRestore={isAdmin}
                 clients={primaryArchive?.items ?? []}
                 isLoading={isPrimaryArchiveLoading}
                 onOpenClient={onOpenArchivedClient}
@@ -547,6 +552,7 @@ export function MobileCrmWorkspace({
                     activeActionsClientId={activeActionsClientId}
                     activeTab={activeTab}
                     usesAllocation={usesAllocation}
+                    readOnly={readOnly}
                     canEditWorkspace={canEditWorkspace && !renderCardExtras}
                     client={client}
                     color={
@@ -582,7 +588,7 @@ export function MobileCrmWorkspace({
             <MobileEmptyState
               title="Клиентов пока нет"
               description={
-                usesAllocation && !isAdmin
+                usesAllocation && !isAdmin && !readOnly
                   ? 'Здесь появятся клиенты, которых назначит администратор.'
                   : canAddClient
                   ? 'Добавьте локального клиента — он появится во вкладке «В работе».'
@@ -672,10 +678,12 @@ function MobilePrimaryArchiveSwitch({
 }
 
 function MobilePrimaryArchiveList({
+  canRestore,
   clients,
   isLoading,
   onOpenClient,
 }: {
+  canRestore: boolean;
   clients: CrmPrimaryArchiveClient[];
   isLoading: boolean;
   onOpenClient: (client: CrmPrimaryArchiveClient) => void;
@@ -739,7 +747,7 @@ function MobilePrimaryArchiveList({
             onClick={() => onOpenClient(client)}
             className="mt-4 min-h-11 w-full rounded-[11px] bg-[var(--brand-yellow)] px-4 text-[13px] font-bold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
           >
-            Открыть и восстановить
+            {canRestore ? 'Открыть и восстановить' : 'Открыть'}
           </button>
         </article>
       ))}

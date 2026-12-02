@@ -1,12 +1,13 @@
 'use client';
 
+import { appUserRoleLabels, type AppUserRole } from '@/lib/types';
 import type { SettingsUser } from './users-settings';
 import styles from './users.module.css';
 
 export type UserDraft = {
   username: string;
   fullName: string;
-  role: 'admin' | 'user';
+  role: AppUserRole;
   isActive: boolean;
   onecUsername: string;
   appPassword: string;
@@ -77,8 +78,9 @@ export function UserEditor({
               onChange({ role: event.target.value as UserDraft['role'] })
             }
           >
-            <option value="user">Пользователь</option>
-            <option value="admin">Администратор</option>
+            <option value="user">{appUserRoleLabels.user}</option>
+            <option value="admin">{appUserRoleLabels.admin}</option>
+            <option value="observer">{appUserRoleLabels.observer}</option>
           </select>
         </label>
         {!creating ? (

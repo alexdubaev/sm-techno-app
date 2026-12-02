@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from stock_sync_web.bank_assignment_repository import BankAssignmentRepository
 from stock_sync_web.bank_parser import MAX_FILE_BYTES, normalize_inn, parse_statement, valid_inn
 from stock_sync_web.crm_repository import CrmRepository
+from stock_sync_web.observer_access import can_view_admin_data
 from stock_sync_web.manager_repository import (
     MAX_MONEY, MAX_MONTH_TOTAL, ManagerConflict, ManagerNotFound, ManagerRepository,
     calculate, integer, now, optional_invoice_date, optional_invoice_number, text,
@@ -82,16 +83,21 @@ class BankRepository:
         self.managers = ManagerRepository(db)
 
     @staticmethod
-    def _actor(conn, actor, admin=False):
+    def _actor(conn, actor, admin=False, *, read_only=False):
         integer(actor.get('id'), 'Пользователь', 2**53-1)
         row = conn.execute('SELECT id,username,full_name,role,is_active FROM users WHERE id=?', (actor['id'],)).fetchone()
-        if not row or not row['is_active'] or admin and (actor.get('role') != 'admin' or row['role'] != 'admin'):
+        admin_role = actor.get('role') == 'admin' or read_only and can_view_admin_data(actor)
+        if not row or not row['is_active'] or admin and (not admin_role or row['role'] != actor.get('role')):
             raise PermissionError('Действие доступно только действующему администратору.' if admin else 'Нет доступа.')
         return dict(row)
 
     def _admin(self, actor):
         with self.db.transaction() as conn:
             return self._actor(conn, actor, True)
+
+    def _reader(self, actor):
+        with self.db.transaction() as conn:
+            return self._actor(conn, actor, True, read_only=True)
 
     @staticmethod
     def _row(conn, table, row_id):
@@ -616,12 +622,12 @@ class BankRepository:
 
     def uploads(self, actor):
         with self.db.transaction() as conn:
-            self._actor(conn, actor, True)
+            self._actor(conn, actor, True, read_only=True)
             return dict(items=[self._upload_summary(conn, dict(r)) for r in conn.execute('SELECT * FROM bank_uploads ORDER BY id DESC')])
 
     def get_upload(self, actor, upload_id):
         with self.db.transaction() as conn:
-            self._actor(conn, actor, True)
+            self._actor(conn, actor, True, read_only=True)
             return self._upload_detail(conn, upload_id)
 
     def refresh_upload(self, actor, upload_id):
@@ -636,7 +642,7 @@ class BankRepository:
 
     def download(self, actor, upload_id):
         with self.db.transaction() as conn:
-            self._actor(conn, actor, True)
+            self._actor(conn, actor, True, read_only=True)
             row = self._row(conn, 'bank_uploads', upload_id)
         with storage_operation_lock(self.storage_root):
             path = self._file_path(row['storage_key'])
@@ -852,7 +858,7 @@ class BankRepository:
 
     def sale_details(self, actor, kind, sale_id):
         with self.db.transaction() as conn:
-            self._actor(conn, actor, True)
+            self._actor(conn, actor, True, read_only=True)
             return self._sale_detail(conn, kind, sale_id)
 
     def _sale_assignment_context(self, conn, actor, kind, sale_id, payload):
@@ -1017,7 +1023,7 @@ class BankRepository:
     def search_clients(self, actor, query):
         query = text(query, 'Поиск клиента', 200)
         with self.db.transaction() as conn:
-            self._actor(conn, actor, True)
+            self._actor(conn, actor, True, read_only=True)
             found = []
             for row in conn.execute('SELECT id,document_name,full_name,name,inn,kpp FROM crm_clients WHERE crm_archived_at IS NULL AND is_inactive=0 ORDER BY id DESC'):
                 if normalized_text(query) in normalized_text(document_name(row)) or query in str(row['inn'] or ''):
@@ -1032,7 +1038,7 @@ class BankRepository:
         # attribution does not grant access to somebody else's private CRM.
         CrmRepository(self.db)._require_client_access(conn, actor['id'], client_id)
         dto = self.assignments._client_assignment(conn, client_id)
-        admin = actor['role']=='admin'
+        admin = can_view_admin_data(actor)
         if not admin:
             dto.update(history=[],pending=dict(count=0,amount=0,periodStart=None,periodEnd=None))
         sql = '''SELECT o.id,o.date,o.amount,d.decision_json,d.client_id,c.operation_id AS company_id,c.cancelled_at AS company_cancelled_at,

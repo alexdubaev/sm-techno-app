@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
+import { appUserRoleLabels } from '@/lib/types';
 import type { RevealedPassword, SettingsUser } from './users-settings';
 import { UserEditor, type UserDraft } from './user-editor';
 import { userInitials } from './user-list';
@@ -131,6 +132,7 @@ export function UserDetail({
   revealOnecPassword,
   onPasswordChange,
   onDelete,
+  readOnly = false,
 }: {
   user: SettingsUser;
   draft: UserDraft;
@@ -141,6 +143,7 @@ export function UserDetail({
   revealOnecPassword: () => Promise<RevealedPassword>;
   onPasswordChange: (kind: 'app' | 'onec') => void;
   onDelete: () => void;
+  readOnly?: boolean;
 }) {
   return (
     <>
@@ -153,7 +156,7 @@ export function UserDetail({
           <p>{user.username}</p>
           <div className={styles.badges}>
             <span className={styles.badge}>
-              {user.role === 'admin' ? 'Администратор' : 'Пользователь'}
+              {appUserRoleLabels[user.role]}
             </span>
             <span
               className={`${styles.badge} ${user.isActive ? styles.active : styles.inactive}`}
@@ -163,6 +166,7 @@ export function UserDetail({
           </div>
         </div>
       </div>
+      {!readOnly && <>
       <UserEditor
         draft={draft}
         onChange={onChange}
@@ -224,6 +228,7 @@ export function UserDetail({
           Удалить пользователя
         </button>
       </section>
+      </>}
     </>
   );
 }

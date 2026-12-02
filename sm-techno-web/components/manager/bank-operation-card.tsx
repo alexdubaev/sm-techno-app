@@ -21,12 +21,14 @@ const classificationLabels: Record<BankClassification, string> = {
 
 export function BankOperationCard({
   operation: op,
+  readOnly = false,
   selected,
   disabled,
   onSelect,
   onSaved,
 }: {
   operation: BankOperation;
+  readOnly?: boolean;
   selected: boolean;
   disabled: boolean;
   onSelect: (checked: boolean) => void;
@@ -139,13 +141,13 @@ export function BankOperationCard({
       aria-label={`Оплата ${op.documentNumber ?? op.id}`}
     >
       <div className={styles.operationHead}>
-        <input
+        {!readOnly && <input
           type="checkbox"
           aria-label={`Выбрать оплату ${op.documentNumber ?? op.id}`}
           checked={selected}
           disabled={locked || !canSelectBankPayment(op)}
           onChange={(e) => onSelect(e.target.checked)}
-        />
+        />}
         <div className={styles.operationInfo}>
           <b>{op.clientName || op.payerName || 'Плательщик не указан'}</b>
           <span className={styles.muted}>
@@ -238,14 +240,14 @@ export function BankOperationCard({
           </div>
         )}
       </details>
-      {op.id < 0 && (
+      {!readOnly && op.id < 0 && (
         <p className={styles.warning}>
           Исправьте исходные данные в XLSX и загрузите исправленную выписку.
           Сумму, дату и другие критические банковские поля нельзя исправить
           вручную в предварительном результате.
         </p>
       )}
-      {op.id > 0 && op.companyAccounted && !op.companyCancelled && !op.saleId && op.status === 'possible_duplicate' && (
+      {!readOnly && op.id > 0 && op.companyAccounted && !op.companyCancelled && !op.saleId && op.status === 'possible_duplicate' && (
         <details className={styles.details}>
           <summary>Разрешить возможный дубль</summary>
           <p className={styles.muted}>
@@ -290,7 +292,7 @@ export function BankOperationCard({
           </form>
         </details>
       )}
-      {op.id > 0 && op.companyAccounted && !op.companyCancelled && !op.saleId && (
+      {!readOnly && op.id > 0 && op.companyAccounted && !op.companyCancelled && !op.saleId && (
         <details className={styles.details}>
           <summary>Отменить учёт в общих продажах</summary>
           <p className={styles.muted}>Поступление останется в журнале. Повторная загрузка не восстановит продажу.</p>
@@ -313,7 +315,7 @@ export function BankOperationCard({
           </form>
         </details>
       )}
-      {op.id > 0 && op.status !== 'accounted' && !op.companyAccounted && !op.companyCancelled && (
+      {!readOnly && op.id > 0 && op.status !== 'accounted' && !op.companyAccounted && !op.companyCancelled && (
         <details className={styles.details}>
           <summary>Проверить и изменить решение</summary>
           <p className={styles.muted}>

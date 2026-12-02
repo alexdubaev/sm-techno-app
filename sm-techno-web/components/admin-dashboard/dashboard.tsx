@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Dialog, DialogBackdrop, DialogClose, DialogPopup, DialogPortal, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { BarChart3, CalendarDays, Expand, Upload, UserRound, X } from 'lucide-react';
+import { Banknote, BarChart3, CalendarDays, Expand, Upload, UserRound, X } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { useUiTheme } from '@/hooks/use-ui-theme';
 import { fetchAdminBalance, fetchAdminSales, fetchAdminUsage, getApiCacheGeneration, subscribeApiCacheInvalidation } from '@/lib/api';
@@ -29,10 +29,13 @@ function shift(value: string, kind: PeriodKind, direction: number) {
 
 type Load<T> = {data: T | null; error: boolean; key: string; savedAt: number | null};
 export function Dashboard() {
-  const { isAdmin, user, companyId, company } = useAuth();
+  const { isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, user, companyId, company } = useAuth();
+  const canViewBalance = !isObserver || !companyId || companyId === LEGACY_COMPANY_ID;
+  const bankButtonLabel = isObserver ? 'Банковские выписки' : 'Загрузить выписку';
+  const managerLinkLabel = isObserver ? 'Продажи сотрудников' : 'Мои продажи';
   const managerLinkCompanyId = companyId === LEGACY_COMPANY_ID ? null : companyId;
   const glassy = useUiTheme() === 'glassy';
-  const userScope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
+  const userScope = `${user.id}:${isObserver ? 'observer' : isAdmin ? 'admin' : 'user'}`;
   const scope = companyId ? `${companyId}:${userScope}` : userScope;
   const [initialSelection] = useState(() => readDashboardSelection(scope));
   const [period, setPeriod] = useState<PeriodKind>((initialSelection?.period as PeriodKind | undefined) ?? 'month');
@@ -62,24 +65,24 @@ export function Dashboard() {
     }
     retrySales(value => value + 1); retryUsage(value => value + 1); retryBalance(value => value + 1);
   }), []);
-  useEffect(() => { if (!isAdmin) return; let active = true;
+  useEffect(() => { if (!canViewAdminData) return; let active = true;
     const generation = getApiCacheGeneration();
     fetchAdminSales(period,date).then(data => { if(active && generation === getApiCacheGeneration()) { writeSalesSnapshot(salesKey,data,generation); setSales({data,error:false,key:salesKey,savedAt:Date.now()}); } }).catch(error => { if(active) { const denied = error?.status === 401 || error?.status === 403; if (denied) { clearSalesSnapshot(salesKey); setSales({data:null,error:true,key:salesKey,savedAt:null}); } else setSales(current => current.key === salesKey && current.data && current.savedAt !== null && isSalesSnapshotUsable(current.savedAt) ? current : {data:null,error:true,key:salesKey,savedAt:null}); } });
     return () => {active=false; };
-  }, [isAdmin,user.id,period,date,salesRetry,salesKey]);
-  useEffect(() => { if (!isAdmin) return; let active = true;
+  }, [canViewAdminData,user.id,period,date,salesRetry,salesKey]);
+  useEffect(() => { if (!canViewAdminData) return; let active = true;
     const generation = getApiCacheGeneration();
     fetchAdminUsage(period,date).then(data => { if(active && generation === getApiCacheGeneration()) { writeSalesSnapshot(usageKey,data,generation); setUsage({data,error:false,key:usageKey,savedAt:Date.now()}); } }).catch(error => { if(active) { const denied = error?.status === 401 || error?.status === 403; if (denied) { clearSalesSnapshot(usageKey); setUsage({data:null,error:true,key:usageKey,savedAt:null}); } else setUsage(current => current.key === usageKey && current.data && current.savedAt !== null && isSalesSnapshotUsable(current.savedAt) ? current : {data:null,error:true,key:usageKey,savedAt:null}); } });
     return () => {active=false; };
-  }, [isAdmin,user.id,period,date,usageRetry,usageKey]);
-  useEffect(() => { if (!isAdmin) return; let active = true;
+  }, [canViewAdminData,user.id,period,date,usageRetry,usageKey]);
+  useEffect(() => { if (!canViewAdminData || !canViewBalance) return; let active = true;
     const generation = getApiCacheGeneration();
     const forceRefresh = forcedBalanceRetry.current === balanceRetry;
     forcedBalanceRetry.current = null;
     fetchAdminBalance(forceRefresh).then(data => { if(active && generation === getApiCacheGeneration()) { writeSalesSnapshot(balanceKey,data,generation); setBalance({data,error:false,key:balanceKey,savedAt:Date.now()}); } }).catch(error => { if(active) { const denied = error?.status === 401 || error?.status === 403; if (denied) { clearSalesSnapshot(balanceKey); setBalance({data:null,error:true,key:balanceKey,savedAt:null}); } else setBalance(current => current.key === balanceKey && current.data && current.savedAt !== null && isSalesSnapshotUsable(current.savedAt) ? current : {data:null,error:true,key:balanceKey,savedAt:null}); } });
     return () => {active=false; };
-  }, [isAdmin,user.id,balanceRetry,balanceKey]);
-  if (!isAdmin) return <div className={styles.root}><h1>Нет доступа</h1><Link href="/manager">Открыть мой кабинет</Link></div>;
+  }, [canViewAdminData,canViewBalance,user.id,balanceRetry,balanceKey]);
+  if (!canViewAdminData) return <div className={styles.root}><h1>Нет доступа</h1><Link href="/manager">Открыть мой кабинет</Link></div>;
   const cachedSales = readSalesSnapshot<SalesOverview>(salesKey)?.data;
   const cachedUsage = readSalesSnapshot<UsageOverview>(usageKey)?.data;
   const cachedBalance = readSalesSnapshot<Balance>(balanceKey)?.data;
@@ -97,11 +100,11 @@ export function Dashboard() {
     </header>
     {companyId && company && !company.capabilities.onec && <ManagerActivityPanel key={scope} companyId={companyId} />}
     <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}><div className={styles.toolbar}>
-      <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label="Загрузить выписку"><Upload size={18}/><span className={styles.uploadLabel}>Загрузить выписку</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", managerLinkCompanyId)} aria-label="Мои продажи →"><BarChart3 size={18}/><span className={styles.desktopOnly}>Мои продажи</span></Link></div>
+      <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label={bankButtonLabel}>{isObserver ? <Banknote size={18}/> : <Upload size={18}/>}<span className={styles.uploadLabel}>{bankButtonLabel}</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", managerLinkCompanyId)} aria-label={`${managerLinkLabel} →`}><BarChart3 size={18}/><span className={styles.desktopOnly}>{managerLinkLabel}</span></Link></div>
       <section className={styles.controls} aria-label="Период"><div className={styles.tabs}>{periods.map(([key,label]) => <button key={key} aria-pressed={period===key} onClick={() => selectDateAndPeriod(key,date)}>{label}</button>)}</div><div className={styles.dates}><DialogTrigger data-app-action="secondary" aria-label="Выбрать дату"><CalendarDays size={18}/></DialogTrigger><button data-app-action="secondary" className={styles.todayButton} onClick={() => selectDateAndPeriod(period,today())}>Сегодня</button></div><p className={styles.periodInfo}>{currentSales ? `${formatDate(currentSales.period.start)} — ${formatDate(currentSales.period.end)}` : formatDate(date)} · Сегодня: {formatDate(today())}</p></section>
     </div>
     <DialogPortal><DialogBackdrop className={styles.dialogBackdrop}/><DialogPopup className={styles.calendarDialog}><DialogTitle>Выбрать дату отчёта</DialogTitle><input aria-label="Дата отчёта" type="date" min="1900-01-01" max="2199-12-31" value={date} onChange={event => {if(event.target.value && event.target.validity.valid) {selectDateAndPeriod(period,event.target.value); setCalendarOpen(false);}}}/><DialogClose data-app-action="secondary" className={styles.closeButton}>Закрыть</DialogClose></DialogPopup></DialogPortal></Dialog>
-    {bankImportOpen && <BankImport userId={user.id} onClose={() => setBankImportOpen(false)} onChanged={() => retrySales(value => value + 1)} />}
+    {bankImportOpen && <BankImport userId={user.id} readOnly={isObserver} onClose={() => setBankImportOpen(false)} onChanged={() => retrySales(value => value + 1)} />}
     <Dialog>
       <section className={`${styles.panel} app-surface`}>
         <h2>Продажи компании</h2>
@@ -158,7 +161,7 @@ export function Dashboard() {
     </Dialog>
     <CompanySales period={period} date={date}/>
     <section className={`${styles.panel} app-surface`}><h2>DeepSeek</h2><p className={styles.muted}>Измеренные запросы этого приложения, не вся история аккаунта.</p>{usage.key === usageKey && usage.error ? <ErrorState retry={() => retryUsage(x=>x+1)} /> : !currentUsage ? <p>Загрузка…</p> : <><p>Учёт ведётся с {currentUsage.trackingStartedAt ? new Date(currentUsage.trackingStartedAt).toLocaleString('ru-RU') : 'неизвестной даты'}. Предыдущая история недоступна.</p>{currentUsage.recordingDegraded && <p role="alert">Часть записей могла не сохраниться.</p>}<div className={styles.metrics}><span>Запросы <strong>{number(currentUsage.totals.requests)}</strong></span><span>Ошибки <strong>{number(currentUsage.totals.failedRequests)}</strong></span><span>Вход <strong>{number(currentUsage.totals.promptTokens)}</strong></span><span>Выход <strong>{number(currentUsage.totals.completionTokens)}</strong></span><span>Всего токенов <strong>{number(currentUsage.totals.totalTokens)}</strong></span><span>Неизвестный расход <strong>{number(currentUsage.totals.unknownUsageRequests)}</strong></span></div>{currentUsage.totals.requests ? <><h3>Запросы</h3><Chart data={currentUsage.series} field="requests" label="Запросы DeepSeek" /><h3>Токены</h3><Chart data={currentUsage.series} field="totalTokens" label="Токены DeepSeek" /><details><summary>Данные графика запросов и токенов</summary>{currentUsage.series.map(row=><div key={row.date}>{row.date}: {row.requests} запросов, {number(row.totalTokens)} токенов; неизвестно: {row.unknownUsageRequests}</div>)}</details></> : <p>За этот период нет наблюдений.</p>}</>}
-      <div className={styles.balance}><h3>Баланс аккаунта</h3>{balance.key === balanceKey && balance.error ? <ErrorState retry={retryBalanceNow} /> : !currentBalance ? <p>Загрузка…</p> : currentBalance.status !== 'available' ? <><p>{currentBalance.status === 'unconfigured' ? 'Ключ не настроен' : 'Баланс временно недоступен'}</p><button onClick={retryBalanceNow}>Повторить</button></> : <><p>{currentBalance.isAvailable ? 'Доступен' : 'Недоступен для запросов'} · обновлён {new Date(currentBalance.checkedAt).toLocaleString('ru-RU')}</p>{currentBalance.balances.map(b=><p key={b.currency}><strong>{b.totalBalance} {b.currency}</strong> (бонусный {b.grantedBalance}, пополненный {b.toppedUpBalance})</p>)}</>}</div>
+      {canViewBalance && <div className={styles.balance}><h3>Баланс аккаунта</h3>{balance.key === balanceKey && balance.error ? <ErrorState retry={retryBalanceNow} /> : !currentBalance ? <p>Загрузка…</p> : currentBalance.status !== 'available' ? <><p>{currentBalance.status === 'unconfigured' ? 'Ключ не настроен' : 'Баланс временно недоступен'}</p><button onClick={retryBalanceNow}>Повторить</button></> : <><p>{currentBalance.isAvailable ? 'Доступен' : 'Недоступен для запросов'} · обновлён {new Date(currentBalance.checkedAt).toLocaleString('ru-RU')}</p>{currentBalance.balances.map(b=><p key={b.currency}><strong>{b.totalBalance} {b.currency}</strong> (бонусный {b.grantedBalance}, пополненный {b.toppedUpBalance})</p>)}</>}</div>}
     </section>
   </div>;
 }

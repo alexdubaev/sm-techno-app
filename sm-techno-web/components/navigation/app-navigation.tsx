@@ -6,6 +6,7 @@ export type AppNavItem = {
   label: string;
   mobileIcon: `/mobile-icons/${string}.webp`;
   adminOnly?: boolean;
+  requiresWrite?: boolean;
   isActive?: (pathname: string) => boolean;
   Icon: (props: SVGProps<SVGSVGElement>) => ReactNode;
 };
@@ -35,6 +36,7 @@ export const navigationGroups: AppNavGroup[] = [
       },
       {
         href: '/work-with-invoice',
+        requiresWrite: true,
         label: 'Работа со счетом',
         mobileIcon: '/mobile-icons/invoice-work.webp',
         Icon: DocumentIcon,
@@ -52,6 +54,7 @@ export const navigationGroups: AppNavGroup[] = [
     items: [
       {
         href: '/commercial-offers/new',
+        requiresWrite: true,
         label: 'Создать КП',
         mobileIcon: '/mobile-icons/offer-create.webp',
         Icon: DocumentIcon,

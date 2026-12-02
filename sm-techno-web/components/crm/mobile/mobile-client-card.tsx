@@ -41,6 +41,7 @@ type MobileClientCardProps = {
   activeActionsClientId: number | null;
   activeTab: 'primary' | number;
   canEditWorkspace: boolean;
+  readOnly?: boolean;
   usesAllocation?: boolean;
   client: CrmWorkspaceClient;
   children?: ReactNode;
@@ -58,6 +59,7 @@ export function MobileClientCard({
   activeActionsClientId,
   activeTab,
   canEditWorkspace,
+  readOnly = false,
   usesAllocation,
   client,
   children,
@@ -192,6 +194,7 @@ export function MobileClientCard({
           {usesAllocation ? <CrmClientPhoneActions
             clientId={client.id}
             phones={phones}
+            readOnly={readOnly}
             className="flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--app-control-radius)] bg-[#15803D] px-3 text-xs font-bold text-white outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
           /> : selectedPhone ? (
             <a

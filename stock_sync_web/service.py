@@ -259,7 +259,7 @@ class WebStockSyncService:
         self,
         *,
         user_id: int,
-        role: str,
+        role: str | None,
         is_active: bool,
         full_name: str | None = None,
         onec_username: str | None = None,
@@ -1616,7 +1616,7 @@ class WebStockSyncService:
             return
         from stock_sync_web.crm_allocation import CrmAllocationRepository
         with self.db.transaction() as conn:
-            if CrmAllocationRepository._active_admin(conn, user_id):
+            if CrmAllocationRepository.can_view_company_records(conn, user_id):
                 return
             CrmAllocationRepository.require_client(conn, user_id, record.get("crm_client_id"))
 
@@ -1625,7 +1625,7 @@ class WebStockSyncService:
             return records
         from stock_sync_web.crm_allocation import CrmAllocationRepository
         with self.db.transaction() as conn:
-            if CrmAllocationRepository._active_admin(conn, user_id):
+            if CrmAllocationRepository.can_view_company_records(conn, user_id):
                 return records
             scope, params = CrmAllocationRepository.client_scope(conn, user_id, "c.id")
             visible = {row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}

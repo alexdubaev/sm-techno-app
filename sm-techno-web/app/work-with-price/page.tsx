@@ -99,9 +99,9 @@ const PRICE_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function WorkWithPricePage() {
-  const { companyId, isAdmin } = useAuth();
+  const { companyId, isAdmin, isObserver } = useAuth();
   const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
-  if (!isAdmin) {
+  if (!isAdmin && !isObserver) {
     return (
       <AppShell>
         <div className="rounded-[16px] border border-[var(--border-color)] bg-white p-5 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
@@ -116,11 +116,10 @@ export default function WorkWithPricePage() {
     );
   }
 
-  return <WorkWithPriceAdminPage companyCatalog={companyCatalog} />;
+  return <WorkWithPriceAdminPage companyCatalog={companyCatalog} isAdmin={isAdmin} />;
 }
 
-function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean }) {
-  const isAdmin = true;
+function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: boolean; isAdmin: boolean }) {
   const [items, setItems] = useState<StockItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -1005,11 +1004,11 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
               {companyCatalog ? "Каталог товаров" : "Работа с прайсом"}
             </h1>
             <p className="mt-0.5 max-w-[62ch] text-[var(--text-secondary)]">
-              {companyCatalog
-                ? "Импортируйте артикулы, наименования и цены. Импорт каталога не меняет остатки на складах."
-                : isAdmin
-                ? "Тот же локальный каталог, что и в остатках: здесь можно импортировать позиции, добавлять их вручную, менять цену и остаток, а также удалять карточки по одной."
-                : "Просмотр локального прайса в режиме пользователя. Изменение каталога доступно только администратору."}
+              {!isAdmin
+                ? "Просмотр цен, остатков и складов."
+                : companyCatalog
+                  ? "Импортируйте артикулы, наименования и цены. Импорт каталога не меняет остатки на складах."
+                  : "Тот же локальный каталог, что и в остатках: здесь можно импортировать позиции, добавлять их вручную, менять цену и остаток, а также удалять карточки по одной."}
             </p>
           </div>
 
@@ -1177,7 +1176,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                     style={{ width: tableWidth }}
                   >
                     <colgroup>
-                      {PRICE_TABLE_COLUMNS.map((column) => (
+                      {PRICE_TABLE_COLUMNS.filter((column) => isAdmin || column.key !== 'action').map((column) => (
                         <col key={column.key} style={{ width: getWidth(column.key) }} />
                       ))}
                     </colgroup>
@@ -1191,7 +1190,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                         <ResizableTableHeader columnKey="stock" label="Остаток" onResizeStart={onResizeStart} className="px-3 py-2 font-semibold" />
                         <ResizableTableHeader columnKey="price" label="Цена" onResizeStart={onResizeStart} className="px-3 py-2 font-semibold" />
                         <ResizableTableHeader columnKey="amount" label="Сумма" onResizeStart={onResizeStart} className="px-3 py-2 font-semibold" />
-                        <ResizableTableHeader columnKey="action" label="Действия" onResizeStart={onResizeStart} className="px-3 py-2 font-semibold" />
+                        {isAdmin && <ResizableTableHeader columnKey="action" label="Действия" onResizeStart={onResizeStart} className="px-3 py-2 font-semibold" />}
                       </tr>
                     </thead>
                     <tbody>
@@ -1276,7 +1275,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                             <td className="border-t border-[var(--border-color)] px-3 py-1.5 text-[10px] font-semibold tabular-nums text-[var(--text-primary)]">
                               {formatMoney(getIntegerQuantity(rowQuantity) * item.price)}
                             </td>
-                            <td className="relative border-t border-[var(--border-color)] px-3 py-1.5 text-right">
+                            {isAdmin && <td className="relative border-t border-[var(--border-color)] px-3 py-1.5 text-right">
                               <div className="relative inline-flex" data-row-actions-root="true">
                                 <button
                                   type="button"
@@ -1292,7 +1291,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                                   <MoreIcon className="h-3.5 w-3.5 stroke-[2]" />
                                 </button>
                               </div>
-                            </td>
+                            </td>}
                           </tr>
                         );
                       })}
@@ -1473,6 +1472,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                         </div>
                       </div>
 
+                      {isAdmin && <>
                       <button
                         type="button"
                         disabled={isBusy}
@@ -1484,6 +1484,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                       <p className="mt-1 text-[9px] leading-[13px] text-[var(--text-secondary)]">
                         Кнопка открывает складские операции. «Добавить остаток» прибавляет количество и сохраняет его сразу.
                       </p>
+                      </>}
 
                       <div className="mt-2 space-y-1">
                         {selectedWarehouseBalances.length > 0 ? (
@@ -1563,10 +1564,10 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
               )}
             </section>
 
-            {isAdmin ? (
-              <section className="rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
+            <section className="rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
                 <button
                   type="button"
+                  aria-expanded={isWarehouseSettingsExpanded}
                   onClick={() => setIsWarehouseSettingsExpanded((current) => !current)}
                   className="flex w-full items-center justify-between gap-2 rounded-[10px] border border-[var(--border-color)] bg-[#FCFDFE] px-3 py-1.5 text-left transition hover:bg-white"
                 >
@@ -1578,9 +1579,10 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                       Локальные склады
                     </h2>
                     <p className="mt-1 text-[9px] text-[var(--text-secondary)]">
-                      {isWarehouseSettingsExpanded
-                        ? "Управляйте складами и выбирайте, какие включать в клиентский прайс."
-                        : "Разверните блок, чтобы управлять локальными складами."}
+                      {!isAdmin ? "Список складов и их участие в клиентском прайсе."
+                        : isWarehouseSettingsExpanded
+                          ? "Управляйте складами и выбирайте, какие включать в клиентский прайс."
+                          : "Разверните блок, чтобы управлять локальными складами."}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1596,7 +1598,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
 
                 {isWarehouseSettingsExpanded ? (
                   <>
-                    <div className="mt-1.5 flex gap-1.5">
+                    {isAdmin && <div className="mt-1.5 flex gap-1.5">
                       <input
                         value={warehouseNameInput}
                         onChange={(event) => setWarehouseNameInput(event.target.value)}
@@ -1611,7 +1613,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                       >
                         Добавить
                       </button>
-                    </div>
+                    </div>}
 
                     <div className="mt-1.5 space-y-1">
                       {warehouses.length > 0 ? (
@@ -1621,7 +1623,7 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                             aria-label={`Склад ${warehouse.name}`}
                             className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border-color)] bg-[#FCFDFE] px-2.5 py-2"
                           >
-                            {warehouseBeingRenamed?.id === warehouse.id ? (
+                            {isAdmin && warehouseBeingRenamed?.id === warehouse.id ? (
                               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                 <input
                                   ref={warehouseRenameInputRef}
@@ -1652,32 +1654,32 @@ function WorkWithPriceAdminPage({ companyCatalog }: { companyCatalog: boolean })
                                   <div className="text-[9px] text-[var(--text-secondary)]">
                                     ID: {warehouse.id}
                                   </div>
-                                  <WarehouseClientPriceToggle warehouse={warehouse} disabled={isBusy}
+                                  {isAdmin ? <WarehouseClientPriceToggle warehouse={warehouse} disabled={isBusy}
                                     onBusyChange={setIsBusy}
                                     onSaved={(updated) => setWarehouses((current) => current.map((row) => row.id === updated.id ? updated : row))} />
+                                  : <p>{warehouse.includeInClientPrice === false ? "Исключён из клиентского прайса" : "Включён в клиентский прайс"}</p>}
                                 </div>
-                                <div className="flex shrink-0 gap-1.5">
+                                {isAdmin && <div className="flex shrink-0 gap-1.5">
                                   <button type="button" disabled={isBusy} onClick={() => setWarehouseBeingRenamed({ id: warehouse.id, name: warehouse.name })} className="app-action-button app-action-button--xs">
                                     Переименовать
                                   </button>
                                   <button type="button" disabled={isBusy} onClick={() => void handleDeleteWarehouse(warehouse.id)} data-app-action="danger" className="app-action-button app-action-button--xs">
                                     Удалить
                                   </button>
-                                </div>
+                                </div>}
                               </>
                             )}
                           </fieldset>
                         ))
                       ) : (
                         <div className="rounded-[10px] border border-dashed border-[var(--border-color)] bg-[#FBFCFE] px-3 py-3 text-[10px] text-[var(--text-secondary)]">
-                          Пока нет складов. Добавьте первый склад вручную или импортируйте остатки из Excel.
+                          Пока нет складов.{isAdmin && " Добавьте первый склад вручную или импортируйте остатки из Excel."}
                         </div>
                       )}
                     </div>
                   </>
                 ) : null}
               </section>
-            ) : null}
 
             {isAdmin ? (
               <section className="rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">

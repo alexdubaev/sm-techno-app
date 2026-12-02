@@ -16,6 +16,7 @@ import { useAuth } from '@/components/auth-provider';
 import { MobileBottomNav } from '@/components/mobile/mobile-bottom-nav';
 import { MobileMoreMenu } from '@/components/mobile/mobile-more-menu';
 import { fetchCurrentUserDueCrmReminders } from '@/lib/api';
+import { appUserRoleLabels } from '@/lib/types';
 import { withCompanyNavigation } from '@/lib/company-context';
 import {
   isNavGroupActive,
@@ -75,11 +76,11 @@ function syncMenuWithRoute(
 export function AppShell({ children }: ShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAdmin, logout, company } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, logout, company } = useAuth();
   const seenReminderRevisions = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!user.id) return;
+    if (!user.id || isObserver) return;
     const checkDueReminders = () => {
       void fetchCurrentUserDueCrmReminders()
         .then((items) =>
@@ -111,12 +112,18 @@ export function AppShell({ children }: ShellProps) {
       window.removeEventListener('focus', checkDueReminders);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [router, user.id]);
+  }, [isObserver, router, user.id]);
 
   const visibleNavGroups = navigationGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.adminOnly || isAdmin).map((item) => isAdmin && item.href === '/manager' ? { ...item, label: 'Мои продажи' } : item),
+      items: group.items
+        .filter((item) => (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite))
+        .map((item) => {
+          if (item.href !== '/manager') return item;
+          if (isObserver) return { ...item, label: 'Продажи сотрудников' };
+          return isAdmin ? { ...item, label: 'Мои продажи' } : item;
+        }),
     }))
     .filter((group) => group.items.length > 0);
   const routeGroupLabel =
@@ -151,7 +158,7 @@ export function AppShell({ children }: ShellProps) {
     ? menuState.selectedGroupLabel
     : routeGroupLabel;
   const displayName = user.fullName.trim() || user.username;
-  const roleLabel = isAdmin ? 'Администратор' : 'Пользователь';
+  const roleLabel = appUserRoleLabels[user.role];
   const companyWordmark = company && !company.isLegacy ? (
     <span className="app-shell-company-wordmark max-w-full truncate text-center font-bold" title={company.name}>
       {company.name}
@@ -160,7 +167,7 @@ export function AppShell({ children }: ShellProps) {
   const mobilePrimaryItems = visibleNavGroups.flatMap((group) =>
     group.items.filter(
       (item) =>
-        item.href === (isAdmin ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
+        item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
     ),
   );
 

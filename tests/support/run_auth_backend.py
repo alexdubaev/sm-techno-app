@@ -41,6 +41,22 @@ def main() -> None:
         from tests.support.bank_e2e import install_bank_browser_fixture
         install_bank_browser_fixture(stock_sync_api)
 
+        # Seed an isolated second company without changing the administrator's
+        # normal permissions for the browser scenarios.
+        admin = stock_sync_api.SERVICE.db.get_user_by_username("admin")
+        os.environ["SM_TECHNO_OWNER_USER_ID"] = str(admin["id"])
+        try:
+            company = stock_sync_api.SERVICE.company_registry.create_company(
+                admin, name="SIRNICE", operation_key="observer-e2e-company",
+            )
+        finally:
+            os.environ.pop("SM_TECHNO_OWNER_USER_ID")
+        tenant = stock_sync_api.SERVICE.company_registry.resolve(admin, company["id"]).service
+        tenant.db.create_crm_client_card({
+            "document_name": "Клиент SIRNICE для просмотра",
+            "is_buyer": True,
+        })
+
         uvicorn.run(stock_sync_api.app, host=host, port=port, log_level="warning")
 
 

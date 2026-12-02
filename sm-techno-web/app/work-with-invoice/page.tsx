@@ -56,6 +56,20 @@ const INVOICE_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function WorkWithInvoicePage() {
+  const { isObserver } = useAuth();
+  if (isObserver) return (
+    <AppShell>
+      <section className="app-surface rounded-xl p-4">
+        <h1>Работа со счетом</h1>
+        <p>Создание счета доступно сотрудникам с правом редактирования.</p>
+        <Link className="underline" href="/orders">Открыть историю заказов</Link>
+      </section>
+    </AppShell>
+  );
+  return <InvoiceEditor />;
+}
+
+function InvoiceEditor() {
   const { isAdmin } = useAuth();
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [quantityInputs, setQuantityInputs] = useState<Record<string, string>>({});

@@ -19,6 +19,7 @@ import styles from './users.module.css';
 export type SettingsUser = AppUser & { hasRecoverableAppPassword?: boolean };
 export type RevealedPassword = { available: boolean; password: string | null };
 export type UsersSettingsProps = {
+  readOnly?: boolean;
   loadUsers: () => Promise<SettingsUser[]>;
   createUser: (payload: AppUserPayload) => Promise<SettingsUser>;
   updateUser: (
@@ -41,6 +42,7 @@ const mobileSnapshot = () => window.matchMedia('(max-width: 1023px)').matches;
 const serverSnapshot = () => false;
 
 export function UsersSettings({
+  readOnly = false,
   loadUsers,
   createUser,
   updateUser,
@@ -171,7 +173,7 @@ export function UsersSettings({
         : selected
           ? await updateUser(selected.id, {
               fullName: draft.fullName.trim(),
-              role: draft.role,
+              ...(draft.role !== selected.role ? { role: draft.role } : {}),
               isActive: draft.isActive,
               onecUsername: draft.onecUsername.trim(),
               ...(draft.appPassword ? { appPassword: draft.appPassword } : {}),
@@ -262,7 +264,7 @@ export function UsersSettings({
           </h1>
           <p>Учётные записи, роли и индивидуальный доступ к 1С</p>
         </div>
-        {mobile && !editing ? (
+        {mobile && !editing && !readOnly ? (
           <button data-app-action="primary"
             type="button"
             className={`${styles.primary} ${styles.mobileAdd}`}
@@ -288,7 +290,8 @@ export function UsersSettings({
             query={query}
             onQueryChange={setQuery}
             busy={busy}
-            hideCreate={mobile}
+            hideCreate={mobile || readOnly}
+            readOnly={readOnly}
             onSelect={(user) => {
               if (user.id !== selected?.id || creating)
                 requestChange(() => resetEditor(user));
@@ -302,7 +305,7 @@ export function UsersSettings({
             className={styles.card}
             onSubmit={(event) => {
               event.preventDefault();
-              void save();
+              if (!readOnly) void save();
             }}
             aria-label={
               creating ? 'Создание пользователя' : 'Карточка пользователя'
@@ -332,6 +335,7 @@ export function UsersSettings({
               <UserDetail
                 key={`${selected.id}:${revision}`}
                 user={selected}
+                readOnly={readOnly}
                 draft={draft}
                 onChange={changeDraft}
                 self={selected.id === currentUserId}
@@ -358,7 +362,7 @@ export function UsersSettings({
                   {creating ? 'Отмена' : 'Закрыть'}
                 </button>
               ) : null}
-              <button data-app-action="primary"
+              {!readOnly && <button data-app-action="primary"
                 type="submit"
                 className={styles.primary}
                 disabled={busy || (!creating && !changed)}
@@ -368,7 +372,7 @@ export function UsersSettings({
                   : creating
                     ? 'Создать пользователя'
                     : 'Сохранить изменения'}
-              </button>
+              </button>}
             </div>
           </form>
         ) : !mobile ? (
@@ -378,8 +382,7 @@ export function UsersSettings({
             </span>
             <h2>Выберите пользователя</h2>
             <p>
-              Откройте карточку слева, чтобы изменить данные, роль или доступ к
-              1С.
+              {readOnly ? 'Откройте карточку слева.' : 'Откройте карточку слева, чтобы изменить данные, роль или доступ к 1С.'}
             </p>
           </div>
         ) : null}

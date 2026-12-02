@@ -28,7 +28,7 @@ const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function CommercialOffersPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver } = useAuth();
   const [offers, setOffers] = useState<CommercialOffer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [deletingOfferId, setDeletingOfferId] = useState<number | null>(null);
@@ -107,12 +107,12 @@ export default function CommercialOffersPage() {
             <MetricChip label="Черновики" value={String(summary.draft)} />
             <MetricChip label="Отправлено" value={String(summary.sent)} />
             <MetricChip label="Сумма" value={formatMoney(summary.amount)} />
-            <Link
+            {!isObserver && <Link
               href={withCompanyNavigation("/commercial-offers/new")}
               className="app-action-button app-action-button--touch"
             >
               Создать КП
-            </Link>
+            </Link>}
             <button
               type="button"
               onClick={() => void loadOffers()}

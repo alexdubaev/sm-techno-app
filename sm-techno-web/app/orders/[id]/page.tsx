@@ -32,7 +32,7 @@ const ORDER_DETAILS_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function OrderDetailsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isObserver } = useAuth();
   const params = useParams<{ id: string }>();
   const orderId = Number(params?.id);
 
@@ -89,6 +89,7 @@ export default function OrderDetailsPage() {
   const commentLabel = sanitizeMetaValue(order?.comment, "Комментарий не указан");
   const canPrint = !!order && !isLoading;
   const canWriteoff =
+    !isObserver &&
     !!order &&
     order.status !== "posted_to_1c" &&
     order.status !== "written_off_locally" &&
@@ -248,12 +249,12 @@ export default function OrderDetailsPage() {
                   Документы клиента
                 </Link>
               ) : null}
-              <Link
+              {!isObserver && <Link
                 href="/work-with-invoice"
                 className="app-action-button app-action-button--xs"
               >
                 Перейти к счету
-              </Link>
+              </Link>}
             </div>
           </div>
 

@@ -1123,7 +1123,6 @@ test("foreign administrator workspace is read-only while lifecycle and conflict 
     readFile(crmClientDetailControllerUrl, "utf8"),
   ]);
 
-  assert.match(workspace, /const canEditWorkspace = ownerId === user\.id;/);
   assert.match(workspace, /if \(!canEditWorkspace\) return;/);
   assert.match(workspace, /canEditWorkspace \? <button type="button" onClick=\{\(\) => openTabEditor\("new"\)\}/);
   assert.match(workspace, /canEditWorkspace=\{canEditWorkspace\}/);

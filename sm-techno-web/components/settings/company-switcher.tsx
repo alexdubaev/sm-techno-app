@@ -5,7 +5,7 @@ import { useAuth } from '@/components/auth-provider';
 import { withCompanyContext } from '@/lib/company-context';
 
 export function CompanySwitcher() {
-  const { company, companies, isAdmin, isOwner, selectCompany } = useAuth();
+  const { company, companies, isAdmin, isObserver, isOwner, selectCompany } = useAuth();
   if (!company) return null;
 
   return (
@@ -20,7 +20,7 @@ export function CompanySwitcher() {
           {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      {(isOwner || isAdmin) && (
+      {(isOwner || isAdmin || isObserver) && (
         <Link className="app-action-button app-action-button--secondary min-h-11" href={withCompanyContext('/settings/companies', company.id)} prefetch={false}>
           Компании
         </Link>

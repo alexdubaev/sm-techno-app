@@ -342,6 +342,7 @@ function MobileClientDetailContent({
   const title = client.documentName || client.fullName || client.name;
 
   useEffect(() => {
+    if (options.readOnly) return;
     const openResultAfterCall = () => {
       if (callResultAfterReturn.current && document.visibilityState === 'visible') {
         callResultAfterReturn.current = false;
@@ -350,7 +351,7 @@ function MobileClientDetailContent({
     };
     document.addEventListener('visibilitychange', openResultAfterCall);
     return () => document.removeEventListener('visibilitychange', openResultAfterCall);
-  }, []);
+  }, [options.readOnly]);
 
   return (
     <Sheet
@@ -406,9 +407,10 @@ function MobileClientDetailContent({
             {pipelineCompanyId ? <CrmClientPhoneActions
               clientId={client.id}
               phones={getCrmClientPhones(contactClient, primaryContact)}
+              readOnly={options.readOnly}
               className={`${mobileButton} flex items-center justify-center gap-2`}
               onCall={() => { callResultAfterReturn.current = true; }}
-            /> : phone ? (
+            /> : phone && !options.readOnly ? (
               <a
                 href={`tel:${phone}`}
                 onClick={() => { callResultAfterReturn.current = true; }}
@@ -550,7 +552,7 @@ function MobileClientDetailContent({
                   setSheet({ kind: 'contact' });
                 }}
               />
-              <ClientSalesPanel key={client.id} clientId={client.id} isAdmin={options.isAdmin} />
+              <ClientSalesPanel key={client.id} clientId={client.id} isAdmin={options.isAdmin || !!options.readOnly} readOnly={options.readOnly} />
               {pipelineCompanyId && <ClientDealsPanel key={`${pipelineCompanyId}:${client.id}`} companyId={pipelineCompanyId} clientId={client.id} editable={canEditWorkspace} />}
             </>) : null}
             {section === 'history' ? (

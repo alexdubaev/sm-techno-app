@@ -38,6 +38,20 @@ const MANUAL_CLIENT_VALUE = "manual";
 const MANUAL_CLIENT_LABEL = "Новый локальный клиент";
 
 export default function NewCommercialOfferPage() {
+  const {isObserver, companyId} = useAuth();
+  if (isObserver) return (
+    <AppShell>
+      <section className="app-surface rounded-xl p-4">
+        <h1>Коммерческие предложения</h1>
+        <p>Создание предложения доступно сотрудникам с правом редактирования.</p>
+        <Link className="underline" href={withCompanyNavigation("/commercial-offers", companyId)}>Журнал КП</Link>
+      </section>
+    </AppShell>
+  );
+  return <CommercialOfferEditor />;
+}
+
+function CommercialOfferEditor() {
   const router = useRouter();
   const { companyId, isAdmin } = useAuth();
   const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);

@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import Image from 'next/image';
 import {
@@ -13,6 +13,7 @@ import {
 
 import {
   ApiRequestError,
+  COMPANY_ACCESS_LOST_EVENT,
   fetchCompanyAccess,
   fetchCurrentUser,
   invalidateApiCache,
@@ -43,6 +44,8 @@ import {
 type AuthContextValue = {
   user: AppUser;
   isAdmin: boolean;
+  isObserver: boolean;
+  canViewAdminData?: boolean;
   company: Company | null;
   companyId: string | null;
   companies: Company[];
@@ -64,8 +67,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [companyError, setCompanyError] = useState<string | null>(null);
   const sessionRevisionRef = useRef(0);
+  const companyReloadRevisionRef = useRef(0);
 
-  const loadCompanies = useCallback(async (userId: number, isCurrent: () => boolean) => {
+  const loadCompanies = useCallback(async (userId: number, isCurrentSession: () => boolean) => {
+    const revision = ++companyReloadRevisionRef.current;
+    const isCurrent = () => isCurrentSession() && companyReloadRevisionRef.current === revision;
     try {
       const nextAccess = await fetchCompanyAccess();
       if (!isCurrent()) return;
@@ -218,6 +224,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [resetSession]);
 
+  const observerCompanyId = company?.role === 'observer' ? company.id : null;
+  const sessionUserId = session?.user.id;
+
+  useEffect(() => {
+    if (!observerCompanyId || sessionUserId === undefined) return;
+
+    const handleCompanyAccessLost = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== observerCompanyId || getActiveCompanyId() !== observerCompanyId) return;
+
+      const revision = sessionRevisionRef.current;
+      setActiveCompanyId(null);
+      invalidateApiCache();
+      setCompany(null);
+      setAccess(null);
+      void loadCompanies(sessionUserId, () => sessionRevisionRef.current === revision);
+    };
+    window.addEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
+    return () => window.removeEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
+  }, [loadCompanies, observerCompanyId, sessionUserId]);
+
   const handleLogin = useCallback(
     async (username: string, password: string) => {
       const revision = sessionRevisionRef.current;
@@ -346,9 +372,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const isAdmin = company.role === 'admin';
+  const isObserver = company.role === 'observer';
   const value: AuthContextValue = {
-    user: { ...session.user, role: isAdmin ? 'admin' : 'user' },
+    user: { ...session.user, role: company.role === 'manager' ? 'user' : company.role },
     isAdmin,
+    isObserver,
+    canViewAdminData: isAdmin || isObserver,
     company,
     companyId: company.id,
     companies: access?.items ?? [],
@@ -359,7 +388,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshUser,
   };
 
-  return <AuthContext.Provider key={`${session.user.id}:${company.id}`} value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider key={`${session.user.id}:${company.id}:${company.role}`} value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

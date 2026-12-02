@@ -15,7 +15,7 @@ _lock = threading.Lock()
 _cache = None
 
 
-def balance(connection_factory=None, timeout=5):
+def balance(connection_factory=None, timeout=5, *, cache_only=False):
     global _cache
     key = (os.getenv('DEEPSEEK_API_KEY') or '').strip()
     checked = datetime.now(timezone.utc).isoformat()
@@ -26,6 +26,8 @@ def balance(connection_factory=None, timeout=5):
         if _cache and _cache[0] == fingerprint and time.monotonic() - _cache[1] < 60:
             return _cache[2].copy()
     result = dict(status='unavailable', checkedAt=checked, isAvailable=None, balances=[])
+    if cache_only:
+        return result
     conn = None; timer = None
     deadline = time.monotonic() + timeout
     try:

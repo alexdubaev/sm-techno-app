@@ -8,7 +8,7 @@ export type SettingsLandingProps = {
   totalUsersCount: number;
   activeUsersCount: number;
   usersHref: string;
-  onecHref: string;
+  onecHref?: string;
   onUsersNavigate?: MouseEventHandler<HTMLAnchorElement>;
   onOnecNavigate?: MouseEventHandler<HTMLAnchorElement>;
 };
@@ -66,14 +66,14 @@ export function SettingsLanding({
         </dl>
       </SettingsDestinationCard>
 
-      <SettingsDestinationCard
+      {onecHref && <SettingsDestinationCard
         description="Подключение, заказы, документы и НДС"
         href={onecHref}
         imageAlt="Обмен данными между СМ ТЕХНО и 1С"
         imageSrc="/mobile-icons/settings-onec.webp"
         onNavigate={onOnecNavigate}
         title="Интеграция с 1С"
-      />
+      />}
     </nav>
   );
 }

@@ -9,6 +9,7 @@ import { ClientDocumentsPanel, SpecificationGeneration } from '@/components/crm/
 import { DocumentExtractionPanel } from '@/components/crm/document-extraction-panel';
 import { RequisitesContractForm } from '@/components/crm/requisites-contract-form';
 import { confirmDocumentAssistantJob, fetchClientDocuments, fetchClients, fetchDocuments, fetchDocumentAssistantJob } from '@/lib/api';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { bindDocumentClient, matchDocumentClient, type ClientMatch } from '@/lib/document-workflows-api';
 import type { ClientDocumentsSummary, CrmClient, DocumentAssistantJob, GeneratedDocument } from '@/lib/types';
 import { DocumentSteps, documentStep, specificationStep } from './document-steps';
@@ -55,8 +56,8 @@ function useFocusNextStep(root: React.RefObject<HTMLElement | null>,view: View,s
 }
 
 export default function DocumentsWorkspace() {
-  const {isAdmin}=useAuth();
-  const [view,setView]=useState<View>('contract');
+  const {isAdmin,isObserver}=useAuth();
+  const [view,setView]=useState<View>(isObserver ? 'archive' : 'contract');
   const [contractJob,setContractJob]=useState<DocumentAssistantJob|null>(null);
   const [invoiceJob,setInvoiceJob]=useState<DocumentAssistantJob|null>(null);
   const [clientId,setClientId]=useState<number|null>(null);
@@ -88,6 +89,11 @@ export default function DocumentsWorkspace() {
     const params=new URLSearchParams(window.location.search);
     const id=Number(params.get('clientId'));
     const specId=Number(params.get('specClientId'));
+    if(isObserver) {
+      const existingClientId = id || specId;
+      if(Number.isSafeInteger(existingClientId) && existingClientId>0) void Promise.resolve().then(() => selectClient(existingClientId));
+      return;
+    }
     if(Number.isSafeInteger(id) && id>0) void Promise.resolve().then(() => {selectClient(id);setView('archive');});
     else if(Number.isSafeInteger(specId) && specId>0) void Promise.resolve().then(() => {specClientRef.current=specId;setSpecClientId(specId);setView('spec');});
     const invoice=params.get('invoiceJob');const contract=params.get('contractJob');
@@ -106,7 +112,7 @@ export default function DocumentsWorkspace() {
       else {setContractJob(job);if(!invoice){setView('contract');selectClient(job.clientId);}}
     },(e:unknown) => setError(failureText(e,'Не удалось восстановить задание.')));};
     if(contract) restore(contract,'requisites');if(invoice) restore(invoice,'invoice');
-  },[]);
+  },[isObserver]);
   useEffect(() => {
     if(!clientId) return;
     let alive=true;const version=contextVersion.current;
@@ -188,17 +194,18 @@ export default function DocumentsWorkspace() {
   return <AppShell><main ref={root} className="grid min-w-0 gap-4">
     <header className="app-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-color)] bg-white px-4 py-3">
       <div className="min-w-0"><h1 className="text-xl font-bold text-[var(--text-primary)]">Документы</h1><p className="text-sm text-[var(--text-secondary)]">Договоры и спецификации из реквизитов и счетов клиента.</p></div>
-      <Link href="/documents/journal" className={secondaryAction}><History className="h-4 w-4" aria-hidden="true" />Журнал документов</Link>
+      <Link href={withCompanyNavigation("/documents/journal")} className={secondaryAction}><History className="h-4 w-4" aria-hidden="true" />Журнал документов</Link>
     </header>
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start">
       <div className="grid min-w-0 gap-4">
-        <nav aria-label="Действия с документами" className="min-w-0">
+        {!isObserver && <nav aria-label="Действия с документами" className="min-w-0">
           <div className="app-segmented">{modes.map(({view:mode,label,Icon}) => <button key={mode} type="button" className="app-segmented__item gap-2" aria-pressed={view===mode} onClick={() => switchMode(mode)}><Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />{label}</button>)}</div>
-        </nav>
+        </nav>}
         {error ? <p role="alert" className="app-notice app-notice--error">{error}</p> : null}
         {view==='contract' ? <DocumentSteps kind="contract" step={contractStep} /> : null}
         {view==='spec' ? <DocumentSteps kind="spec" step={specStep} /> : null}
 
+        {!isObserver && <>
         <div data-view="contract" className={view==='contract' ? 'grid min-w-0 gap-4' : 'hidden'}>
           <DocumentExtractionPanel purpose="requisites" autoStart hideUseConfirmedAction restoredJob={contractJob} onActiveJobChange={(job) => selectJob('requisites',job)} onConfirmed={(job) => selectJob('requisites',job)} />
           {contractJob?.status==='confirmed' ? <ClientBinding key={`binding-${contractJob.id}`} active={view==='contract'} job={contractJob} clientName={summary?.clientId===contractJob.clientId ? summary.documentDisplayName : ''} onBound={async (job) => {setContractJob(job);await updated(job);}} /> : null}
@@ -223,16 +230,17 @@ export default function DocumentsWorkspace() {
           }} /> : null}
         </div>
 
+        </>}
         <div data-view="archive" className={view==='archive' ? 'grid min-w-0 gap-4' : 'hidden'}>
           <section className={card} aria-label="Архив клиента">
-            <div><h2 className={cardTitle}>Готовые документы клиента</h2><p className={muted}>Выберите клиента, чтобы загрузить готовый договор, спецификацию или вложение.</p></div>
+            <div><h2 className={cardTitle}>Готовые документы клиента</h2><p className={muted}>{isObserver ? 'Выберите клиента, чтобы открыть его документы.' : 'Выберите клиента, чтобы загрузить готовый договор, спецификацию или вложение.'}</p></div>
             <label className={fieldLabel}>Клиент<select className={control} value={clientId ?? ''} onChange={(e) => selectClient(Number(e.target.value)||null)}>
               <option value="">Выберите клиента</option>
               {!archiveHasClient && clientId!==null ? <option value={clientId}>{summary?.clientId===clientId ? summary.documentDisplayName : `Клиент #${clientId}`}</option> : null}
               {archiveOptions.map((c) => <option key={`${c.source}-${c.id}`} value={c.crmClientId ?? c.id}>{c.documentName || c.fullName || c.name} · {c.inn}</option>)}
             </select></label>
           </section>
-          {clientId ? <ClientDocumentsPanel key={`${clientId}-${documentsRevision}`} clientId={clientId} isAdmin={isAdmin} manage onChanged={() => {setRecent(null);setRecentRevision((value) => value+1);}} /> : null}
+          {clientId ? <ClientDocumentsPanel key={`${clientId}-${documentsRevision}`} clientId={clientId} isAdmin={isAdmin} manage={!isObserver} onChanged={() => {setRecent(null);setRecentRevision((value) => value+1);}} /> : null}
         </div>
       </div>
       <RecentDocuments recent={recent} error={recentError} onOpen={openArchive} />

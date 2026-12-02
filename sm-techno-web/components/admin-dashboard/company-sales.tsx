@@ -18,8 +18,8 @@ import styles from './company-sales.module.css';
 type Props = { period: PeriodKind; date: string };
 
 export function CompanySales({ period, date }: Props) {
-  const { user, isAdmin } = useAuth();
-  const scope = `${user.id}:${isAdmin ? 'admin' : 'user'}`;
+  const { user, isAdmin, isObserver, companyId } = useAuth();
+  const scope = isObserver ? `${companyId}:${user.id}:observer` : `${user.id}:${isAdmin ? 'admin' : 'user'}`;
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -80,7 +80,7 @@ export function CompanySales({ period, date }: Props) {
       .catch(error => { if (active && current === listSequence.current) { if (error?.status === 401 || error?.status === 403) { clearSalesSnapshot(listKey); setItems([]); setItemsKey(listKey); setItemsSavedAt(null); setPages(1); setTotal(0); } setListError(errorMessage(error)); setListErrorKey(listKey); } });
     return () => { active = false; listSequence.current += 1; };
   }, [period, date, query, page, unassigned, version, listKey]);
-  useEffect(() => { fetchCachedManagers().then(setManagers).catch(() => setManagers([])); }, [scope,managerReload]);
+  useEffect(() => { if (!isObserver) fetchCachedManagers().then(setManagers).catch(() => setManagers([])); }, [scope,managerReload,isObserver]);
   useEffect(() => {
     const changed = () => setVersion(value => value + 1);
     window.addEventListener('smtechno-bank-changed', changed);
@@ -158,7 +158,7 @@ export function CompanySales({ period, date }: Props) {
 
   const activeManagers = managers.filter(manager => manager.active && !manager.archived);
   return <section className={`${styles.panel} app-surface`} aria-labelledby="company-sales-title">
-    <header className={styles.heading}><div><h2 id="company-sales-title">Продажи</h2><p>Все оплаты компании. Назначьте или смените менеджера в карточке продажи.</p></div><strong>{visibleTotal.toLocaleString('ru-RU')}</strong></header>
+    <header className={styles.heading}><div><h2 id="company-sales-title">Продажи</h2><p>Все оплаты компании.{!isObserver && ' Назначьте или смените менеджера в карточке продажи.'}</p></div><strong>{visibleTotal.toLocaleString('ru-RU')}</strong></header>
     <div className={styles.filters}>
       <label className={styles.search}>Поиск продаж<input aria-label="Поиск продаж" value={query} placeholder="Клиент, счёт или платёж" onChange={event => { setQuery(event.target.value); setPage(1); }}/></label>
       <button type="button" data-app-action="secondary" aria-pressed={unassigned} onClick={() => { setUnassigned(value => !value); setPage(1); }}>Без менеджера</button>
@@ -182,9 +182,9 @@ export function CompanySales({ period, date }: Props) {
         {selected.documentNumber && <p className={styles.muted}>Платёжный документ № {selected.documentNumber}</p>}
         {selected.purpose && <details className={styles.purpose}><summary>Назначение платежа</summary><p>{selected.purpose}</p></details>}
         {selected.issue && <p className={styles.warning}>{selected.issue}</p>}
-        {selected.managerId && <p className={styles.current}>Продажа уже зачислена сотруднику. Смена менеджера изменит распределение начисления.</p>}
-        {selected.crmClientId === null && <p className={styles.warning}>Карточка CRM не связана с этой продажей. Выберите клиента, чтобы закрепить его за назначенным менеджером.</p>}
-        {selected.canAssignManager && <div className={styles.assignment}>
+        {!isObserver && selected.managerId && <p className={styles.current}>Продажа уже зачислена сотруднику. Смена менеджера изменит распределение начисления.</p>}
+        {selected.crmClientId === null && <p className={styles.warning}>Карточка CRM не связана с этой продажей.{!isObserver && ' Выберите клиента, чтобы закрепить его за назначенным менеджером.'}</p>}
+        {!isObserver && selected.canAssignManager && <div className={styles.assignment}>
           {selected.crmClientId === null && <>
             <label htmlFor="company-sale-crm-query">Клиент CRM</label>
             <div className={styles.clientSearch}><input id="company-sale-crm-query" value={crmQuery} onChange={event => setCrmQuery(event.target.value)} placeholder="Название или ИНН"/><button type="button" onClick={() => void findCrmClient()}>Найти</button></div>
