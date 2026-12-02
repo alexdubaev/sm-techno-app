@@ -1,11 +1,15 @@
 'use client';
 
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type RefObject } from 'react';
 import {
+  defaultCrmOwnershipFilters,
   filterAndSortCrmClients,
+  type CrmClientListOptions,
+  type CrmOwnershipFilters,
   type CrmSortMode,
   type PresenceFilter,
 } from '@/components/crm/crm-client-list-controls';
+import { CrmOwnershipFilterFields, type CrmOwnershipFilterOptions } from '@/components/crm/crm-ownership-filter-fields';
 import {
   MobileSheet,
   mobileButton,
@@ -17,6 +21,20 @@ export type CrmListControlValues = {
   sortMode: CrmSortMode;
   phoneFilter: PresenceFilter;
   emailFilter: PresenceFilter;
+};
+
+export const defaultCrmListControls: CrmListControlValues = { sortMode: 'manual', phoneFilter: 'all', emailFilter: 'all' };
+
+export function countCrmListControls(values: CrmListControlValues) {
+  return Number(values.sortMode !== 'manual') + Number(values.phoneFilter !== 'all') + Number(values.emailFilter !== 'all');
+}
+
+export type CrmOwnershipFilterConfig = {
+  values: CrmOwnershipFilters;
+  options: CrmOwnershipFilterOptions;
+  defaults?: CrmOwnershipFilters;
+  getManagerIds?: CrmClientListOptions['getManagerIds'];
+  onApply: (values: CrmOwnershipFilters) => void;
 };
 
 const sortChoices: { value: CrmSortMode; label: string }[] = [
@@ -39,6 +57,8 @@ export function MobileCrmFilterSheet({
   clients,
   search,
   syncFilter,
+  ownership,
+  finalFocus,
   onApply,
   onClose,
 }: {
@@ -46,15 +66,19 @@ export function MobileCrmFilterSheet({
   clients: CrmWorkspaceClient[];
   search: string;
   syncFilter: MobileSyncFilter;
+  ownership?: CrmOwnershipFilterConfig;
+  finalFocus?: RefObject<HTMLElement | null>;
   onApply: (values: CrmListControlValues) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(values);
+  const [draftOwnership, setDraftOwnership] = useState(ownership?.values ?? defaultCrmOwnershipFilters);
+  const getManagerIds = ownership?.getManagerIds;
   const id = useId();
   const count = useMemo(
     () =>
-      filterAndSortCrmClients(clients, { ...draft, search, syncFilter }).length,
-    [clients, draft, search, syncFilter],
+      filterAndSortCrmClients(clients, { ...draft, search, syncFilter, ownership: draftOwnership, getManagerIds }).length,
+    [clients, draft, search, syncFilter, draftOwnership, getManagerIds],
   );
   const countLabel =
     count % 10 === 1 && count % 100 !== 11 ? 'клиента' : 'клиентов';
@@ -64,7 +88,13 @@ export function MobileCrmFilterSheet({
       title="Фильтры и сортировка"
       description="Настройте список клиентов текущей вкладки."
       onClose={onClose}
+      finalFocus={finalFocus}
     >
+      {ownership ? (
+        <div className="mb-4 grid gap-3">
+          <CrmOwnershipFilterFields values={draftOwnership} options={ownership.options} onChange={setDraftOwnership} />
+        </div>
+      ) : null}
       <fieldset className="grid gap-1">
         <legend className="mb-2 text-sm font-bold">Сортировка</legend>
         {sortChoices.map(({ value, label }) => (
@@ -120,13 +150,10 @@ export function MobileCrmFilterSheet({
         <button data-app-action="secondary"
           type="button"
           className={mobileButton}
-          onClick={() =>
-            setDraft({
-              sortMode: 'manual',
-              phoneFilter: 'all',
-              emailFilter: 'all',
-            })
-          }
+          onClick={() => {
+            setDraft(defaultCrmListControls);
+            setDraftOwnership(ownership?.defaults ?? defaultCrmOwnershipFilters);
+          }}
         >
           Сбросить фильтры
         </button>
@@ -135,6 +162,7 @@ export function MobileCrmFilterSheet({
           className={`${mobileButton} border-transparent bg-[var(--brand-yellow)]`}
           onClick={() => {
             onApply(draft);
+            ownership?.onApply(draftOwnership);
             onClose();
           }}
         >

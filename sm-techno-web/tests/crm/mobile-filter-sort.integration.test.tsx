@@ -22,6 +22,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   fetchCrmTabs: vi.fn(),
   fetchPrimaryCrmClients: vi.fn(),
+  fetchPrimaryCrmArchive: vi.fn(),
+  fetchUsers: vi.fn(),
   fetchCrmClients: vi.fn(),
   fetchCrmReminders: vi.fn(),
   fetchCrmSyncStatus: vi.fn(),
@@ -59,12 +61,13 @@ function client(
   };
 }
 const clients = [
-  client(8, 'Вега', { phone: '+79990000000', email: 'v@example.test' }),
+  client(8, 'Вега', { phone: '+79990000000', email: 'v@example.test', city: 'Казань' }),
   client(3, 'Альфа', {
     phone: '  ',
     email: 'a@example.test',
     createdAt: '2026-09-03T09:00:00.000Z',
     workOwners: [{ userId: 7, fullName: 'Оператор' }],
+    region: 'Татарстан',
   }),
   client(5, 'Бета', {
     phone: '123',
@@ -86,6 +89,7 @@ function viewport(width: number) {
   });
 }
 beforeEach(() => {
+  auth.isAdmin = false;
   viewportListeners.clear();
   vi.stubGlobal(
     'matchMedia',
@@ -107,6 +111,8 @@ beforeEach(() => {
     orderVersion: 0,
   });
   vi.mocked(api.fetchCrmClients).mockResolvedValue(clients);
+  vi.mocked(api.fetchUsers).mockResolvedValue([]);
+  vi.mocked(api.fetchPrimaryCrmArchive).mockResolvedValue({ items: [], activeCount: clients.length, archivedCount: 0 });
   vi.mocked(api.fetchCrmReminders).mockResolvedValue([]);
   vi.mocked(api.fetchCrmSyncStatus).mockResolvedValue({
     status: 'synced',
@@ -137,6 +143,24 @@ async function ready() {
 }
 
 describe('shared desktop and mobile CRM list controls', () => {
+  test('SM Techno admin can combine the common ownership criteria with the existing contact filters', async () => {
+    auth.isAdmin = true;
+    const user = userEvent.setup();
+    await ready();
+    const sheet = await openSheet(user);
+    await user.selectOptions(sheet.getByLabelText('Менеджер'), '7');
+    expect(sheet.getByLabelText('Закрепление')).toHaveValue('assigned');
+    await user.selectOptions(sheet.getByLabelText('Город или регион'), 'татарстан');
+    await user.click(within(sheet.getByRole('group', { name: 'Почта' })).getByRole('radio', { name: 'Есть' }));
+    await user.click(sheet.getByRole('button', { name: 'Показать 1 клиента' }));
+    await waitFor(() => expect(cardNames()).toEqual(['Альфа']));
+    expect(mobile().getByRole('button', { name: 'Фильтры и сортировка: 4' })).toBeVisible();
+    const reopened = await openSheet(user);
+    await user.click(reopened.getByRole('button', { name: 'Сбросить фильтры' }));
+    await user.click(reopened.getByRole('button', { name: 'Показать 3 клиентов' }));
+    await waitFor(() => expect(cardNames()).toEqual(['Вега', 'Альфа', 'Бета']));
+  });
+
   test('keeps the mobile filter sheet close control visible above its scrollable filters', async () => {
     const user = userEvent.setup();
     await ready();

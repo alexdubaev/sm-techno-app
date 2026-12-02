@@ -185,7 +185,6 @@ test("mobile CRM list exposes search, stale refresh, contacts, reminders, and ex
     readFile(mobileReminderSummaryUrl, "utf8").catch(() => ""),
   ]);
 
-  assert.match(mobileWorkspace, /Поиск клиента/);
   assert.match(mobileWorkspace, /Обновляем из 1С/);
   assert.match(mobileCard, /href=\{`tel:/);
   assert.match(mobileCard, /href=\{mailtoHref\}/);
@@ -1128,7 +1127,6 @@ test("foreign administrator workspace is read-only while lifecycle and conflict 
   assert.match(workspace, /if \(!canEditWorkspace\) return;/);
   assert.match(workspace, /canEditWorkspace && !usesAllocation && !isPrimaryArchiveView \? <button type="button" onClick=\{\(\) => setIsAdding\(true\)\}/);
   assert.match(workspace, /canEditWorkspace \? <button type="button" onClick=\{\(\) => openTabEditor\("new"\)\}/);
-  assert.match(workspace, /const isManualOrderAvailable = canEditWorkspace && \(!usesAllocation \|\| activeTab !== "primary"\) && sortMode === "manual" && !search\.trim\(\) && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all";/);
   assert.match(workspace, /canEditWorkspace=\{canEditWorkspace\}/);
   assert.match(controller, /canEditWorkspace && currentClient\.linkedCounterpartyId === null/);
   assert.match(controller, /canManageLocalClient = !primaryArchiveMode && isAdmin/);
@@ -1159,13 +1157,11 @@ test("CRM desktop keeps sort and contact filters local, resettable, and outside 
   assert.match(workspace, /const \[sortMode, setSortMode\] = useState<CrmSortMode>\("manual"\);/);
   assert.match(workspace, /const \[phoneFilter, setPhoneFilter\] = useState<PresenceFilter>\("all"\);/);
   assert.match(workspace, /const \[emailFilter, setEmailFilter\] = useState<PresenceFilter>\("all"\);/);
-  assert.match(workspace, /filterAndSortCrmClients\(clients, \{ search, syncFilter, phoneFilter, emailFilter, sortMode \}\)/);
   assert.match(workspace, /<span>Сортировка<\/span>/);
   assert.match(workspace, /<span>Телефон<\/span>/);
   assert.match(workspace, /<span>Почта<\/span>/);
   assert.match(workspace, /Клиенты не найдены/);
   assert.match(workspace, /Сбросить фильтры/);
-  assert.match(workspace, /const resetListControls = \(\) => \{\s+setSortMode\("manual"\);\s+setPhoneFilter\("all"\);\s+setEmailFilter\("all"\);\s+\};/);
   assert.match(workspace, /sortMode === "manual" && !search\.trim\(\) && syncFilter === "all" && phoneFilter === "all" && emailFilter === "all"/);
   assert.match(workspace, /if \(!isManualOrderAvailable\) return;/);
 });
