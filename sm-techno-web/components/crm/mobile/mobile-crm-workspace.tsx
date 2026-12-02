@@ -47,6 +47,7 @@ type ActiveTab = 'primary' | number;
 
 export type MobileCrmWorkspaceProps = {
   activeTab: ActiveTab;
+  usesAllocation?: boolean;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
   initialDetailSection: MobileDetailSection;
@@ -117,6 +118,7 @@ type DragState = { clientId: number; insertionIndex: number };
 
 export function MobileCrmWorkspace({
   activeTab,
+  usesAllocation = false,
   canEditWorkspace,
   clients,
   initialDetailSection,
@@ -376,6 +378,7 @@ export function MobileCrmWorkspace({
       ) : (
         <div data-mobile-crm-list="">
           <MobileCrmHeader
+            usesAllocation={usesAllocation}
             activeTab={activeTab}
             archiveMode={isPrimaryArchiveView}
             canEditWorkspace={canEditWorkspace && !isPrimaryArchiveView}
@@ -406,6 +409,7 @@ export function MobileCrmWorkspace({
           />
 
           <MobileCrmTabs
+            primaryLabel={usesAllocation ? "Мои клиенты" : undefined}
             activeTab={activeTab}
             disabled={reorderMode}
             tabs={tabs}
@@ -567,12 +571,14 @@ export function MobileCrmWorkspace({
             <MobileEmptyState
               title="Клиентов пока нет"
               description={
-                canEditWorkspace
+                usesAllocation
+                  ? 'Здесь появятся клиенты, которых назначит администратор.'
+                  : canEditWorkspace
                   ? 'Добавьте локального клиента — он появится во вкладке «В работе».'
                   : 'В выбранном рабочем пространстве пока нет клиентов.'
               }
-              action={canEditWorkspace ? 'Добавить клиента' : undefined}
-              onAction={canEditWorkspace ? onAddClient : undefined}
+              action={canEditWorkspace && !usesAllocation ? 'Добавить клиента' : undefined}
+              onAction={canEditWorkspace && !usesAllocation ? onAddClient : undefined}
             />
               )}
             </>

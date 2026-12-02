@@ -8,6 +8,7 @@ type MobileCrmTabsProps = {
   activeTab: ActiveTab;
   disabled?: boolean;
   tabs: CrmTab[];
+  primaryLabel?: string;
   onTabChange: (tab: ActiveTab) => void;
 };
 
@@ -15,6 +16,7 @@ export function MobileCrmTabs({
   activeTab,
   disabled = false,
   tabs,
+  primaryLabel = "Клиенты 1С",
   onTabChange,
 }: MobileCrmTabsProps) {
   return (
@@ -26,7 +28,7 @@ export function MobileCrmTabs({
         <MobileTab
           active={activeTab === 'primary'}
           disabled={disabled}
-          label="Клиенты 1С"
+          label={primaryLabel}
           onClick={() => onTabChange('primary')}
         />
         {tabs.map((tab) => (

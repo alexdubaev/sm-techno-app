@@ -35,13 +35,13 @@
   Warehouse,
 } from "@/lib/types";
 import { loadAuthTokenFromStorage } from "@/lib/storage";
-import { getActiveCompanyId, type CompanyAccess } from "@/lib/company-context";
+import { getActiveCompanyId, LEGACY_COMPANY_ID, type CompanyAccess } from "@/lib/company-context";
 
 
 export class ApiRequestError extends Error {
   readonly status: number;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, readonly detail?: unknown) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
@@ -169,6 +169,8 @@ export function invalidateApiCache(reason: 'data' | 'session' = 'session') {
 }
 
 function canCacheGet(path: string) {
+  const companyId = getActiveCompanyId();
+  if (companyId && companyId !== LEGACY_COMPANY_ID) return false;
   return typeof window !== "undefined" && !path.startsWith("/api/auth/");
 }
 
@@ -356,11 +358,15 @@ export type CreateDocumentPayload = {
 async function parseJsonResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
   if (!response.ok) {
     let message = fallbackMessage;
+    let detail: unknown;
 
     try {
-      const data = (await response.json()) as { detail?: string };
+      const data = (await response.json()) as { detail?: string | { message?: string } };
+      detail = data.detail;
       if (typeof data.detail === "string" && data.detail.trim()) {
         message = data.detail.trim();
+      } else if (data.detail && typeof data.detail === "object" && typeof data.detail.message === "string") {
+        message = data.detail.message;
       }
     } catch {
       // Keep fallback if the response body is not JSON.
@@ -376,7 +382,7 @@ async function parseJsonResponse<T>(response: Response, fallbackMessage: string)
       window.dispatchEvent(new CustomEvent("sm-techno-auth-expired"));
     }
 
-    throw new ApiRequestError(message, response.status);
+    throw new ApiRequestError(message, response.status, detail);
   }
 
   return (await response.json()) as T;
@@ -968,6 +974,10 @@ export async function importCrmFile(payload: CrmImportPayload): Promise<CrmImpor
     payload,
     "Не удалось импортировать CRM Excel файл.",
   );
+}
+
+export async function importCrmQueueFile(payload: CrmImportPayload) {
+  return postCrmImport<CrmImportPreview>("/api/crm/import", payload, "Не удалось загрузить клиентов.");
 }
 
 export async function fetchCrmContacts(clientId: number, ownerId?: number): Promise<CrmContact[]> {

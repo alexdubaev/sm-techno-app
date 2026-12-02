@@ -508,10 +508,17 @@ class WebDatabase(Database):
         ("2026-11-01-deepseek-usage-v1", "_add_deepseek_usage"),
         ("2026-11-07-bank-statements-v1", "_add_bank_statements"),
         ("2026-11-07-bank-company-sales-v1", "_add_bank_company_sales"),
+        ("2026-12-02-crm-allocation-v1", "_add_crm_allocation"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH) -> None:
         super().__init__(db_path=db_path)
+        self.crm_allocation_enabled = False
+
+    @staticmethod
+    def _add_crm_allocation(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.crm_allocation import migrate
+        migrate(conn)
 
     def initialize(self) -> None:
         super().initialize()
@@ -602,6 +609,10 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-02-crm-allocation-v1":
+            tables = {"crm_client_allocations", "crm_allocation_commits"}
+            existing = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            return tables <= existing and "region" in {row["name"] for row in conn.execute("PRAGMA table_info(crm_clients)")}
         if version == "2026-11-07-bank-company-sales-v1":
             from stock_sync_web.bank_schema import company_migration_present
             return company_migration_present(conn)

@@ -1,0 +1,289 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+
+import { ApiRequestError, importCrmQueueFile, previewCrmImport, requestJsonWithInit } from "@/lib/api";
+import { withCompanyContext } from "@/lib/company-context";
+import type { CrmImportPreview } from "@/lib/types";
+
+type Manager = { id: number; name: string };
+type Client = { id: number; name: string; city: string | null; region: string | null; managerId: number | null; released: number };
+type Queue = { items: Client[]; managers: Manager[]; locations: string[] };
+type AllocationPreview = {
+  available: number;
+  requested: number;
+  counts: { managerId: number; count: number }[];
+};
+type AllocationResult = AllocationPreview & { allocations: { managerId: number; clientIds: number[] }[] };
+type History = { managerId: number | null; actorId: number; assignedAt: string; endedAt: string | null };
+
+const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm";
+const button = "app-action-button min-h-11 rounded-xl px-4 text-sm disabled:opacity-50";
+const secondary = "min-h-11 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm font-semibold disabled:opacity-50";
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : "Не удалось выполнить действие.";
+}
+
+function allocationRequest<T>(path: string, method: "POST" | "PUT", payload: object) {
+  return requestJsonWithInit<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
+    "Не удалось распределить клиентов.");
+}
+
+export function CrmAllocationWorkspace({ companyId }: { companyId: string }) {
+  const [queue, setQueue] = useState<Queue>();
+  const [search, setSearch] = useState("");
+  const [showAssigned, setShowAssigned] = useState(false);
+  const [limit, setLimit] = useState(50);
+  const [error, setError] = useState("");
+  const loadQueue = useCallback(async () => {
+    try {
+      setQueue(await requestJsonWithInit<Queue>("/api/crm/queue", {}, "Не удалось загрузить общую базу."));
+      setError("");
+    } catch (cause) {
+      setError(message(cause));
+    }
+  }, []);
+  useEffect(() => { void Promise.resolve().then(loadQueue); }, [loadQueue]);
+  const query = search.trim().toLocaleLowerCase("ru");
+  const items = queue?.items.filter((client) =>
+    (showAssigned || client.managerId === null)
+    && [client.name, client.city, client.region].some((value) => value?.toLocaleLowerCase("ru").includes(query)),
+  ) ?? [];
+  const free = queue?.items.filter((client) => client.managerId === null && !client.released).length ?? 0;
+  return (
+    <section className="mx-auto grid max-w-[1300px] gap-4">
+      <header className="app-surface rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+        <h1 className="text-2xl font-bold tracking-tight">Общая база</h1>
+        {queue ? <p className="mt-1 text-sm text-[var(--text-secondary)]">Всего клиентов {queue.items.length} · Готовы к распределению {free}</p> : null}
+      </header>
+      {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-700">{error}
+        <button type="button" className={secondary} onClick={() => void loadQueue()}>Повторить</button>
+      </div> : null}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <QueueImport onImported={loadQueue} />
+        {queue ? <DistributionForm managers={queue.managers} locations={queue.locations} onDistributed={loadQueue} /> : null}
+      </div>
+      <section className="app-surface grid gap-3 rounded-[22px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="grid min-w-0 flex-1 gap-1 text-sm font-semibold">
+            Поиск по базе
+            <input className={field} type="search" value={search} onChange={(event) => { setSearch(event.target.value); setLimit(50); }} placeholder="Компания, город или регион" />
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={showAssigned} onChange={(event) => { setShowAssigned(event.target.checked); setLimit(50); }} />
+            Показывать закреплённых
+          </label>
+        </div>
+        <output className="block text-sm text-[var(--text-secondary)]">{queue ? `Найдено: ${items.length}` : "Загружаем общую базу…"}</output>
+        <ul className="grid divide-y divide-[var(--border-color)]">
+          {items.slice(0, limit).map((client) => (
+            <li key={client.id}><QueueClient key={`${client.id}:${client.managerId}`} client={client} companyId={companyId} managers={queue?.managers ?? []} onChanged={loadQueue} /></li>
+          ))}
+        </ul>
+        {queue && !items.length ? <p className="py-3 text-sm text-[var(--text-secondary)]">В этой выборке нет клиентов.</p> : null}
+        {items.length > limit ? <button className={secondary} type="button" onClick={() => setLimit(limit + 50)}>Показать ещё</button> : null}
+      </section>
+    </section>
+  );
+}
+
+function DistributionForm({ managers, locations, onDistributed }: { managers: Manager[]; locations: string[]; onDistributed: () => Promise<void> }) {
+  const [managerIds, setManagerIds] = useState<number[]>([]);
+  const [quantity, setQuantity] = useState("10");
+  const [cityOrRegion, setCityOrRegion] = useState("");
+  const [includeReleased, setIncludeReleased] = useState(false);
+  const [preview, setPreview] = useState<AllocationPreview>();
+  const [result, setResult] = useState<AllocationResult>();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const perManager = Number(quantity);
+  const payload = { managerIds, perManager, cityOrRegion, includeReleased };
+  function reset() {
+    setPreview(undefined);
+    setResult(undefined);
+    setKey("");
+    setError("");
+  }
+  async function submit(commit: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      if (commit) {
+        const operationKey = key || globalThis.crypto.randomUUID();
+        setKey(operationKey);
+        const saved = await allocationRequest<AllocationResult>("/api/crm/distribution", "POST", { ...payload, idempotencyKey: operationKey });
+        setResult(saved);
+        setPreview(undefined);
+        setKey("");
+        await onDistributed();
+      } else {
+        setResult(undefined);
+        setPreview(await allocationRequest<AllocationPreview>("/api/crm/distribution/preview", "POST", payload));
+        setKey("");
+      }
+    } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.status === 409 && cause.detail && typeof cause.detail === "object" && "available" in cause.detail) {
+        setPreview(cause.detail as AllocationPreview);
+        await onDistributed();
+      }
+      setError(message(cause));
+    } finally { setBusy(false); }
+  }
+  return (
+    <details className="app-surface rounded-[20px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+      <summary className="cursor-pointer text-base font-bold">Распределить клиентов</summary>
+      <form className="mt-4 grid gap-3" onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-4">
+          <fieldset className="grid min-w-0 gap-1">
+            <legend className="mb-1 text-sm font-semibold">Менеджеры</legend>
+            {!managers.length ? <p className="text-sm text-[var(--text-secondary)]">В компании пока нет активных менеджеров.</p> : null}
+            <div className="grid max-h-44 gap-1 overflow-y-auto sm:grid-cols-2">
+              {managers.map((manager) => <label key={manager.id} className="flex min-h-10 items-center gap-2 break-words text-sm">
+                <input type="checkbox" checked={managerIds.includes(manager.id)} onChange={(event) => {
+                  reset();
+                  setManagerIds(event.target.checked ? [...managerIds, manager.id] : managerIds.filter((id) => id !== manager.id));
+                }} />{manager.name}
+              </label>)}
+            </div>
+          </fieldset>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Клиентов на менеджера
+              <input className={field} type="number" min={1} max={1000} required value={quantity} onChange={(event) => { reset(); setQuantity(event.target.value); }} />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Город или регион
+              <select className={field} value={cityOrRegion} onChange={(event) => { reset(); setCityOrRegion(event.target.value); }}>
+                <option value="">Вся база</option>
+                {locations.map((location) => <option key={location} value={location}>{location}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" checked={includeReleased} onChange={(event) => { reset(); setIncludeReleased(event.target.checked); }} />Включить ранее откреплённых</label>
+        </fieldset>
+        {preview ? <output className="block text-sm font-semibold">Доступно {preview.available} из {preview.requested} запрошенных</output> : null}
+        {result ? <div className="text-sm">
+          <output className="block font-semibold">Распределено {result.requested} клиентов</output>
+          <ul className="mt-1 grid gap-1">
+            {result.allocations.map((row) => <li key={row.managerId}>{managers.find((manager) => manager.id === row.managerId)?.name} · {row.clientIds.length}</li>)}
+          </ul>
+        </div> : null}
+        {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className={secondary} disabled={busy || !managerIds.length || !Number.isInteger(perManager) || perManager < 1 || perManager > 1000}>Проверить очередь</button>
+          {preview ? <button type="button" className={button} disabled={busy || preview.available < preview.requested} onClick={() => void submit(true)}>Распределить {preview.requested}</button> : null}
+        </div>
+      </form>
+    </details>
+  );
+}
+
+function QueueImport({ onImported }: { onImported: () => Promise<void> }) {
+  const [file, setFile] = useState<File>();
+  const [preview, setPreview] = useState<CrmImportPreview>();
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(commit: boolean) {
+    if (!file) return;
+    setError("");
+    setBusy(true);
+    try {
+      setPreview(await (commit ? importCrmQueueFile({ file }) : previewCrmImport({ file })));
+      if (commit) {
+        setSaved(true);
+        await onImported();
+      }
+    } catch (cause) {
+      setError(message(cause));
+      if (cause instanceof ApiRequestError && cause.detail && typeof cause.detail === "object" && "errors" in cause.detail) {
+        setPreview(cause.detail as CrmImportPreview);
+      }
+    } finally { setBusy(false); }
+  }
+  return (
+    <details className="app-surface rounded-[20px] border border-[var(--border-color)] bg-white p-4 sm:p-5">
+      <summary className="cursor-pointer text-base font-bold">Загрузить клиентов</summary>
+      <form className="mt-4 grid gap-3" onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
+        <p className="text-sm text-[var(--text-secondary)]">Выберите XLSX с листом «Клиенты». Достаточно колонки «Компания». Контакты можно добавить на отдельном листе «Контакты».</p>
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
+          Файл клиентов
+          <input type="file" accept=".xlsx" className="w-full min-w-0 rounded-xl border border-[var(--border-color)] p-2 text-sm" disabled={busy}
+            onChange={(event) => { setFile(event.target.files?.[0]); setPreview(undefined); setSaved(false); setError(""); }} />
+        </label>
+        {preview ? <>
+          <output className="block text-sm">{saved ? "Импорт завершён. " : ""}Новых клиентов {preview.clientsToCreate}, обновлений {preview.clientsToUpdate}, новых контактов {preview.contactsToCreate}, конфликтов {preview.duplicateConflicts}.</output>
+          {preview.columns?.length ? <ul aria-label="Распознанные колонки" className="flex flex-wrap gap-2 text-xs">
+            {preview.columns.map((column) => <li key={`${column.sheet}:${column.source}`} className="rounded-md border border-[var(--border-color)] px-2 py-1">
+              {column.sheet} · {column.source}{column.recognized ? "" : " (пропускается)"}
+            </li>)}
+          </ul> : null}
+          {preview.errors.length ? <ul className="grid max-h-48 gap-1 overflow-y-auto text-sm text-red-700">
+            {preview.errors.map((row, index) => <li key={index}>{row.sheet}, строка {row.row}. {row.message}</li>)}
+          </ul> : null}
+        </> : null}
+        {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={!file || busy || saved} className={secondary}>Проверить файл</button>
+          {preview && !saved && !preview.errors.length && !preview.duplicateConflicts
+            ? <button type="button" disabled={busy} className={button} onClick={() => void submit(true)}>Загрузить в общую базу</button> : null}
+        </div>
+      </form>
+    </details>
+  );
+}
+
+function QueueClient({ client, companyId, managers, onChanged }: { client: Client; companyId: string; managers: Manager[]; onChanged: () => Promise<void> }) {
+  const [selected, setSelected] = useState(String(client.managerId ?? ""));
+  const [history, setHistory] = useState<History[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const managerName = (id: number) => managers.find((manager) => manager.id === id)?.name ?? `Сотрудник №${id}`;
+  async function showHistory() {
+    try {
+      const result = await requestJsonWithInit<{ items: History[] }>(`/api/crm/clients/${client.id}/allocation`, {}, "Не удалось загрузить историю.");
+      setHistory(result.items);
+    } catch (cause) { setError(message(cause)); }
+  }
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await allocationRequest(`/api/crm/clients/${client.id}/allocation`, "PUT", {
+        managerId: selected ? Number(selected) : null,
+        expectedManagerId: client.managerId,
+      });
+      await onChanged();
+    } catch (cause) {
+      setError(message(cause));
+      if (cause instanceof ApiRequestError && cause.status === 409) await onChanged();
+    } finally { setBusy(false); }
+  }
+  return <div className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,auto)]">
+    <div className="min-w-0">
+      <Link href={withCompanyContext(`/crm?client=${client.id}`, companyId)} className="break-words text-sm font-semibold hover:underline">{client.name}</Link>
+      <p className="text-xs text-[var(--text-secondary)]">{[client.city, client.region].filter(Boolean).join(" · ") || "Местоположение не указано"}</p>
+      <p className="mt-1 text-xs">{client.managerId ? managerName(client.managerId) : client.released ? "Откреплён" : "Свободен"}</p>
+    </div>
+    <div className="grid min-w-0 gap-1">
+      <div className="flex flex-wrap gap-2">
+        <select aria-label={`Ответственный за «${client.name}»`} className={`${field} flex-1`} disabled={busy} value={selected} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">Без ответственного</option>
+          {client.managerId && !managers.some((manager) => manager.id === client.managerId) ? <option value={client.managerId}>{managerName(client.managerId)}</option> : null}
+          {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
+        </select>
+        <button className={secondary} type="button" onClick={() => void save()} disabled={busy || selected === String(client.managerId ?? "")}>
+          {selected === "" && client.managerId ? "Открепить" : client.managerId ? "Передать" : "Назначить"}
+        </button>
+      </div>
+      <details className="text-xs" onToggle={(event) => { if (event.currentTarget.open) void showHistory(); }}>
+        <summary className="cursor-pointer py-2 text-[var(--text-secondary)]">История закреплений</summary>
+        {history?.length ? <ul className="grid gap-1">{history.map((event) => <li key={event.assignedAt}>
+          {new Date(event.assignedAt).toLocaleString("ru-RU")} · {event.managerId ? managerName(event.managerId) : "Откреплён"}
+        </li>)}</ul> : <p>{history ? "Назначений пока не было." : "Загружаем историю…"}</p>}
+      </details>
+      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+    </div>
+  </div>;
+}

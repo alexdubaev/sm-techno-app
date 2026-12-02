@@ -99,6 +99,16 @@ class DocumentAssistantService:
         self.extractor=extractor or create_document_extractor(usage_sink=sink_for(service.db) if hasattr(service, "db") else None)
         self.source_reader=source_reader or DocumentSourceReader(self.limits)
 
+    def _require_assigned_client(self, actor, client_id):
+        if client_id is None or getattr(self.service, "onec_enabled", True):
+            return
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.service.db.transaction() as conn:
+            try:
+                CrmAllocationRepository.require_client(conn, int(actor["id"]), client_id)
+            except PermissionError as exc:
+                raise DocumentPermissionError(str(exc)) from exc
+
     def intake(self,actor,kind,file):
         from stock_sync_web.assistant_extraction import KINDS
         require_document_reader(actor)
@@ -120,6 +130,7 @@ class DocumentAssistantService:
     def start_extraction(self,actor,kind,client_id,asset_ids):
         from stock_sync_web.assistant_extraction import KINDS
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if not isinstance(kind,str) or kind not in KINDS or type(asset_ids) is not list or not 1<=len(asset_ids)<=10 or any(type(a) is not int or a<1 for a in asset_ids) or len(set(asset_ids))!=len(asset_ids):
             raise ValueError('Выберите от 1 до 10 исходных файлов задания.')
         if client_id is not None:
@@ -147,6 +158,7 @@ class DocumentAssistantService:
     def get_extraction(self,actor,job_id):
         require_document_reader(actor)
         row=self.repository.get_job(job_id)
+        self._require_assigned_client(actor, row['crm_client_id'])
         if row['crm_client_id'] is None and row['actor_user_id']!=int(actor['id']):
             raise DocumentPermissionError('Задание доступно только его автору до привязки к клиенту.')
         # A process interruption is visible after its bounded execution deadline; never silently retry running jobs.
@@ -160,8 +172,16 @@ class DocumentAssistantService:
 
     def list_extractions(self,actor,client_id=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if client_id is not None: self.repository.get_client_display(client_id)
-        return [self.get_extraction(actor,row['id']) for row in self.repository.list_jobs(int(actor['id']),client_id)]
+        jobs = []
+        for row in self.repository.list_jobs(int(actor['id']),client_id):
+            try:
+                jobs.append(self.get_extraction(actor,row['id']))
+            except DocumentPermissionError:
+                if getattr(self.service, "onec_enabled", True):
+                    raise
+        return jobs
 
     def run_extraction(self,job_id,resolve_actor=None):
         if not _extraction_slots.acquire(blocking=False): return
@@ -177,6 +197,7 @@ class DocumentAssistantService:
             actor = resolve_actor(row['actor_user_id']) if resolve_actor is not None else {
                 'id': row['actor_user_id'], 'role': 'manager', 'is_active': True,
             }
+            self._require_assigned_client(actor, row['crm_client_id'])
             with tempfile.TemporaryDirectory(prefix='sm-techno-inputs-') as directory:
                 workspace=Path(directory); texts=[]; images=[]
                 for aid in row['input_asset_ids']:
@@ -186,6 +207,7 @@ class DocumentAssistantService:
                     texts.extend(f'Источник #{aid}:\n{text}' for text in part_texts)
                     if part_images: texts.append(f'Источник #{aid}: изображения страниц в приложениях с {len(images)+1} по {len(images)+len(part_images)}.')
                     images.extend(part_images)
+                self._require_assigned_client(actor, row['crm_client_id'])
                 result=self.extractor.extract(ExtractionRequest(row['kind'],texts,images,row['input_asset_ids']))
             # Even injected adapters must pass the same untrusted-output validation.
             from stock_sync_web.assistant_extraction import validate_payload
@@ -266,11 +288,15 @@ class DocumentAssistantService:
         inn=str(fields.get('inn' if job['kind']=='requisites' else 'buyer_inn') or '').strip()
         kpp=str(fields.get('kpp' if job['kind']=='requisites' else 'buyer_kpp') or '').strip()
         if not inn: return {'status':'not_found','candidates':[]}
-        candidates=self.repository.preview_document_candidates(inn,kpp)
+        if getattr(self.service, "onec_enabled", True):
+            candidates = self.repository.preview_document_candidates(inn, kpp)
+        else:
+            candidates = self.repository.preview_document_candidates(inn, kpp, actor_id=int(actor["id"]))
         return {'status':'matched' if len(candidates)==1 else 'ambiguous' if candidates else 'not_found','candidates':candidates}
 
     def bind_client(self, actor, job_id, version, client_id, operation_key):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if type(version) is not int or type(client_id) is not int or client_id<1: raise ValueError('Проверьте клиента и версию задания.')
         return self.serialize_job(self.repository.bind_document_job(job_id,int(actor['id']),client_id,version,operation_key))
 
@@ -365,7 +391,9 @@ class DocumentAssistantService:
         if job['crm_client_id'] is not None:
             return job['crm_client_id'],{'status':'existing'}
         client_id,cached=self.repository.match_document_identity(card)
-        if client_id is not None: return client_id,{'status':'existing'}
+        if client_id is not None:
+            self._require_assigned_client(actor, client_id)
+            return client_id,{'status':'existing'}
         if cached: return self.repository.document_client_for_counterparty(cached),{'status':'existing'}
         # Same credential/rights and exact remote lookup as the existing /clients flow.
         # Failure here is handled by create_client, which retains a retryable local card.
@@ -522,6 +550,7 @@ class DocumentAssistantService:
         from stock_sync_web.assistant_extraction import validate_payload
         from stock_sync_web.assistant_repository import duplicate_specification_message
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if type(invoice_job_id) is not str or not invoice_job_id: raise ValueError('Выберите проверенное задание исходного счёта.')
         if document_date is not None:
             if type(document_date) is not str or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',document_date): raise ValueError('Дата спецификации должна быть в формате YYYY-MM-DD.')
@@ -687,6 +716,7 @@ class DocumentAssistantService:
 
     def list_documents(self,actor,client_id):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         client=self.repository.get_client_display(client_id)
         state=self.repository.get_client_document_state(client_id)
         assets=self.repository.list_client_assets(client_id)
@@ -702,6 +732,7 @@ class DocumentAssistantService:
 
     def upload_asset(self,actor,client_id,role,file,document_id=None,expected_version=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         self.repository.get_client_display(client_id)
         if document_id is not None:
             return self.upload_version(actor,client_id,document_id,role,file,expected_version)
@@ -723,6 +754,7 @@ class DocumentAssistantService:
 
     def import_document(self,actor,client_id,document_type,asset_id,number,document_date,contract_id=None,expected_version=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if document_type not in {'contract','specification'}: raise ValueError('Выберите договор или спецификацию.')
         if not isinstance(number,str) or not number.strip() or len(number.strip())>100: raise ValueError('Укажите подтверждённый номер документа (до 100 символов).')
         try: parsed=date.fromisoformat(document_date)
@@ -730,6 +762,7 @@ class DocumentAssistantService:
         with storage_operation_lock(self.service._storage_operation_root()):
             self.repository.get_client_document_state(client_id)
             asset=self.repository.get_asset(asset_id)
+            self._require_assigned_client(actor, asset['crm_client_id'])
             if asset['crm_client_id']!=client_id: raise DocumentNotFound('Файл не найден у клиента.')
             if asset['role'] not in {'archive','generated','final','contract_version'}: raise ValueError('Для импорта загрузите готовый документ.')
             self.read_asset(actor,asset_id)
@@ -741,6 +774,7 @@ class DocumentAssistantService:
         require_document_reader(actor)
         with storage_operation_lock(self.service._storage_operation_root()):
             asset=self.repository.get_asset(asset_id)
+            self._require_assigned_client(actor, asset['crm_client_id'])
             if asset['crm_client_id'] is None and asset['created_by_user_id'] != int(actor['id']):
                 raise DocumentPermissionError('Исходный файл доступен только автору задания до привязки к клиенту.')
             try:
@@ -752,6 +786,7 @@ class DocumentAssistantService:
 
     def upload_version(self,actor,client_id,document_id,role,file,expected_version,*,legal_snapshot=None,missing_fields=None):
         require_document_reader(actor)
+        self._require_assigned_client(actor, client_id)
         if expected_version is None or expected_version<1: raise ValueError('Укажите текущую версию документа.')
         with storage_operation_lock(self.service._storage_operation_root()):
             document=self.repository.get_document(document_id,client_id)

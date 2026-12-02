@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState, type SubmitEvent } from 'react';
+import { getActiveCompanyId, LEGACY_COMPANY_ID } from '@/lib/company-context';
 import {
   fetchBankClient,
   fetchManagers,
@@ -28,6 +29,8 @@ export function ClientSalesPanel({
   isAdmin: boolean;
   readOnly?: boolean;
 }) {
+  const companyId = getActiveCompanyId();
+  const canEditAssignment = isAdmin && !readOnly && (!companyId || companyId === LEGACY_COMPANY_ID);
   const [data, setData] = useState<BankClientSummary | null>(null);
   const [managers, setManagers] = useState<ManagerChoice[]>([]);
   const [managerId, setManagerId] = useState('');
@@ -47,7 +50,7 @@ export function ClientSalesPanel({
     let active = true;
     Promise.all([
       fetchBankClient(clientId),
-      isAdmin ? fetchManagers() : Promise.resolve([]),
+      canEditAssignment ? fetchManagers() : Promise.resolve([]),
     ])
       .then(([result, choices]) => {
         if (active) {
@@ -67,7 +70,7 @@ export function ClientSalesPanel({
     return () => {
       active = false;
     };
-  }, [clientId, isAdmin, revision]);
+  }, [clientId, canEditAssignment, revision]);
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!data || !startDate || (initialAssignment ? !managerId : !reason.trim())) return;
@@ -134,7 +137,7 @@ export function ClientSalesPanel({
               </span>
             )}
           </p>
-          {isAdmin && !readOnly && (
+          {canEditAssignment && (
             <details className={styles.details}>
               <summary>Назначить или изменить менеджера</summary>
               <p className={styles.muted}>

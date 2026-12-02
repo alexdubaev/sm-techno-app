@@ -281,6 +281,7 @@ export type CrmImportPreview = {
   contactsToCreate: number;
   contactsToUpdate: number;
   duplicateConflicts: number;
+  columns?: { sheet: string; source: string; recognized: boolean }[];
   skippedOneCLinked: number;
   skippedArchived: number;
   errors: CrmImportRowError[];

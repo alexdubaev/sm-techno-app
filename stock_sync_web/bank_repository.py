@@ -421,7 +421,7 @@ class BankRepository:
             # Confirmation pins the chosen CRM identity and document snapshot.
             client = self._row(conn, 'crm_clients', company['client_id'])
             classification = company['classification']
-        attribution = self.assignments.resolve_payment_assignment(conn, client['id'], op['date']) if client else None
+        attribution = self.assignments.resolve_operation_assignment(conn, client['id'], op['date'], operation_id) if client else None
         assignment = attribution['assignment'] if attribution else None
         if attribution and attribution['warning']:
             warnings.append(attribution['warning'])
@@ -901,16 +901,28 @@ class BankRepository:
         if client['is_inactive'] or client['crm_archived_at']:
             raise ManagerConflict('Клиент архивирован. Сначала восстановите его в CRM.')
         reason = f"Назначение менеджера из продажи: {detail['kind']} № {detail['id']}"
-        changed = self.assignments._set_assignment_in_transaction(conn, actor, client['id'], manager['id'],
-            detail['date'], reason, state['assignmentVersion'])
-        current = self.assignments.assignment_at(conn, client['id'], state['today'])
-        if detail['date'] < state['today'] and (not current or current['manager_id'] != manager['id']):
+        if self.db.crm_allocation_enabled:
+            # The financial adjudication is specific to this receipt, while CRM retains the assignment timeline.
+            if detail['kind'] == 'bank' and not state['existingSale']:
+                decision = self._decision(conn, detail['id'])
+                manual = json.loads(decision['manual_json'])
+                manual.update(adjudicatedManagerId=manager['id'], clientId=client['id'], reason=reason)
+                conn.execute('''UPDATE bank_decisions SET manual_json=?,version=version+1,reason=?,
+                    updated_by=?,updated_at=? WHERE operation_id=?''',
+                    (dump(manual),reason,actor['id'],now(),detail['id']))
+                conn.execute('''INSERT INTO bank_decision_audit(operation_id,actor_id,at,reason,before_json,after_json)
+                    VALUES(?,?,?,?,?,?)''', (detail['id'],actor['id'],now(),reason,decision['manual_json'],dump(manual)))
+        else:
             changed = self.assignments._set_assignment_in_transaction(conn, actor, client['id'], manager['id'],
-                state['today'], reason, changed['version'])
-        self._refresh_pending(conn, client['id'], actor['id'])
-        attribution = self.assignments.resolve_payment_assignment(conn, client['id'], detail['date'])
-        if not attribution['assignment'] or attribution['assignment']['manager_id'] != manager['id']:
-            raise ManagerConflict(attribution['explanation'])
+                detail['date'], reason, state['assignmentVersion'])
+            current = self.assignments.assignment_at(conn, client['id'], state['today'])
+            if detail['date'] < state['today'] and (not current or current['manager_id'] != manager['id']):
+                changed = self.assignments._set_assignment_in_transaction(conn, actor, client['id'], manager['id'],
+                    state['today'], reason, changed['version'])
+            self._refresh_pending(conn, client['id'], actor['id'])
+            attribution = self.assignments.resolve_payment_assignment(conn, client['id'], detail['date'])
+            if not attribution['assignment'] or attribution['assignment']['manager_id'] != manager['id']:
+                raise ManagerConflict(attribution['explanation'])
         if state['existingSale']:
             saved = self.managers.transfer_sale_in_transaction(conn, actor, state['existingSale']['id'], manager['id'],
                 state['sourcePeriod']['version'], state['targetPeriod']['version'], reason,
@@ -1062,6 +1074,8 @@ class BankRepository:
                 self._refresh(conn,row['id'],actor_id)
 
     def set_assignment(self, actor, client_id, manager_id, start_date, reason, version):
+        if self.db.crm_allocation_enabled:
+            raise ManagerConflict('Измените ответственного в общей базе CRM.')
         with self.db.transaction(immediate=True) as conn:
             actor = self._actor(conn,actor,True)
             self.assignments._set_assignment_in_transaction(conn,actor,client_id,manager_id,start_date,reason,version,

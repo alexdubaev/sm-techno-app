@@ -41,6 +41,7 @@ from stock_sync_web.company_context import (
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.crm_import import ImportValidationError
+from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -731,6 +732,8 @@ app.include_router(create_document_workflows_router(_get_current_user, _company_
 def _crm_error(exc: Exception) -> None:
     """Translate the repository's deliberate domain errors at the HTTP edge."""
     from stock_sync_web.assistant_repository import DocumentConflict
+    if isinstance(exc, AllocationConflict):
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
     if isinstance(exc, DocumentConflict):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if isinstance(exc, HTTPException):
@@ -769,7 +772,7 @@ def _crm_owner(repo: CrmRepository, current_user: dict[str, Any], requested_owne
     is_admin = str(current_user.get("role") or "") == "admin"
     # An administrator's target workspace is never implicit: this prevents a
     # browser URL from silently drifting between the administrator and employee.
-    if is_admin and requested_owner_id is None:
+    if is_admin and requested_owner_id is None and not repo.db.crm_allocation_enabled:
         raise HTTPException(status_code=400, detail="Для администратора укажите CRM сотрудника.")
     try:
         return repo.resolve_owner(
@@ -1268,7 +1271,7 @@ def crm_sync_status(
 @app.get("/api/references/counterparties")
 def list_counterparties(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
     return {
-        "items": [_serialize_counterparty(row) for row in _company_service().list_counterparties()]
+        "items": [_serialize_counterparty(row) for row in (_company_service().list_counterparties() if _company_service().onec_enabled else [])]
     }
 
 
@@ -1277,6 +1280,8 @@ def list_contracts(
     counterparty_id: int | None = Query(None),
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
+    if not _company_service().onec_enabled:
+        return {"items": []}
     counterparty_key: str | None = None
     if counterparty_id is not None:
         counterparties = _company_service().list_counterparties()
@@ -1317,8 +1322,8 @@ def create_client(
             actor_user_id=int(current_user["id"]) if current_user.get("id") is not None else None,
             payload=payload,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (ValueError, PermissionError) as exc:
+        _crm_error(exc)
     return {"client": _serialize_client(client), "sync": sync}
 
 
@@ -1548,6 +1553,48 @@ def reorder_primary_crm_clients(
         _crm_error(exc)
 
 
+def _crm_allocation(current_user, method, *args):
+    service = _company_service()
+    if service.onec_enabled:
+        raise HTTPException(status_code=404, detail="Очередь клиентов недоступна для этой компании.")
+    try:
+        from stock_sync_web.bank_repository import BankRepository
+        bank = BankRepository(service.db, service._storage_operation_root())
+        repo = CrmAllocationRepository(service.db, refresh_pending=bank._refresh_pending)
+        return getattr(repo, method)(int(current_user["id"]), *args)
+    except (PermissionError, ValueError) as exc:
+        _crm_error(exc)
+
+
+@app.get("/api/crm/queue")
+def crm_allocation_queue(current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "queue")
+
+
+@app.post("/api/crm/distribution/preview")
+def crm_allocation_preview(payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "preview", payload)
+
+
+@app.post("/api/crm/distribution")
+def crm_allocation_commit(payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    return _crm_allocation(current_user, "commit", payload, payload.get("idempotencyKey"))
+
+
+@app.put("/api/crm/clients/{client_id}/allocation")
+def crm_client_allocate(client_id: int, payload: dict[str, Any], current_user: dict[str, Any] = Depends(_get_current_user)):
+    if set(payload) != {"managerId", "expectedManagerId"} or any(
+        value is not None and (type(value) is not int or value < 1) for value in payload.values()
+    ):
+        raise HTTPException(status_code=400, detail="Укажите нового и текущего ответственного.")
+    return _crm_allocation(current_user, "change", client_id, payload["managerId"], payload["expectedManagerId"])
+
+
+@app.get("/api/crm/clients/{client_id}/allocation")
+def crm_client_allocation_history(client_id: int, current_user: dict[str, Any] = Depends(_get_current_user)):
+    return {"items": _crm_allocation(current_user, "history", client_id)}
+
+
 @app.get("/api/crm/clients")
 def list_crm_clients(
     owner_id: int | None = Query(None, alias="ownerId"),
@@ -1565,7 +1612,7 @@ def list_crm_clients(
             if bool(card.get("is_buyer"))
         ]
         work_owners_by_client_id = (
-            repo.list_active_work_owners_for_client_ids([int(card["id"]) for card in cards]) if primary_only else {}
+            repo.list_active_work_owners_for_client_ids([int(card["id"]) for card in cards]) if primary_only and not repo.db.crm_allocation_enabled else {}
         )
         contacts_by_client_id = repo.list_contacts_for_client_ids_for_actor(
             actor_id=actor_id,
@@ -1579,7 +1626,7 @@ def list_crm_clients(
             tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
             version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"]))
             preference = repo.get_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"]), client_id=int(card["id"])) if assignment else None
-            primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"])) if primary_only else None
+            primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=int(card["id"])) if primary_only and not repo.db.crm_allocation_enabled else None
             if primary_preference:
                 primary_order_version = max(primary_order_version, int(primary_preference.get("order_version") or 0))
             items.append(_serialize_crm_client(
@@ -2355,6 +2402,8 @@ def get_commercial_offer(
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _serialize_commercial_offer_details(bundle)
@@ -2374,6 +2423,8 @@ def mark_commercial_offer_sent(
             sent_to=str(payload.get("sentTo") or payload.get("sent_to") or "").strip(),
             notes=str(payload.get("notes") or "").strip(),
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _serialize_commercial_offer_details(bundle)
@@ -2406,6 +2457,8 @@ def download_commercial_offer_file(
             is_admin=str(current_user.get("role") or "") == "admin",
             kind=kind,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return StreamingResponse(
@@ -2500,6 +2553,7 @@ def generate_client_specification(client_id: int,payload: dict[str,Any],current_
 @app.post('/api/crm/clients/{client_id}/article-offers')
 def generate_client_article_offer(client_id: int,payload: dict[str,Any],current_user: dict[str,Any]=Depends(_get_current_user)):
     try:
+        _document_assistant()._require_assigned_client(current_user, client_id)
         if set(payload)-{'articlesJobId','operationKey'}:raise ValueError('Неизвестные поля запроса коммерческого предложения.')
         result=_document_assistant().generate_article_offer(current_user,client_id,payload.get('articlesJobId'),payload.get('operationKey'))
         return {'offer':_serialize_commercial_offer(result['offer']) if result['offer'] else None,
@@ -2620,6 +2674,8 @@ def get_document(
             user_id=int(current_user["id"]),
             is_admin=str(current_user.get("role") or "") == "admin",
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"document": _serialize_document(document)}
@@ -2641,6 +2697,8 @@ def download_document_file(
             content = path.read_bytes()
     except OSError as exc:
         _document_error(exc)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         from stock_sync_web.assistant_repository import DocumentConflict
         if isinstance(exc, DocumentConflict):

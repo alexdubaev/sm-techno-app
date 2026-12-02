@@ -68,6 +68,7 @@ class WebStockSyncService:
     ) -> None:
         self.db = db or WebDatabase()
         self.onec_enabled = onec_enabled
+        self.db.crm_allocation_enabled = not onec_enabled
         self.commercial_offer_template_path = Path(commercial_offer_template_path)
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
@@ -852,6 +853,11 @@ class WebStockSyncService:
         self, row: dict[str, Any], *, actor_user_id: int | None
     ) -> None:
         """Keep private, unlinked CRM leads out of legacy shared-client flows."""
+        if not self.onec_enabled:
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                CrmAllocationRepository.require_client(conn, actor_user_id, row["id"])
+            return
         if actor_user_id is None:
             return
         owner_user_id = row.get("crm_owner_user_id")
@@ -880,6 +886,12 @@ class WebStockSyncService:
 
     def list_clients(self, *, actor_user_id: int | None = None) -> list[dict[str, Any]]:
         local_rows = self.db.list_crm_clients()
+        if not self.onec_enabled:
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                scope, params = CrmAllocationRepository.client_scope(conn, actor_user_id, "c.id")
+                visible = {r["id"] for r in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
+            local_rows = [r for r in local_rows if r["id"] in visible]
         linked_counterparty_ids = {
             int(row["linked_counterparty_id"])
             for row in local_rows
@@ -923,7 +935,7 @@ class WebStockSyncService:
                 "onec_synced_at": "",
                 "is_linked_to_onec": True,
             }
-            for row in self.db.list_counterparties()
+            for row in (self.db.list_counterparties() if self.onec_enabled else [])
             if int(row["id"]) not in linked_counterparty_ids
         ]
         local_clients = [
@@ -1003,7 +1015,10 @@ class WebStockSyncService:
         self._ensure_no_client_inn_duplicate(card)
 
         if not self.onec_enabled:
-            row = self.db.create_crm_client_card(card)
+            from stock_sync_web.crm_allocation import CrmAllocationRepository
+            with self.db.transaction() as conn:
+                CrmAllocationRepository._require_admin(conn, actor_user_id)
+            row = self.db.create_crm_client_card(card, owner_user_id=actor_user_id)
             if on_local_created is not None:
                 on_local_created(int(row["id"]))
             return self._format_local_client(row), {
@@ -1520,13 +1535,15 @@ class WebStockSyncService:
             raise
 
     def list_commercial_offers_for_user(self, *, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
-        return self.db.list_commercial_offers(user_id=user_id, include_all=is_admin)
+        rows = self.db.list_commercial_offers(user_id=user_id, include_all=is_admin or not self.onec_enabled)
+        return self._filter_client_records(rows, user_id)
 
     def get_commercial_offer_for_user(self, *, offer_id: int, user_id: int, is_admin: bool) -> dict[str, Any]:
         bundle = self.db.get_commercial_offer_bundle(offer_id)
         owner_id = bundle["offer"].get("created_by_user_id")
-        if not is_admin and int(owner_id or 0) != int(user_id):
+        if self.onec_enabled and not is_admin and int(owner_id or 0) != int(user_id):
             raise ValueError("КП не найдено.")
+        self._require_record_client(bundle["offer"], user_id)
         return bundle
 
     def mark_commercial_offer_sent_for_user(
@@ -1573,11 +1590,32 @@ class WebStockSyncService:
             raise ValueError("Файл не найден на диске.")
         return path, filename
 
+    def _require_record_client(self, record, user_id):
+        if self.onec_enabled:
+            return
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.db.transaction() as conn:
+            if CrmAllocationRepository._active_admin(conn, user_id):
+                return
+            CrmAllocationRepository.require_client(conn, user_id, record.get("crm_client_id"))
+
+    def _filter_client_records(self, records, user_id):
+        if self.onec_enabled:
+            return records
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+        with self.db.transaction() as conn:
+            if CrmAllocationRepository._active_admin(conn, user_id):
+                return records
+            scope, params = CrmAllocationRepository.client_scope(conn, user_id, "c.id")
+            visible = {row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
+        return [record for record in records if record.get("crm_client_id") in visible]
+
     def list_documents_for_user(self, *, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
-        return self.db.list_documents(user_id=user_id, include_all=True)
+        return self._filter_client_records(self.db.list_documents(user_id=user_id, include_all=True), user_id)
 
     def get_document_for_user(self, *, document_id: int, user_id: int, is_admin: bool) -> dict[str, Any]:
         document = self.db.get_document(document_id)
+        self._require_record_client(document, user_id)
         return document
 
     def delete_document_for_user(self, *, document_id: int, user_id: int, is_admin: bool) -> None:
@@ -1804,6 +1842,8 @@ class WebStockSyncService:
     ) -> dict[str, Any]:
         normalized_source = str(client_source or "").strip().lower()
         if normalized_source in {"", "manual"}:
+            if not self.onec_enabled:
+                self._require_record_client({}, actor_user_id)
             snapshot_name = client_name.strip()
             if not snapshot_name:
                 raise ValueError("Укажите клиента.")
@@ -1813,7 +1853,7 @@ class WebStockSyncService:
                 "crm_client_id": None,
                 "client_name": snapshot_name,
             }
-        if normalized_source == "onec" and client_id:
+        if normalized_source == "onec" and client_id and self.onec_enabled:
             target = next(
                 (row for row in self.db.list_counterparties() if int(row["id"]) == int(client_id)),
                 None,
@@ -1850,7 +1890,7 @@ class WebStockSyncService:
         actor_user_id: int | None,
     ) -> dict[str, Any]:
         normalized_source = str(client_source or "").strip().lower()
-        if normalized_source == "onec" and client_id:
+        if normalized_source == "onec" and client_id and self.onec_enabled:
             target = next(
                 (row for row in self.db.list_counterparties() if int(row["id"]) == int(client_id)),
                 None,
@@ -1873,6 +1913,8 @@ class WebStockSyncService:
             target = self.db.get_crm_client(int(client_id))
             if not target:
                 raise ValueError("Локальный клиент не найден.")
+            if not self.onec_enabled:
+                self._require_legacy_client_access(target, actor_user_id=actor_user_id)
             self._require_legacy_client_active(target)
             return {
                 "client_source": "local",

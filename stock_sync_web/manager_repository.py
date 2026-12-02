@@ -333,8 +333,8 @@ class ManagerRepository:
                     # The same tax-identity/date rule is used by preview and the
                     # trusted ledger write, including duplicate CRM cards.
                     from stock_sync_web.bank_assignment_repository import BankAssignmentRepository
-                    assignment = BankAssignmentRepository.resolve_payment_assignment(
-                        conn, crm_client_id, date_value)['assignment']
+                    assignment = BankAssignmentRepository(self.db).resolve_operation_assignment(
+                        conn, crm_client_id, date_value, bank_operation_id)['assignment']
                     if not assignment or assignment['manager_id'] != manager_id:
                         raise ManagerConflict('Закрепление клиента изменилось. Обновите результат.')
                     if before['terms'] is None:
@@ -468,9 +468,14 @@ class ManagerRepository:
         if not conn.execute('''SELECT 1 FROM manager_accounts a JOIN users u ON u.id=a.user_id
             WHERE a.id=? AND u.is_active=1''', (manager_id,)).fetchone():
             raise ManagerConflict('Менеджер неактивен или удалён.')
-        assignment = conn.execute('''SELECT manager_id FROM crm_sales_assignments WHERE client_id=?
-            AND start_date<=? AND (end_date IS NULL OR end_date>?)''',
-            (client['id'], operation['date'], operation['date'])).fetchone()
+        if self.db.crm_allocation_enabled:
+            from stock_sync_web.bank_assignment_repository import BankAssignmentRepository
+            assignment = BankAssignmentRepository(self.db).resolve_operation_assignment(
+                conn, client['id'], operation['date'], operation_id)['assignment']
+        else:
+            assignment = conn.execute('''SELECT manager_id FROM crm_sales_assignments WHERE client_id=?
+                AND start_date<=? AND (end_date IS NULL OR end_date>?)''',
+                (client['id'], operation['date'], operation['date'])).fetchone()
         if not assignment or assignment['manager_id'] != manager_id:
             raise ManagerConflict('Закрепление клиента изменилось. Обновите результат.')
         updated = conn.execute('''UPDATE manager_periods SET version=version+1
