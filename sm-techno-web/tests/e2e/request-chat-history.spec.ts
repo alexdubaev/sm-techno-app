@@ -163,4 +163,3 @@ test('opens a message older than the latest page and downloads its protected att
     await expect(page.getByRole('navigation', { name: 'Разделы заявки' })).toHaveCount(0);
   }
 });
-
