@@ -49,6 +49,12 @@ from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.request_board import create_request_board_router
 from stock_sync_web.request_supply import create_request_supply_router
+from stock_sync_web.request_notifications import (
+    create_request_telegram_router,
+    load_config as load_request_telegram_config,
+    queue_notification as queue_request_telegram_notification,
+    run_request_telegram_worker,
+)
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
 from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
@@ -86,7 +92,7 @@ _selected_context: ContextVar[CompanyContext | None] = ContextVar("selected_comp
 
 @asynccontextmanager
 async def _app_lifespan(_: FastAPI):
-    """Run the optional incremental counterparty pull without affecting readiness."""
+    """Run optional background services without affecting readiness."""
     stop_event = asyncio.Event()
     task: asyncio.Task[None] | None = None
     raw_user_id = os.environ.get("SM_TECHNO_CRM_SYNC_USER_ID", "").strip()
@@ -117,12 +123,18 @@ async def _app_lifespan(_: FastAPI):
                     except TimeoutError:
                         pass
             task = asyncio.create_task(poll_counterparties())
+    telegram_config = load_request_telegram_config()
+    telegram_task = asyncio.create_task(
+        run_request_telegram_worker(lambda: SERVICE.company_registry, stop_event, telegram_config)
+    ) if telegram_config else None
     try:
         yield
     finally:
         stop_event.set()
         if task is not None:
             await task
+        if telegram_task is not None:
+            await telegram_task
 
 ALLOWED_ORIGINS = [
     origin.strip()
@@ -796,7 +808,14 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
 app.include_router(create_request_board_router(get_requests_context))
-app.include_router(create_request_supply_router(get_requests_context))
+def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):
+    queue_request_telegram_notification(
+        conn, company_id, event_id, kind, creator_user_id, registry=get_company_registry(),
+    )
+
+
+app.include_router(create_request_supply_router(get_requests_context, _queue_request_telegram))
+app.include_router(create_request_telegram_router(get_requests_context, get_company_registry))
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
 app.include_router(create_bank_router(

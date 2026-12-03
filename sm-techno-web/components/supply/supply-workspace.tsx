@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { RequestDeal } from '@/components/requests/request-deal';
+import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
 import { withCompanyContext } from '@/lib/company-context';
 import { RequestChat } from './request-chat';
 import { supplyDate, supplyLabels, supplyRequest, type SupplyCard } from './supply-api';
@@ -60,6 +61,7 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
       <button className="min-h-11 rounded-lg border border-[var(--border-color)] px-3 text-sm font-medium"
         type="button" onClick={reload}>Обновить список</button>
     </div>
+    <RequestTelegramSettings />
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}
     {requestId && <article className="grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] p-4">

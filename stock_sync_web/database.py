@@ -514,6 +514,7 @@ class WebDatabase(Database):
         ("2026-12-03-request-board-v1", "_add_request_board"),
         ("2026-12-03-request-supply-v1", "_add_request_supply"),
         ("2026-12-03-request-deals-v1", "_add_request_deals"),
+        ("2026-12-03-request-telegram-v1", "_add_request_telegram"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -530,6 +531,11 @@ class WebDatabase(Database):
         if is_observer_read():
             connection.execute("PRAGMA query_only = ON")
         return connection
+
+    @staticmethod
+    def _add_request_telegram(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_notifications import migrate
+        migrate(conn)
 
     @staticmethod
     def _add_crm_allocation(conn: sqlite3.Connection) -> None:
@@ -650,6 +656,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-03-request-telegram-v1":
+            from stock_sync_web.request_notifications import migration_present
+            return migration_present(conn)
         if version == "2026-12-03-request-deals-v1":
             return conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_deals'"
