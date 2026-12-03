@@ -73,8 +73,8 @@ async def bounded_body(request, maximum):
         if size < 0 or size > maximum: raise HTTPException(413, 'Превышен допустимый размер запроса.')
     data = bytearray()
     async for chunk in request.stream():
+        if len(data) + len(chunk) > maximum: raise HTTPException(413, 'Превышен допустимый размер запроса.')
         data.extend(chunk)
-        if len(data) > maximum: raise HTTPException(413, 'Превышен допустимый размер запроса.')
     return bytes(data)
 
 

@@ -181,3 +181,10 @@ def test_private_opt_in_and_company_delivery(auth_api, monkeypatch):
     polls = transport.polls
     assert worker.tick() is False
     assert transport.polls == polls
+
+    config = Config("unused", "replacement_bot", "https://crm.example.test", "synthetic-replacement")
+    assert client.get(f"{base}/status", headers=supplier).json()["linked"] is False
+    assert enable(admin).status_code == 200
+    response = client.post(f"{base}/link", headers=supplier)
+    assert response.status_code == 200
+    assert urlsplit(response.json()["url"]).path == "/replacement_bot"

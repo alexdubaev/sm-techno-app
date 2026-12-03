@@ -1,6 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 const backendApiBaseUrl = process.env.BACKEND_API_BASE_URL?.replace(/\/$/, "");
 
 const requestHeaderNames = [
@@ -27,10 +27,27 @@ type RouteContext = {
   params: Promise<{ path: string[] }>;
 };
 
-async function streamNative(request: Request, target: URL, headers: Headers): Promise<Response> {
+function uploadTooLarge() {
+  return Response.json({ detail: "Превышен допустимый размер запроса." }, {
+    status: 413, headers: { "Cache-Control": "no-store" },
+  });
+}
+
+async function streamNative(request: Request, target: URL, headers: Headers, maxBytes?: number): Promise<Response> {
+  const announcedLength = request.headers.get("content-length");
+  if (maxBytes !== undefined && announcedLength !== null && Number(announcedLength) > maxBytes) {
+    void request.body?.cancel().catch(() => undefined);
+    return uploadTooLarge();
+  }
+
   return new Promise((resolve, reject) => {
     const send = target.protocol === "https:" ? httpsRequest : httpRequest;
-    const upstream = send(target, { method: request.method, headers: Object.fromEntries(headers) }, (incoming) => {
+    const body = request.body && Readable.fromWeb(request.body as import("node:stream/web").ReadableStream);
+    const upstream = send(target, { method: request.method, headers: Object.fromEntries(headers), signal: request.signal }, (incoming) => {
+      if (maxBytes !== undefined && body && !body.readableEnded) {
+        body.destroy();
+        upstream.end();
+      }
       const responseHeaders = new Headers();
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (!hopByHopResponseHeaders.has(name.toLowerCase()) && value !== undefined) {
@@ -41,11 +58,35 @@ async function streamNative(request: Request, target: URL, headers: Headers): Pr
       resolve(new Response(Readable.toWeb(incoming) as ReadableStream, { status: incoming.statusCode ?? 502, headers: responseHeaders }));
     });
     upstream.on("error", reject);
-    if (request.body) {
-      const body = Readable.fromWeb(request.body as import("node:stream/web").ReadableStream);
-      body.on("error", () => upstream.destroy());
+    upstream.on("close", () => body?.destroy());
+    if (!body) {
+      upstream.end();
+      return;
+    }
+    body.on("error", (error) => upstream.destroy(error));
+    if (maxBytes === undefined) {
       body.pipe(upstream);
-    } else upstream.end();
+      return;
+    }
+    let received = 0;
+    const limit = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        received += chunk.length;
+        if (received > maxBytes) {
+          callback(new Error("Request body exceeds upload limit"));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    limit.on("error", () => {
+      resolve(uploadTooLarge());
+      upstream.destroy();
+    });
+    body.on("close", () => {
+      if (!body.readableEnded) limit.destroy();
+    });
+    body.pipe(limit).pipe(upstream);
   });
 }
 
@@ -73,6 +114,16 @@ async function proxyRequest(request: Request, context: RouteContext) {
   try {
     const nativeShortcut = request.method === "POST" && path.length === 3 && path[0] === "shortcuts" && path[1] === "stock" && (path[2] === "intake" || path[2] === "resolve");
     if (nativeShortcut) return await streamNative(request, targetUrl, headers);
+    const supplyUpload = request.method === "POST" && path.length === 3 && (
+      (path[0] === "requests" && ["handoff", "messages"].includes(path[2]))
+      || (path[0] === "supply" && ["answer", "messages"].includes(path[2]))
+    );
+    if (supplyUpload) {
+      const contentType = headers.get("content-type")?.split(";", 1)[0].toLowerCase();
+      const formOverhead = 64 * 1024;
+      const fileLimit = contentType === "multipart/form-data" ? 24 * 1024 * 1024 : 0;
+      return await streamNative(request, targetUrl, headers, fileLimit + formOverhead);
+    }
     const body = ["GET", "HEAD"].includes(request.method)
       ? undefined
       : await request.arrayBuffer();

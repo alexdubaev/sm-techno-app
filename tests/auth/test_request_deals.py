@@ -128,5 +128,7 @@ def test_supplier_can_only_see_the_number_after_handoff(auth_api, monkeypatch):
     ])
     assert handoff.status_code == 200, handoff.text
     deal_number = created.json()["deal"]["id"]
-    assert api.get(deal_path, headers=supplier).json() == {"deal": {"id": deal_number}, "canCreate": False}
+    supplier_deal = api.get(deal_path, headers=supplier)
+    assert supplier_deal.headers["cache-control"] == "no-store"
+    assert supplier_deal.json() == {"deal": {"id": deal_number}, "canCreate": False}
     assert api.post(deal_path, headers=supplier).status_code == 403

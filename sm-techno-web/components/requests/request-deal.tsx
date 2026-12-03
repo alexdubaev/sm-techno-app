@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { useAuth } from '@/components/auth-provider';
 import { Button } from '@/components/ui/button';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
@@ -14,6 +15,7 @@ type Props = {
   clientId?: number | null;
   archivedAt?: string | null;
   reload?: () => void;
+  destination?: boolean;
 };
 
 type DealResult = {
@@ -25,7 +27,20 @@ export function RequestDeal(props: Props) {
   return <DealPanel key={`${props.companyId}:${props.requestId}:${props.scope}`} {...props} />;
 }
 
-function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload }: Props) {
+export function RequestDealDestination({ requestId, scope }: Pick<Props, 'requestId' | 'scope'>) {
+  const { company } = useAuth();
+  if (!company) return null;
+  const back = scope === 'supply' ? '/supply' : '/requests';
+  return (
+    <section className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
+      <Link className="inline-flex min-h-11 items-center underline"
+        href={withCompanyContext(`${back}?request=${requestId}`, company.id)}>К заявке</Link>
+      <RequestDeal companyId={company.id} requestId={requestId} scope={scope} destination />
+    </section>
+  );
+}
+
+function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, destination = false }: Props) {
   const [result, setResult] = useState<DealResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -68,22 +83,32 @@ function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload }
 
   const deal = result?.deal;
   const canCreate = scope === 'requests' && result?.canCreate && !archivedAt;
+  if (destination) {
+    if (error) return <p role="alert" className="text-destructive">{error}</p>;
+    if (!result) return <output>Загружаем сделку…</output>;
+    if (!deal) return <p>Сделка по заявке ещё не создана.</p>;
+    return (
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold">Сделка №{deal.id}</h1>
+        {'title' in deal && <p>{deal.title} · {dealStages[deal.stage]}</p>}
+      </div>
+    );
+  }
   if (!deal && !canCreate && !error) return null;
 
-  const anchor = `request-deal-${requestId}`;
   return (
-    <div id={anchor} className="space-y-2 text-sm">
-      {deal && scope === 'requests' && 'title' in deal ? (
+    <div className="space-y-2 text-sm">
+      {deal && (
         <div>
-          <Link className="font-medium underline" href={withCompanyContext(`/requests?request=${requestId}#${anchor}`, companyId)}>
+          <Link className="font-medium underline" href={withCompanyContext(`/${scope}/deal/${requestId}`, companyId)}>
             Сделка №{deal.id}
           </Link>
-          <p>{deal.title} · {dealStages[deal.stage]}</p>
-          <p className="text-muted-foreground">Клиент закреплён за сделкой.</p>
+          {scope === 'requests' && 'title' in deal && <>
+            <p>{deal.title} · {dealStages[deal.stage]}</p>
+            <p className="text-muted-foreground">Клиент закреплён за сделкой.</p>
+          </>}
         </div>
-      ) : deal ? (
-        <p>Сделка №{deal.id}</p>
-      ) : null}
+      )}
       {canCreate ? (
         <Button type="button" disabled={busy} onClick={() => void createDeal()}>
           {busy ? 'Создаём сделку…' : 'Создать сделку'}

@@ -15,6 +15,7 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from starlette.datastructures import UploadFile
 
 from stock_sync_desktop.database import utc_now
@@ -88,6 +89,7 @@ def add_supply_state(conn, request_rows, user_id):
                      WHEN s.claimed_at IS NOT NULL THEN 'claimed'
                      ELSE 'pending' END AS supply_status,
                 COALESCE(MAX(m.id), 0) AS last_message_id,
+                SUM(CASE WHEN m.actor_user_id != ? THEN 1 ELSE 0 END) AS personal_message_count,
                 SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
                     THEN 1 ELSE 0 END) AS unread_count
             FROM request_supply s
@@ -95,9 +97,9 @@ def add_supply_state(conn, request_rows, user_id):
             LEFT JOIN request_messages m ON m.request_id = s.request_id
             WHERE s.request_id IN ({params})
             GROUP BY s.request_id
-            """, (user_id, user_id, *batch))
+            """, (user_id, user_id, user_id, *batch))
         summaries.update({row["request_id"]: {k: row[k] for k in (
-            "supply_status", "last_message_id", "unread_count",
+            "supply_status", "last_message_id", "unread_count", "personal_message_count",
         )} for row in rows})
     return summaries
 
@@ -151,7 +153,10 @@ async def _upload(request):
     if content_type not in {"multipart/form-data", "application/x-www-form-urlencoded"}:
         raise HTTPException(415, "Неподдерживаемый тип отправки.")
     maximum = TOTAL_LIMIT + 64 * 1024 if content_type == "multipart/form-data" else 64 * 1024
-    raw = await bounded_body(request, maximum)
+    try:
+        raw = await bounded_body(request, maximum)
+    except ClientDisconnect:
+        raise HTTPException(400, "Загрузка прервана.") from None
     clone = Request(request.scope, receive=_receive_once(raw))
     attachments = []
     size = 0
@@ -231,7 +236,10 @@ class RequestSupply(RequestBoard):
             "can_handoff": active and scope == "requests" and owns_request and state is None,
             "can_chat": active and state is not None and can_chat,
             "can_claim": active and scope == "supply" and state["assignee_user_id"] is None,
-            "can_answer": active and scope == "supply" and assigned_here and state["answered_at"] is None,
+            "can_answer": (
+                active and scope == "supply" and state["answered_at"] is None
+                and (assigned_here or (self.role == "admin" and state["assignee_user_id"] is not None))
+            ),
             "can_read_mark": self.role != "observer",
         }
 
@@ -257,6 +265,7 @@ class RequestSupply(RequestBoard):
 
     def thread(self, request_id, scope, before):
         with self.db.transaction() as conn:
+            conn.execute("BEGIN")
             row, state = self._thread_access(conn, request_id, scope)
             records = conn.execute("""
                 SELECT id, kind, body, actor_user_id, actor_name, created_at
@@ -275,8 +284,14 @@ class RequestSupply(RequestBoard):
                     items[file["message_id"]]["files"].append({
                         "id": file["id"], "filename": file["filename"], "size": file["size"],
                     })
+            personal_count = None
+            if self.role == "observer" and records:
+                personal_count = conn.execute("""
+                    SELECT COUNT(*) FROM request_messages WHERE request_id = ? AND id <= ? AND actor_user_id != ?
+                    """, (request_id, records[0]["id"], self.actor_id)).fetchone()[0]
             return {
                 "messages": list(items.values()), "before": min(items) if len(records) > 50 else None,
+                "personal_message_count": personal_count,
                 "supply": {k: state[k] for k in ("sent_at", "due_at", "assignee_name", "claimed_at", "answered_at")} if state else None,
                 **self._options(row, state, scope),
             }

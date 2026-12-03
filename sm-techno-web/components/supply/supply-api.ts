@@ -41,6 +41,7 @@ export type Thread = {
   can_claim: boolean;
   can_answer: boolean;
   can_read_mark: boolean;
+  personal_message_count: number | null;
 };
 
 export const supplyLabels = {
@@ -61,7 +62,7 @@ export function supplyDate(value: string) {
 }
 
 function readKey(companyId: string, actorId: number, requestId: number) {
-  return `observed-request:${companyId}:${actorId}:${requestId}`;
+  return `observed-request-count:${companyId}:${actorId}:${requestId}`;
 }
 
 export function readObservedRequest(companyId: string, actorId: number, requestId: number) {
@@ -72,9 +73,9 @@ export function readObservedRequest(companyId: string, actorId: number, requestI
   }
 }
 
-export function markObservedRequest(companyId: string, actorId: number, requestId: number, messageId: number) {
+export function markObservedRequest(companyId: string, actorId: number, requestId: number, messageCount: number) {
   try {
-    window.localStorage.setItem(readKey(companyId, actorId, requestId), String(messageId));
+    window.localStorage.setItem(readKey(companyId, actorId, requestId), String(messageCount));
   } catch {
     // The browser may prevent local storage for this tab.
   }

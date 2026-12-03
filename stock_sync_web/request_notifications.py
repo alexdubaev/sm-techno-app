@@ -194,10 +194,7 @@ def create_request_telegram_router(get_context, get_registry):
         return user
 
     def status(conn, context, user, config):
-        linked = conn.execute(
-            "SELECT 1 FROM request_telegram_links WHERE company_id = ? AND user_id = ?",
-            (context.company_id, user),
-        ).fetchone()
+        linked = _link(conn, context.company_id, user, config.bot_key) if config is not None else None
         return {
             "configured": config is not None,
             "enabled": _settings(conn, context.company_id) is not None,

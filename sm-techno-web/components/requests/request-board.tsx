@@ -29,7 +29,7 @@ export type RequestRecord = {
   can_delete: boolean;
   supply_status?: 'pending' | 'claimed' | 'answered' | null;
   unread_count?: number;
-  last_message_id?: number;
+  personal_message_count?: number;
 };
 type Listing = { requests: RequestRecord[]; can_create: boolean; can_manage_stages: boolean };
 type Detail = { request: RequestRecord; events: BoardEvent[] };
@@ -321,9 +321,9 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
     clientId && listing?.data?.can_create ? `/clients?client_id=${encodeURIComponent(clientId)}` : null, revision,
   );
   const items = (listing?.data?.requests ?? []).map((item) => {
-    if (company?.role !== 'observer' || !user?.id || !item.last_message_id) return item;
+    if (company?.role !== 'observer' || !user?.id || item.personal_message_count === undefined) return item;
     const viewed = readObservedRequest(companyId, user.id, item.id);
-    return { ...item, unread_count: viewed >= item.last_message_id ? 0 : item.unread_count };
+    return { ...item, unread_count: Math.max(0, item.personal_message_count - viewed) };
   });
   const visible = view === 'answers' ? items.filter((item) => item.supply_status === 'answered') : items;
   const columns = stages?.data?.stages ?? [];

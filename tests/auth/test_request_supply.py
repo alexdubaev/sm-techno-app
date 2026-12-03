@@ -53,8 +53,18 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert send(f"{supply}/messages", winner, "ask", body="question").status_code == 200
     row = api.get("/api/requests", headers=creator).json()["requests"][0]
     assert row["unread_count"] == 1 and row["supply_status"] == "claimed"
-    assert send(f"{supply}/answer", winner, "reply", body="result", files=handoff).status_code == 200
-    assert send(f"{supply}/answer", winner, "reply", body="result", files=handoff).status_code == 200
+    seen = api.get(f"{crm}/messages", headers=observer).json()
+    assert seen["personal_message_count"] == 2
+
+    winner_name = "first" if winner == first else "second"
+    registry.remove_membership(owner, company, service.db.get_user_by_username(winner_name)["id"])
+    assert send(f"{supply}/answer", winner, "reply", body="result", files=handoff).status_code == 403
+    assert api.get(f"{supply}/messages", headers=admin).json()["can_answer"]
+    assert send(f"{supply}/answer", admin, "reply", body="result", files=handoff).status_code == 200
+    assert send(f"{supply}/answer", admin, "reply", body="result", files=handoff).status_code == 200
+    observed_board = api.get("/api/requests", headers=observer)
+    assert observed_board.headers["cache-control"] == "no-store"
+    assert observed_board.json()["requests"][0]["personal_message_count"] - seen["personal_message_count"] == 1
     thread = api.get(f"{crm}/messages", headers=creator).json()
     assert [m["kind"] for m in thread["messages"]] == ["handoff", "message", "answer"]
     file_url = f'{crm}/files/{thread["messages"][-1]["files"][0]["id"]}'

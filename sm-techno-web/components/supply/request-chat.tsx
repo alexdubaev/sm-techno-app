@@ -152,12 +152,13 @@ export function RequestChat({ companyId, requestId, scope, reload }: {
 
   const last = thread?.messages.at(-1)?.id ?? 0;
   const canReadMark = thread?.can_read_mark;
+  const personalCount = thread?.personal_message_count ?? 0;
   useEffect(() => {
     if (!last || !user?.id || last <= markedThrough.current) return;
     const controller = new AbortController();
     if (!canReadMark) {
-      if (last > readObservedRequest(companyId, user.id, requestId)) {
-        markObservedRequest(companyId, user.id, requestId, last);
+      if (personalCount > readObservedRequest(companyId, user.id, requestId)) {
+        markObservedRequest(companyId, user.id, requestId, personalCount);
         reload();
       }
       markedThrough.current = last;
@@ -172,7 +173,7 @@ export function RequestChat({ companyId, requestId, scope, reload }: {
       reload();
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [companyId, url, last, requestId, canReadMark, user?.id, reload]);
+  }, [companyId, url, last, requestId, canReadMark, personalCount, user?.id, reload]);
 
   async function claim() {
     setClaiming(true);

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.request_board import RequestBoard
+from stock_sync_web.stock_valuation import PrivateRoute
 
 
 def migrate(conn):
@@ -39,7 +40,7 @@ def _result(deal=None, *, supplier=False, can_create=False):
 
 
 def create_request_deals_router(get_requests_context):
-    router = APIRouter(prefix="/api/requests", tags=["requests"])
+    router = APIRouter(prefix="/api/requests", tags=["requests"], route_class=PrivateRoute)
 
     def board(context: CompanyContext = Depends(get_requests_context)):
         return RequestBoard(context)

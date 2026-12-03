@@ -12,6 +12,7 @@ from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.crm_allocation import CrmAllocationRepository
 from stock_sync_web.crm_repository import CrmRepository
+from stock_sync_web.stock_valuation import PrivateRoute
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS request_stages (
@@ -185,7 +186,7 @@ def _require_active(row):
 
 
 def create_request_board_router(get_requests_context):
-    router = APIRouter(prefix="/api/requests", tags=["requests"])
+    router = APIRouter(prefix="/api/requests", tags=["requests"], route_class=PrivateRoute)
 
     def board(context: CompanyContext = Depends(get_requests_context)):
         return RequestBoard(context)

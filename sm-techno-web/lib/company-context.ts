@@ -48,12 +48,13 @@ export function resolveTabCompany(items: Company[], userId: number) {
   }
   const path = pathname.replace(/\/$/, '');
   const detailRoute = /^\/(orders|commercial-offers|requests|supply)\/[^/]+$/.test(path) && path !== '/commercial-offers/new';
+  const dealRoute = /^\/(requests|supply)\/deal\/[^/]+$/.test(path);
   const recordParameters: Record<string, string[]> = {
     '/crm': ['documents'],
     '/documents': ['clientId', 'specClientId', 'invoiceJob', 'contractJob'],
     '/manager': ['managerId'],
   };
-  if (detailRoute || recordParameters[path]?.some((key) => params.has(key))) {
+  if (detailRoute || dealRoute || recordParameters[path]?.some((key) => params.has(key))) {
     return items.find((item) => item.id === LEGACY_COMPANY_ID) ?? null;
   }
   const saved = window.sessionStorage.getItem(`sm-techno-active-company:${userId}`);
