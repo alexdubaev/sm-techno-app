@@ -2,7 +2,7 @@ window.STATE =
 {
   "version": 2,
   "slug": "mobile-crm",
-  "dir": "2026-12-03-mobile-crm--wip",
+  "dir": "2026-12-03-mobile-crm",
   "title": "Мобильная CRM — обзор, этапы и заявка",
   "mode": "semi",
   "depth": "normal",
@@ -11,10 +11,10 @@ window.STATE =
   "memoryFile": "AGENTS.md",
   "memoryOwner": "user",
   "skillDir": "C:/Users/Alexandr/.codex/skills/autopilot",
-  "baseCommit": null,
+  "baseCommit": "cef1e009d69c241251cb25216a586f3453fc095a",
   "startedAt": "2026-12-03T19:27:46+03:00",
-  "updatedAt": "2026-12-03T19:38:35+03:00",
-  "finishedAt": null,
+  "updatedAt": "2026-12-03T20:35:37+03:00",
+  "finishedAt": "2026-12-03T20:35:37+03:00",
   "stages": [
     {
       "id": "preflight",
@@ -48,22 +48,27 @@ window.STATE =
     },
     {
       "id": "build",
-      "status": "active",
-      "startedAt": "2026-12-03T19:30:16+03:00"
+      "status": "done",
+      "startedAt": "2026-12-03T19:30:16+03:00",
+      "finishedAt": "2026-12-03T20:20:57+03:00"
     },
     {
       "id": "review",
-      "status": "pending"
+      "status": "done",
+      "startedAt": "2026-12-03T20:20:57+03:00",
+      "finishedAt": "2026-12-03T20:32:24+03:00"
     },
     {
       "id": "final",
-      "status": "pending"
+      "status": "done",
+      "startedAt": "2026-12-03T20:32:24+03:00",
+      "finishedAt": "2026-12-03T20:35:37+03:00"
     }
   ],
   "requirements": {
-    "total": 16,
-    "done": 2,
-    "inTicket": 14,
+    "total": 18,
+    "done": 18,
+    "inTicket": 0,
     "inSpec": 0,
     "placeholder": 0,
     "deferred": 0,
@@ -89,9 +94,9 @@ window.STATE =
       "model": "Sol 6.2",
       "status": "done",
       "startedAt": "2026-12-03T19:30:17+03:00",
+      "finishedAt": "2026-12-03T19:38:34+03:00",
       "retries": 0,
       "repairs": 0,
-      "finishedAt": "2026-12-03T19:38:34+03:00",
       "commit": "cfb155a"
     },
     {
@@ -113,9 +118,9 @@ window.STATE =
       "model": "Sol 6.2",
       "status": "done",
       "startedAt": "2026-12-03T19:32:00+03:00",
+      "finishedAt": "2026-12-03T19:38:34+03:00",
       "retries": 0,
       "repairs": 0,
-      "finishedAt": "2026-12-03T19:38:34+03:00",
       "commit": "3d24e9c"
     },
     {
@@ -136,10 +141,16 @@ window.STATE =
       ],
       "review": "общее",
       "model": "Sol 6.2",
-      "status": "in-progress",
-      "startedAt": "2026-12-03T19:32:01+03:00",
+      "status": "done",
+      "startedAt": "2026-12-03T19:45:24+03:00",
+      "finishedAt": "2026-12-03T20:02:09+03:00",
       "retries": 0,
-      "repairs": 0
+      "repairs": 0,
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      },
+      "commit": "e09d9b3"
     },
     {
       "id": "04",
@@ -159,10 +170,16 @@ window.STATE =
       ],
       "review": "общее",
       "model": "Sol 6.2",
-      "status": "in-progress",
+      "status": "done",
+      "startedAt": "2026-12-03T19:45:24+03:00",
+      "finishedAt": "2026-12-03T19:49:04+03:00",
       "retries": 0,
       "repairs": 0,
-      "startedAt": "2026-12-03T19:38:35+03:00"
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      },
+      "commit": "c28d9a1"
     },
     {
       "id": "05",
@@ -189,13 +206,118 @@ window.STATE =
       ],
       "review": "общее",
       "model": null,
-      "status": "in-progress",
+      "status": "done",
+      "startedAt": "2026-12-03T19:49:21+03:00",
+      "finishedAt": "2026-12-03T20:00:21+03:00",
       "retries": 0,
       "repairs": 0,
-      "startedAt": "2026-12-03T19:38:35+03:00"
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      },
+      "commit": "89af8bf"
+    },
+    {
+      "id": "06",
+      "title": "Прозрачные стили CRM",
+      "requirements": [
+        "G08"
+      ],
+      "blockedBy": [
+        "01",
+        "02",
+        "03",
+        "05"
+      ],
+      "wave": 3,
+      "zone": [
+        "sm-techno-web/components/requests",
+        "sm-techno-web/components/crm",
+        "sm-techno-web/components/supply",
+        "sm-techno-web/app"
+      ],
+      "review": "общее",
+      "model": null,
+      "status": "done",
+      "startedAt": "2026-12-03T20:00:43+03:00",
+      "finishedAt": "2026-12-03T20:10:40+03:00",
+      "retries": 0,
+      "repairs": 0,
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "commit": "6c99191"
+    },
+    {
+      "id": "07",
+      "title": "Общая доска заявок",
+      "requirements": [
+        "G09"
+      ],
+      "blockedBy": [
+        "05",
+        "06"
+      ],
+      "wave": 4,
+      "zone": [
+        "sm-techno-web/components/requests",
+        "sm-techno-web/tests/e2e/desktop-requests.spec.ts"
+      ],
+      "review": "общее",
+      "model": null,
+      "status": "done",
+      "startedAt": "2026-12-03T20:10:40+03:00",
+      "finishedAt": "2026-12-03T20:20:56+03:00",
+      "retries": 0,
+      "repairs": 0,
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "commit": "41bbac0"
+    },
+    {
+      "id": "F1",
+      "title": "Поправки после код-ревью",
+      "requirements": [
+        "R05",
+        "R06",
+        "R07",
+        "R08",
+        "R09",
+        "G06"
+      ],
+      "blockedBy": [
+        "03",
+        "04",
+        "05",
+        "07"
+      ],
+      "wave": 5,
+      "zone": [
+        "stock_sync_web/request_board.py",
+        "sm-techno-web/components/requests",
+        "sm-techno-web/components/supply"
+      ],
+      "review": "общее",
+      "model": null,
+      "status": "done",
+      "retries": 0,
+      "repairs": 0,
+      "startedAt": "2026-12-03T20:23:48+03:00",
+      "finishedAt": "2026-12-03T20:32:24+03:00",
+      "tests": {
+        "passed": 14,
+        "failed": 0
+      },
+      "commit": "1566061"
     }
   ],
-  "tests": null,
+  "tests": {
+    "passed": 415,
+    "failed": 0
+  },
   "debt": {
     "placeholders": [],
     "assumptions": [],
@@ -211,7 +333,11 @@ window.STATE =
     ]
   },
   "concerns": [],
-  "blind": null,
+  "blind": {
+    "checked": 8,
+    "matched": 8,
+    "mismatches": []
+  },
   "beats": [
     "2026-12-03T19:27:46+03:00",
     "2026-12-03T19:27:48+03:00",
@@ -230,11 +356,38 @@ window.STATE =
     "2026-12-03T19:38:32+03:00",
     "2026-12-03T19:38:33+03:00",
     "2026-12-03T19:38:34+03:00",
-    "2026-12-03T19:38:35+03:00"
+    "2026-12-03T19:38:35+03:00",
+    "2026-12-03T19:40:24+03:00",
+    "2026-12-03T19:45:23+03:00",
+    "2026-12-03T19:45:24+03:00",
+    "2026-12-03T19:49:04+03:00",
+    "2026-12-03T19:49:21+03:00",
+    "2026-12-03T19:50:27+03:00",
+    "2026-12-03T20:00:21+03:00",
+    "2026-12-03T20:00:41+03:00",
+    "2026-12-03T20:00:42+03:00",
+    "2026-12-03T20:00:43+03:00",
+    "2026-12-03T20:02:09+03:00",
+    "2026-12-03T20:09:31+03:00",
+    "2026-12-03T20:09:32+03:00",
+    "2026-12-03T20:10:40+03:00",
+    "2026-12-03T20:20:56+03:00",
+    "2026-12-03T20:20:57+03:00",
+    "2026-12-03T20:23:47+03:00",
+    "2026-12-03T20:23:48+03:00",
+    "2026-12-03T20:32:24+03:00",
+    "2026-12-03T20:35:36+03:00",
+    "2026-12-03T20:35:37+03:00"
   ],
-  "rev": 22,
+  "rev": 50,
   "waiting": null,
-  "waits": [],
+  "waits": [
+    {
+      "kind": "stop",
+      "from": "2026-12-03T19:40:24+03:00",
+      "to": "2026-12-03T19:45:23+03:00"
+    }
+  ],
   "log": [
     {
       "t": "2026-12-03T19:27:46+03:00",
@@ -382,6 +535,200 @@ window.STATE =
         "05"
       ],
       "act": "start"
+    },
+    {
+      "t": "2026-12-03T19:40:24+03:00",
+      "k": "ask",
+      "kind": "stop",
+      "note": "Остановлено владельцем для передачи в новый чат. Состояние сохранено в handoff."
+    },
+    {
+      "t": "2026-12-03T19:45:23+03:00",
+      "k": "answered",
+      "kind": "stop"
+    },
+    {
+      "t": "2026-12-03T19:45:23+03:00",
+      "k": "ticket",
+      "ids": [
+        "03",
+        "04",
+        "05"
+      ],
+      "act": "reset"
+    },
+    {
+      "t": "2026-12-03T19:45:24+03:00",
+      "k": "ticket",
+      "ids": [
+        "03",
+        "04"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T19:49:04+03:00",
+      "k": "ticket",
+      "ids": [
+        "04"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T19:49:21+03:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:00:21+03:00",
+      "k": "ticket",
+      "ids": [
+        "05"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T20:00:41+03:00",
+      "k": "tickets",
+      "n": 6
+    },
+    {
+      "t": "2026-12-03T20:00:42+03:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-03T20:00:43+03:00",
+      "k": "ticket",
+      "ids": [
+        "06"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:02:09+03:00",
+      "k": "ticket",
+      "ids": [
+        "03"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T20:09:31+03:00",
+      "k": "tickets",
+      "n": 7
+    },
+    {
+      "t": "2026-12-03T20:09:32+03:00",
+      "k": "gate",
+      "g": "G3",
+      "ok": true,
+      "problems": 0
+    },
+    {
+      "t": "2026-12-03T20:10:40+03:00",
+      "k": "ticket",
+      "ids": [
+        "06"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T20:10:40+03:00",
+      "k": "ticket",
+      "ids": [
+        "07"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:20:56+03:00",
+      "k": "ticket",
+      "ids": [
+        "07"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T20:20:57+03:00",
+      "k": "stage",
+      "id": "review",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:23:47+03:00",
+      "k": "tickets",
+      "n": 8
+    },
+    {
+      "t": "2026-12-03T20:23:48+03:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:32:24+03:00",
+      "k": "ticket",
+      "ids": [
+        "F1"
+      ],
+      "act": "done",
+      "tests": {
+        "passed": 14,
+        "failed": 0
+      }
+    },
+    {
+      "t": "2026-12-03T20:32:24+03:00",
+      "k": "stage",
+      "id": "final",
+      "act": "start"
+    },
+    {
+      "t": "2026-12-03T20:35:36+03:00",
+      "k": "gate",
+      "g": "G4",
+      "ok": true,
+      "checked": 8,
+      "matched": 8
+    },
+    {
+      "t": "2026-12-03T20:35:36+03:00",
+      "k": "tests",
+      "passed": 415,
+      "failed": 0
+    },
+    {
+      "t": "2026-12-03T20:35:37+03:00",
+      "k": "finish",
+      "result": "Стеклянная доска по этапам, карточка и чат рядом на десктопе, мобильные обзор и вкладки заявки"
     }
   ],
   "reqList": [
@@ -398,72 +745,82 @@ window.STATE =
     {
       "id": "R03",
       "text": "Вопрос, готовый ответ и срок в ближайших событиях; открыть чат к непрочитанному",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R04",
       "text": "№ 5 — мобильная доска по одному настраиваемому этапу, сроки и непрочитанные",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R05",
       "text": "Карточка, чат, файлы заявки, видны номер, тема и клиент",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R06",
       "text": "Данные, контакты, этап, снабжение, срок, описание передачи, участники, возврат и компактная шапка",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R07",
       "text": "Переписка, отправка вложений и итогового ответа, непрочитанные",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R08",
       "text": "Общий список вложений, метаданные и скачивание на телефон",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "R09",
       "text": "Сохранить действующие операции и ограничения, мобильный экран на обеих компаниях",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G01",
       "text": "Первый вариант десктопа: верхние вкладки CRM",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G02",
       "text": "Четвёртый вариант: лента и выбранная заявка рядом",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G03",
       "text": "Карточка внутри заявки по выбранному образцу",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G04",
       "text": "Все поля доступны и на телефоне с оптимизированной компоновкой",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G05",
       "text": "Drag and drop для заявок на десктопе",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G06",
       "text": "Создать заявку без телефона, выбранного клиента достаточно",
-      "status": "in-ticket"
+      "status": "done"
     },
     {
       "id": "G07",
       "text": "Передать в снабжение без файла",
-      "status": "in-ticket"
+      "status": "done"
+    },
+    {
+      "id": "G08",
+      "text": "Все элементы новых экранов CRM используют прозрачность и стили приложения",
+      "status": "done"
+    },
+    {
+      "id": "G09",
+      "text": "Общий вид заявок по образцу с колонками этапов и карточками",
+      "status": "done"
     }
   ],
   "gates": {
@@ -475,7 +832,7 @@ window.STATE =
     },
     "G3": {
       "ok": true,
-      "at": "2026-12-03T19:38:33+03:00",
+      "at": "2026-12-03T20:09:32+03:00",
       "problems": 0
     },
     "G2": {
@@ -484,7 +841,13 @@ window.STATE =
       "found": 2,
       "fixed": 2,
       "deferred": 0
+    },
+    "G4": {
+      "ok": true,
+      "at": "2026-12-03T20:35:36+03:00",
+      "checked": 8,
+      "matched": 8
     }
   },
-  "result": null
+  "result": "Стеклянная доска по этапам, карточка и чат рядом на десктопе, мобильные обзор и вкладки заявки"
 }
