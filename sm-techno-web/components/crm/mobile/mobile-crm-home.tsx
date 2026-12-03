@@ -12,7 +12,7 @@ import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 
 type Listing = { requests: RequestRecord[]; can_create: boolean };
-type UpdateEvent = { kind: 'message' | 'answer'; request: RequestRecord; messageId?: number };
+type UpdateEvent = { kind: 'message' | 'answer'; request: RequestRecord; target: number | 'answer' | 'unread' };
 type DeadlineEvent = { kind: 'deadline'; request: RequestRecord; at: Date };
 type AttentionEvent = UpdateEvent | DeadlineEvent;
 
@@ -40,10 +40,10 @@ function getEvents(requests: RequestRecord[], companyId: string, userId: number,
       : request.unread_count ?? 0;
     if (unread > 0) updates.push({
       kind: 'message', request,
-      messageId: isObserver ? undefined : request.first_unread_message_id ?? undefined,
+      target: isObserver ? 'unread' : request.first_unread_message_id ?? 'unread',
     });
     if (request.supply_status === 'answered') {
-      updates.push({ kind: 'answer', request });
+      updates.push({ kind: 'answer', request, target: 'answer' });
     } else if (request.due_at) {
       const dueAt = parseDate(request.due_at);
       if (dueAt) deadlines.push({ kind: 'deadline', request, at: dueAt });
@@ -134,7 +134,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
           const { request, kind } = entry;
           const Icon = eventIcons[kind];
           const params = new URLSearchParams({ request: String(request.id), tab: kind === 'deadline' ? 'card' : 'chat' });
-          if (kind === 'message' && entry.messageId) params.set('message', String(entry.messageId));
+          if (kind !== 'deadline') params.set('message', String(entry.target));
           params.set('from', 'crm');
           let label = kind === 'message' ? 'Новое сообщение' : 'Ответ готов';
           if (kind === 'deadline') {
