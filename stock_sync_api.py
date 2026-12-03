@@ -638,7 +638,7 @@ def _observer_read_allowed(request: Request) -> bool:
     raise HTTPException(403, "Наблюдателю доступен только просмотр.")
 
 
-async def _get_platform_user(request: Request, authorization: str | None = Header(None)) -> AsyncIterator[dict[str, Any]]:
+async def _get_session_user(request: Request, authorization: str | None = Header(None)) -> AsyncIterator[dict[str, Any]]:
     token = _extract_bearer_token(authorization)
     if not token:
         raise HTTPException(status_code=401, detail="Требуется вход в приложение.")
@@ -652,6 +652,23 @@ async def _get_platform_user(request: Request, authorization: str | None = Heade
             yield user
     else:
         yield user
+
+
+_SUPPLIER_PLATFORM_ROUTES = {
+    ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/logout"),
+    ("GET", "/api/companies"),
+}
+
+
+async def _get_platform_user(
+    request: Request,
+    user: dict[str, Any] = Depends(_get_session_user),
+) -> AsyncIterator[dict[str, Any]]:
+    route_path = getattr(request.scope.get("route"), "path", None)
+    if user.get("role") == "supplier" and (request.method, route_path) not in _SUPPLIER_PLATFORM_ROUTES:
+        raise HTTPException(403, COMPANY_ACCESS_DENIED)
+    yield user
 
 
 def get_company_registry() -> CompanyRegistry:
@@ -668,13 +685,16 @@ def _requested_company(request: Request) -> str | None:
     return links[0] if links else None
 
 
-async def _get_company_context(
+@asynccontextmanager
+async def _resolve_company_context(
     request: Request,
-    actor: dict[str, Any] = Depends(_get_platform_user),
+    actor: dict[str, Any],
+    *,
+    allow_supplier: bool = False,
 ) -> AsyncIterator[CompanyContext]:
     company_id = _requested_company(request)
     try:
-        context = await run_in_threadpool(lambda: get_company_registry().resolve(actor, company_id))
+        context = await run_in_threadpool(lambda: get_company_registry().resolve(actor, company_id, allow_supplier=allow_supplier))
     except CompanyAccessDenied as exc:
         raise HTTPException(403, COMPANY_ACCESS_DENIED) from exc
     except (OSError, sqlite3.Error, RuntimeError) as exc:
@@ -690,6 +710,22 @@ async def _get_company_context(
             yield context
     finally:
         _selected_context.reset(token)
+
+
+async def _get_company_context(
+    request: Request,
+    actor: dict[str, Any] = Depends(_get_platform_user),
+) -> AsyncIterator[CompanyContext]:
+    async with _resolve_company_context(request, actor) as context:
+        yield context
+
+
+async def get_requests_context(
+    request: Request,
+    actor: dict[str, Any] = Depends(_get_session_user),
+) -> AsyncIterator[CompanyContext]:
+    async with _resolve_company_context(request, actor, allow_supplier=True) as context:
+        yield context
 
 
 def _get_current_user(context: CompanyContext = Depends(_get_company_context)) -> dict[str, Any]:
@@ -1027,13 +1063,13 @@ def login(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     return {
         "token": result["token"],
-        "user": _serialize_user(result["user"], include_credential_status=result["user"]["role"] != "observer"),
+        "user": _serialize_user(result["user"], include_credential_status=result["user"]["role"] not in {"observer", "supplier"}),
     }
 
 
 @app.get("/api/auth/me")
 def auth_me(current_user: dict[str, Any] = Depends(_get_platform_user)) -> dict[str, Any]:
-    return {"user": _serialize_user(current_user, include_credential_status=current_user["role"] != "observer")}
+    return {"user": _serialize_user(current_user, include_credential_status=current_user["role"] not in {"observer", "supplier"})}
 
 
 @app.post("/api/auth/logout")
@@ -1170,8 +1206,9 @@ def update_user_account(
 ) -> dict[str, Any]:
     _require_platform_account_admin(current_user, user_id)
     role = str(payload.get("role") or "").strip() or None
-    if role and role.casefold() == "observer" and user_id == CompanyRegistry.owner_user_id():
-        raise HTTPException(403, "Владелец не может быть наблюдателем.")
+    if role and role.casefold() in {"observer", "supplier"} and user_id == CompanyRegistry.owner_user_id():
+        raise HTTPException(403, "Владелец не может быть наблюдателем." if role.casefold() == "observer"
+                            else "Владелец не может быть снабженцем.")
     is_active = bool(payload.get("isActive", payload.get("is_active", True)))
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")
     full_name = str(payload.get("fullName") or payload.get("full_name") or "").strip()

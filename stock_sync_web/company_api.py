@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from stock_sync_web.assistant_extraction import (
     DocumentSourceReader,
@@ -27,8 +27,12 @@ class CreateCompany(BaseModel):
 
 
 class ChangeMembership(BaseModel):
-    role: Literal["admin", "manager", "observer"]
+    role: Literal["admin", "manager", "observer", "supplier"]
     username: str | None = Field(default=None, max_length=128)
+
+
+class RequestsPermissions(BaseModel):
+    canViewColleagueRequests: StrictBool
 
 
 def _management_action(action, *args, **kwargs):
@@ -115,6 +119,14 @@ def create_company_router(get_platform_user, get_registry):
                        actor=Depends(get_platform_user), registry=Depends(get_registry)):
         return _management_action(
             registry.set_membership, actor, company_id, user_id, payload.role, username=payload.username,
+        )
+
+    @router.patch("/{company_id}/members/{user_id}/requests-permissions")
+    def update_requests_permissions(company_id: str, user_id: int, payload: RequestsPermissions,
+                                    actor=Depends(get_platform_user), registry=Depends(get_registry)):
+        return _management_action(
+            registry.set_requests_permissions, actor, company_id, user_id,
+            can_view_colleague_requests=payload.canViewColleagueRequests,
         )
 
     @router.delete("/{company_id}/members/{user_id}")

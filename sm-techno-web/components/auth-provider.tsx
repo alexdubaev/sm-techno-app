@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   createContext,
   useCallback,
@@ -23,6 +24,7 @@ import {
 import { bootstrapAuthSession } from '@/lib/auth-session';
 import {
   COMPANY_SWITCH_REQUEST,
+  companyHome,
   getActiveCompanyId,
   rememberTabCompany,
   resolveTabCompany,
@@ -59,6 +61,7 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const [session, setSession] = useState<StoredAuthSession | null>(null);
   const [isBooting, setIsBooting] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -224,25 +227,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [resetSession]);
 
-  const observerCompanyId = company?.role === 'observer' ? company.id : null;
+  const selectedCompanyId = company?.id;
+  const hasRestrictedCompanyRole = company?.role === 'observer' || company?.role === 'supplier';
   const sessionUserId = session?.user.id;
 
   useEffect(() => {
-    if (!observerCompanyId || sessionUserId === undefined) return;
+    if (!selectedCompanyId || sessionUserId === undefined) return;
 
     const handleCompanyAccessLost = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== observerCompanyId || getActiveCompanyId() !== observerCompanyId) return;
+      if ((event as CustomEvent<string>).detail !== selectedCompanyId || getActiveCompanyId() !== selectedCompanyId) return;
 
       const revision = sessionRevisionRef.current;
-      setActiveCompanyId(null);
       invalidateApiCache();
-      setCompany(null);
-      setAccess(null);
+      if (hasRestrictedCompanyRole) {
+        setActiveCompanyId(null);
+        setCompany(null);
+        setAccess(null);
+      }
       void loadCompanies(sessionUserId, () => sessionRevisionRef.current === revision);
     };
     window.addEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
     return () => window.removeEventListener(COMPANY_ACCESS_LOST_EVENT, handleCompanyAccessLost);
-  }, [loadCompanies, observerCompanyId, sessionUserId]);
+  }, [hasRestrictedCompanyRole, loadCompanies, selectedCompanyId, sessionUserId]);
 
   const handleLogin = useCallback(
     async (username: string, password: string) => {
@@ -327,10 +333,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const selectCompany = (companyId: string) => {
-    if (!session || !access?.items.some((item) => item.id === companyId) || companyId === company?.id) return;
+    const target = access?.items.find((item) => item.id === companyId);
+    if (!session || !target || companyId === company?.id) return;
     const navigate = () => {
       // A fresh document cancels in-flight page work and resets data held outside React.
-      window.location.assign(withCompanyContext('/manager', companyId));
+      window.location.assign(withCompanyContext(companyHome(target), companyId));
     };
     const accepted = window.dispatchEvent(new CustomEvent(COMPANY_SWITCH_REQUEST, {
       cancelable: true,
@@ -359,7 +366,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         <h1 className="text-xl font-semibold">Доступ к компании</h1>
         <output className="block">{companyError ?? 'Компания недоступна. Выберите доступную компанию или обратитесь к администратору.'}</output>
         {access?.items.map((item) => (
-          <a className="app-action-button app-action-button--secondary mr-2" key={item.id} href={withCompanyContext('/manager', item.id)}>
+          <a className="app-action-button app-action-button--secondary mr-2" key={item.id} href={withCompanyContext(companyHome(item), item.id)}>
             {item.name}
           </a>
         ))}
@@ -371,6 +378,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
+  const isSupplyRoute = pathname === '/supply' || pathname.startsWith('/supply/');
+  if (company.role === 'supplier' && !isSupplyRoute) {
+    return <SupplierHomeRedirect company={company} />;
+  }
+  if (isSupplyRoute && company.role !== 'admin' && company.role !== 'supplier') {
+    return (
+      <main className="mx-auto max-w-lg space-y-4 p-6 text-[var(--text-primary)]">
+        <h1 className="text-xl font-semibold">Доска снабжения недоступна</h1>
+        <a className="app-action-button app-action-button--secondary" href={withCompanyContext('/requests', company.id)}>
+          К заявкам
+        </a>
+      </main>
+    );
+  }
   const isAdmin = company.role === 'admin';
   const isObserver = company.role === 'observer';
   const value: AuthContextValue = {
@@ -389,6 +410,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return <AuthContext.Provider key={`${session.user.id}:${company.id}:${company.role}`} value={value}>{children}</AuthContext.Provider>;
+}
+
+function SupplierHomeRedirect({ company }: { company: Company }) {
+  const router = useRouter();
+  const href = withCompanyContext(companyHome(company), company.id);
+  useEffect(() => {
+    router.replace(href);
+  }, [href, router]);
+  return (
+    <main className="p-6">
+      <a className="app-action-button" href={href}>Открыть снабжение</a>
+    </main>
+  );
 }
 
 export function useAuth() {

@@ -1046,7 +1046,7 @@ class WebDatabase(Database):
         normalized = str(role or "").strip().lower()
         if normalized == "manager":
             return "user"
-        if normalized in {"admin", "user", "observer"}:
+        if normalized in {"admin", "user", "observer", "supplier"}:
             return normalized
         raise ValueError("Неизвестная роль пользователя.")
 
@@ -1133,8 +1133,8 @@ class WebDatabase(Database):
                     _protect_onec_password(password),
                     normalized_role,
                     full_name.strip() or None,
-                    onec_username.strip() or None,
-                    _protect_onec_password(onec_password) if onec_password else None,
+                    (onec_username.strip() or None) if normalized_role != "supplier" else None,
+                    _protect_onec_password(onec_password) if onec_password and normalized_role != "supplier" else None,
                     1 if is_active else 0,
                     now,
                     now,
@@ -1175,8 +1175,8 @@ class WebDatabase(Database):
             )
 
     @staticmethod
-    def _revoke_memberships_on_observer_transition(conn, user_id, old_role, new_role):
-        if (old_role == "observer") == (new_role == "observer"):
+    def _revoke_memberships_on_restricted_role_transition(conn, user_id, old_role, new_role):
+        if old_role == new_role or not {"observer", "supplier"}.intersection({old_role, new_role}):
             return
         if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_company_memberships'"
@@ -1191,7 +1191,7 @@ class WebDatabase(Database):
         with self.transaction() as conn:
             old = conn.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
             if old:
-                self._revoke_memberships_on_observer_transition(conn, user_id, old["role"], normalized_role)
+                self._revoke_memberships_on_restricted_role_transition(conn, user_id, old["role"], normalized_role)
             if not is_active or (old and old["role"] != normalized_role):
                 conn.execute("UPDATE app_shortcut_devices SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?", (utc_now(), user_id))
             conn.execute(
@@ -1282,7 +1282,9 @@ class WebDatabase(Database):
                 ),
             )
 
-            self._revoke_memberships_on_observer_transition(conn, user_id, existing["role"], normalized_role)
+            if normalized_role == "supplier":
+                conn.execute("UPDATE users SET onec_username=NULL, onec_password=NULL WHERE id=?", (user_id,))
+            self._revoke_memberships_on_restricted_role_transition(conn, user_id, existing["role"], normalized_role)
             if password_change or not is_active or existing["role"] != normalized_role:
                 conn.execute("UPDATE app_shortcut_devices SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?", (now, user_id))
             if password_change or not is_active:
