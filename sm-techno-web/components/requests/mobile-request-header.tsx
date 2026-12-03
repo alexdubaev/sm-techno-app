@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowLeft, Building2, ClipboardList, Files, MessageCircle, Phone } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { withCompanyContext } from '@/lib/company-context';
 
 export type MobileRequestTab = 'card' | 'chat' | 'files';
@@ -48,14 +48,30 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
   query: string;
   unread?: number;
 }) {
-  return <header className={`${mobileRequestPanel} crm-sticky sticky top-0 z-30 grid gap-2 p-2 md:hidden`}>
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (tab !== 'chat') return;
+    function syncScroll() {
+      const position = window.scrollY;
+      setCollapsed((current) => current ? position > 24 : position > 72);
+    }
+    const frame = requestAnimationFrame(syncScroll);
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', syncScroll);
+    };
+  }, [tab]);
+  const compact = tab === 'chat' && collapsed;
+  return <header data-mobile-request-header data-collapsed={compact || undefined}
+    className={`${mobileRequestPanel} crm-sticky sticky top-0 z-30 grid md:hidden ${compact ? 'gap-1 p-1' : 'gap-2 p-2'}`}>
     <div className="flex min-w-0 items-center gap-2 md:hidden">
       <Link href={withCompanyContext(backPath, companyId)} aria-label={backLabel} className="crm-control grid size-11 shrink-0 place-items-center">
         <ArrowLeft size={20} aria-hidden="true" />
       </Link>
       <div className="min-w-0 flex-1">
         <h2 className={`font-bold leading-tight ${tab === 'card' ? '[overflow-wrap:anywhere]' : 'truncate'}`}>№{requestId} · {title}</h2>
-        {client && <p className="flex min-w-0 items-center gap-1.5 text-sm text-[var(--text-secondary)]">
+        {client && !compact && <p className="flex min-w-0 items-center gap-1.5 text-sm text-[var(--text-secondary)]">
           <Building2 size={15} className="shrink-0" aria-hidden="true" /> <span className="truncate">{client}</span>
         </p>}
       </div>

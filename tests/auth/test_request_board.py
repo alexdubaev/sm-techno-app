@@ -96,6 +96,11 @@ def test_request_link_uses_company_client_permissions_and_document_name(auth_api
     assert second.status_code == 200, second.text
     assert second.json()["request"]["contact_name"] == "Second contact"
     assert second.json()["request"]["contact_phone"] == "555-0123"
+    cleared = api.post(base, headers=company_admin, json={
+        "client_id": second_card["id"], "contact_phone": "", "operation_key": "clear-linked-phone",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["request"]["contact_phone"] == ""
     other_request = api.post(base, headers=other, json=payload).json()["request"]
     url = f'{base}/{other_request["id"]}'
     assert api.patch(f"{url}/client", headers=other, json={"client_id": card["id"]}).status_code == 404

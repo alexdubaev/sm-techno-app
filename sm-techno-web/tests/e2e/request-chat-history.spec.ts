@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const companyId = '00000000000000000000000000000001';
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64');
 
 test('opens a message older than the latest page and downloads its protected attachment', async ({ browser, page, request }, info) => {
   test.setTimeout(60_000);
@@ -26,7 +27,7 @@ test('opens a message older than the latest page and downloads its protected att
     headers: operator,
     multipart: { operation_key: 'handoff-long', body: 'Сверьте маркировку', files: {
       name: 'marking.png', mimeType: 'image/png',
-      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64'),
+      buffer: pixel,
     } },
   });
   expect(handoff.ok()).toBe(true);
@@ -39,7 +40,10 @@ test('opens a message older than the latest page and downloads its protected att
   for (let index = 0; index < 52; index++) {
     const message = await request.post(`${queueEntry}/messages`, {
       headers: supplier,
-      multipart: { operation_key: `message-${index}`, body: `Проверка маркировки ${index}` },
+      multipart: {
+        operation_key: `message-${index}`, body: `Проверка маркировки ${index}`,
+        ...(index === 51 ? { files: { name: 'recent.png', mimeType: 'image/png', buffer: pixel } } : {}),
+      },
     });
     expect(message.ok()).toBe(true);
   }
@@ -92,8 +96,21 @@ test('opens a message older than the latest page and downloads its protected att
   const answer = page.locator('li[aria-current="true"]').filter({ hasText: 'Маркировка подтверждена' });
   await expect(answer).toBeInViewport();
   await expect.poll(unreadCount).toBe(51);
+  const latest = page.getByText('Проверка маркировки 51', { exact: true });
+  await expect(latest).not.toBeInViewport();
+  await answer.hover();
+  await page.mouse.wheel(0, 100000);
+  await expect(latest).toBeInViewport();
+  await expect.poll(unreadCount).toBe(0);
 
   if (mobile) {
+    const header = page.locator('[data-mobile-request-header]');
+    await expect(header).toHaveAttribute('data-collapsed', 'true');
+    await expect(header.getByRole('navigation', { name: 'Разделы заявки' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeInViewport();
+    await page.mouse.wheel(0, -100000);
+    await expect(header).not.toHaveAttribute('data-collapsed');
+
     const admin = await login('admin');
     const username = 'observer-chat-history';
     const password = 'observer-chat-e2e-password';
@@ -128,6 +145,22 @@ test('opens a message older than the latest page and downloads its protected att
     } finally {
       await context.close();
     }
+
+    let denyOlderPage!: () => void;
+    const denied = new Promise<void>((resolve) => { denyOlderPage = resolve; });
+    await page.route((url) => url.pathname === `${base}/messages` && url.searchParams.has('before'), async (route) => {
+      await denied;
+      await route.fulfill({ status: 403, json: { detail: 'Доступ к заявке отозван.' } });
+    });
+    await page.goto(`${detail}&tab=files`);
+    await page.getByRole('button', { name: 'Открыть фото recent.png' }).click();
+    const preview = page.getByRole('dialog');
+    await expect(preview.getByRole('img', { name: 'recent.png' })).toBeVisible();
+    denyOlderPage();
+    await expect(page.getByRole('alert').filter({ hasText: /недоступна|отозван/ }).first()).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Открыть фото recent.png' })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Разделы заявки' })).toHaveCount(0);
   }
 });
 

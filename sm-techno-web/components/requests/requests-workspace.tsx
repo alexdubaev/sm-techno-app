@@ -14,9 +14,9 @@ export function RequestsWorkspace() {
     {mobile && <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"><RequestTelegramSettings /></div>}
     <RequestBoard
       headerSettings={mobile === false ? <RequestTelegramSettings /> : undefined}
-      renderChat={({ request, reload, mobileTab, messageId, summaryTarget }) => companyId && (
+      renderChat={({ request, reload, mobileTab, messageId, summaryTarget, onAccessLost }) => companyId && (
         <RequestChat key={`${companyId}:${request.id}`} companyId={companyId} requestId={request.id} scope="requests" reload={reload}
-          mobileTab={mobileTab} messageId={messageId} summaryTarget={summaryTarget}
+          mobileTab={mobileTab} messageId={messageId} summaryTarget={summaryTarget} onAccessLost={onAccessLost}
           creatorUserId={request.creator_user_id} creatorName={request.creator_name} />
       )}
       renderDeal={({ request, reload }) => companyId && (

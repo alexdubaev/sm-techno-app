@@ -289,7 +289,8 @@ def create_request_board_router(get_requests_context):
                 contact_phone = payload.contact_phone
                 if client is not None:
                     contact_name = contact_name or (client["contact_person"] or "").strip() or client["name"]
-                    contact_phone = contact_phone or (client["phone"] or "").strip()
+                    if "contact_phone" not in payload.model_fields_set:
+                        contact_phone = (client["phone"] or "").strip()
                 elif not contact_name:
                     raise HTTPException(422, "Укажите имя контакта или выберите клиента.")
                 now = utc_now()

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Paperclip, Send } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
@@ -11,6 +11,11 @@ import {
 } from './supply-api';
 
 import { MobileChatAttachment, MobileFileList, MobileSupplySummary } from './mobile-request-chat';
+import { useVisibleRequestCursor } from './use-visible-request-cursor';
+
+function isAccessLost(issue: unknown) {
+  return issue instanceof ApiRequestError && [401, 403, 404].includes(issue.status);
+}
 
 type Mode = 'handoff' | 'messages' | 'answer';
 const PAGE_SIZE = 50;
@@ -129,6 +134,7 @@ type RequestChatProps = {
   requestId: number;
   scope: Scope;
   reload: () => void;
+  onAccessLost?: () => void;
   mobileTab?: 'card' | 'chat' | 'files';
   messageId?: number | 'answer' | 'unread';
   creatorUserId?: number | null;
@@ -144,7 +150,7 @@ export function RequestChat(props: RequestChatProps) {
 }
 
 function RequestConversation({
-  companyId, requestId, scope, reload, mobileTab, messageId, creatorUserId, creatorName, summaryTarget, actorId, supplierUserId,
+  companyId, requestId, scope, reload, onAccessLost, mobileTab, messageId, creatorUserId, creatorName, summaryTarget, actorId, supplierUserId,
 }: RequestChatProps & { actorId?: number; supplierUserId?: number }) {
   const url = `/api/${scope}/${requestId}`;
   const [snapshot, setSnapshot] = useState<{
@@ -155,15 +161,16 @@ function RequestConversation({
   const [mode, setMode] = useState<Mode>('messages');
   const [error, setError] = useState('');
   const [historyError, setHistoryError] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [filesComposer, setFilesComposer] = useState(false);
   const [desktopFilesOpen, setDesktopFilesOpen] = useState(false);
   const [requestedBefore, setRequestedBefore] = useState<number>();
   const [historyLimit, setHistoryLimit] = useState(PAGE_SIZE);
   const [revision, setRevision] = useState(0);
-  const [visibility, setVisibility] = useState(0);
   const [resolvedLink, setResolvedLink] = useState<{ link: 'answer' | 'unread'; id: number }>();
   const markedThrough = useRef(0);
+  const rejectedThrough = useRef(0);
   const section = useRef<HTMLElement>(null);
   const scrolledTarget = useRef<number | null>(null);
   const scrollAfterSend = useRef<number | null>(null);
@@ -171,7 +178,16 @@ function RequestConversation({
   const desktopMessages = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
+  const revoked = useRef(false);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const loseAccess = useCallback(() => {
+    if (revoked.current) return;
+    revoked.current = true;
+    setSnapshot(undefined);
+    setUnavailable(true);
+    onAccessLost?.();
+    reload();
+  }, [onAccessLost, reload]);
 
   useEffect(() => {
     mounted.current = true;
@@ -179,14 +195,15 @@ function RequestConversation({
   }, []);
 
   useEffect(() => {
+    if (unavailable) return;
     const controller = new AbortController();
     let loading = false;
     async function load() {
-      if (loading || document.visibilityState === 'hidden') return;
+      if (loading || revoked.current || document.visibilityState === 'hidden') return;
       loading = true;
       try {
         const data = await supplyRequest<Thread>(companyId, `${url}/messages`, { signal: controller.signal });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || revoked.current) return;
         setSnapshot((previous) => {
           const first = data.messages[0]?.id;
           const previousLast = previous?.thread.messages.at(-1)?.id;
@@ -199,32 +216,24 @@ function RequestConversation({
           };
         });
       } catch (issue) {
-        if (!controller.signal.aborted) {
-          if (issue instanceof ApiRequestError && [401, 403, 404].includes(issue.status)) {
-            setSnapshot(undefined);
-          }
-          setError(issue instanceof Error ? issue.message : 'Не удалось открыть переписку.');
+        if (!controller.signal.aborted && !revoked.current) {
+          if (isAccessLost(issue)) loseAccess();
+          else setError(issue instanceof Error ? issue.message : 'Не удалось открыть переписку.');
         }
       } finally {
         loading = false;
       }
     }
-    function onVisibilityChange() {
-      setVisibility((value) => value + 1);
-      void load();
-    }
-    function onResize() { setVisibility((value) => value + 1); }
+    function onVisibilityChange() { void load(); }
     void load();
     const interval = window.setInterval(() => void load(), 15_000);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('resize', onResize);
     return () => {
       controller.abort();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('resize', onResize);
     };
-  }, [companyId, url, revision]);
+  }, [companyId, url, revision, unavailable, loseAccess]);
 
   const indexedMessages = new Map<number, ChatMessage>();
   for (const message of [...older?.messages ?? [], ...thread?.messages ?? []]) indexedMessages.set(message.id, message);
@@ -261,17 +270,18 @@ function RequestConversation({
     if (!loadingHistory || !before) return;
     const controller = new AbortController();
     void supplyRequest<Thread>(companyId, `${url}/messages?before=${before}`, { signal: controller.signal }).then((earlier) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || revoked.current) return;
       setSnapshot((previous) => {
         if (!previous || (previous.older ? previous.older.before : previous.thread.before) !== before) return previous;
         return { ...previous, older: { messages: [...earlier.messages, ...previous.older?.messages ?? []], before: earlier.before } };
       });
     }).catch((issue) => {
-      if (controller.signal.aborted) return;
-      setHistoryError(issue instanceof Error ? issue.message : 'Не удалось загрузить сообщения.');
+      if (controller.signal.aborted || revoked.current) return;
+      if (isAccessLost(issue)) loseAccess();
+      else setHistoryError(issue instanceof Error ? issue.message : 'Не удалось загрузить сообщения.');
     });
     return () => controller.abort();
-  }, [before, companyId, loadingHistory, url]);
+  }, [before, companyId, loadingHistory, loseAccess, url]);
 
   function retryHistory() {
     setHistoryError('');
@@ -309,7 +319,7 @@ function RequestConversation({
   }, [mobileTab]);
 
   const last = thread?.messages.at(-1)?.id ?? 0;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!viewingChat) {
       scrolledTarget.current = null;
       return;
@@ -319,27 +329,39 @@ function RequestConversation({
     if (scrollAfterSend.current !== null && last > scrollAfterSend.current) {
       scrollAfterSend.current = null;
       if (panel) panel.scrollTop = panel.scrollHeight;
-      else chatEnd.current?.scrollIntoView({ block: 'nearest' });
+      else chatEnd.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       return;
     }
     if (chatLink !== undefined) {
       if (targetId === undefined || !targetFound || scrolledTarget.current === targetId) return;
-      section.current.querySelector(`#request-message-${targetId}`)?.scrollIntoView({ block: mobileTab === 'chat' ? 'start' : 'nearest' });
+      section.current.querySelector(`#request-message-${targetId}`)?.scrollIntoView({ block: mobileTab === 'chat' ? 'start' : 'nearest', behavior: 'instant' });
       scrolledTarget.current = targetId;
       return;
     }
     if (scrolledTarget.current === 0) return;
-    if (mobileTab === 'chat') chatEnd.current?.scrollIntoView({ block: 'nearest' });
+    if (mobileTab === 'chat') chatEnd.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     if (panel) panel.scrollTop = panel.scrollHeight;
     scrolledTarget.current = 0;
-  }, [chatLink, viewingChat, mobileTab, targetFound, targetId, last, visibility]);
+  }, [chatLink, viewingChat, mobileTab, targetFound, targetId, last]);
 
-  const readThrough = targetFound ? targetId ?? 0 : chatLink ? 0 : last;
+  const visibleCursor = useVisibleRequestCursor({
+    active: viewingChat && !unavailable,
+    chatKey: `${mobileTab ?? 'desktop'}:${chatLink ?? ''}:${targetId ?? ''}`,
+    targetId: targetFound ? targetId : undefined,
+    waitForTarget: chatLink !== undefined && !targetFound,
+    first: visibleMessages[0]?.id,
+    last,
+    section,
+    panel: desktopMessages,
+    composer,
+  });
+  const readThrough = indexedMessages.has(visibleCursor) ? visibleCursor : 0;
   const canReadMark = thread?.can_read_mark;
-  const newerIncoming = targetFound ? messages.filter((message) => message.id > readThrough && message.actor_user_id !== actorId).length : 0;
+  const newerIncoming = canReadMark ? 0 : incoming.filter((message) => message.id > readThrough).length;
   const personalCount = Math.max(0, (thread?.personal_message_count ?? 0) - newerIncoming);
   useEffect(() => {
-    if (!viewingChat || !readThrough || !actorId || readThrough <= markedThrough.current
+    if (!viewingChat || revoked.current || !readThrough || !actorId || readThrough <= markedThrough.current
+        || (canReadMark && readThrough === rejectedThrough.current)
         || document.visibilityState === 'hidden' || !section.current?.getClientRects().length) return;
     const controller = new AbortController();
     if (!canReadMark) {
@@ -354,12 +376,17 @@ function RequestConversation({
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message_id: readThrough }), signal: controller.signal,
     }).then(() => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || revoked.current) return;
       markedThrough.current = readThrough;
       reload();
-    }).catch(() => undefined);
+    }).catch((issue) => {
+      if (!controller.signal.aborted && !revoked.current && isAccessLost(issue)) {
+        rejectedThrough.current = readThrough;
+        refresh();
+      }
+    });
     return () => controller.abort();
-  }, [companyId, url, readThrough, requestId, canReadMark, personalCount, actorId, reload, viewingChat, visibility, revision, thread]);
+  }, [companyId, url, readThrough, requestId, canReadMark, personalCount, actorId, refresh, reload, viewingChat, thread]);
 
   async function claim() {
     setClaiming(true);
@@ -378,7 +405,7 @@ function RequestConversation({
   }
 
   function sent() {
-    if (!mounted.current) return;
+    if (!mounted.current || revoked.current) return;
     if (viewingChat) scrollAfterSend.current = last;
     setMode('messages');
     setFilesComposer(false);
@@ -387,11 +414,15 @@ function RequestConversation({
   }
 
   async function download(fileId: number, filename: string) {
+    if (revoked.current) return;
     setError('');
     try {
       await downloadApiFile(withCompanyContext(`${url}/files/${fileId}`, companyId), 'Не удалось скачать файл.', filename);
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : 'Не удалось скачать файл.');
+      if (!revoked.current) {
+        setError(issue instanceof Error ? issue.message : 'Не удалось скачать файл.');
+        if (isAccessLost(issue)) refresh();
+      }
     }
   }
 
@@ -401,8 +432,9 @@ function RequestConversation({
     onClick={() => setMode('handoff')}>Отправить в снабжение</button>;
   const closeForm = () => setMode('messages');
 
+  const assigneeUserId = scope === 'supply' && thread?.can_chat ? supplierUserId : undefined;
   const summary = thread && <MobileSupplySummary thread={thread} messages={messages} creatorUserId={creatorUserId}
-    creatorName={creatorName} loading={loadingHistory} />;
+    creatorName={creatorName} assigneeUserId={assigneeUserId} loading={loadingHistory} />;
 
   const targetMissing = chatLink !== undefined && !loadingHistory && !historyError && !targetFound;
   function authorRole(item: ChatMessage) {
@@ -410,6 +442,8 @@ function RequestConversation({
     if (item.actor_user_id === supplierUserId || item.actor_user_id === finalAnswer?.actor_user_id) return ' · Снабжение';
     return '';
   }
+
+  if (unavailable) return <p role="alert">Заявка недоступна.</p>;
 
   if (mobileTab) return <section ref={section} aria-label={mobileTab === 'card' ? 'Сведения о снабжении'
     : mobileTab === 'files' ? 'Файлы заявки' : 'Переписка со снабжением'}
@@ -454,7 +488,7 @@ function RequestConversation({
         {visibleMessages.map((item) => {
           const own = item.actor_user_id === actorId;
           const targeted = item.id === targetId;
-          return <li id={`request-message-${item.id}`} aria-current={targeted || undefined} key={item.id}
+          return <li id={`request-message-${item.id}`} data-chat-message={item.id} aria-current={targeted || undefined} key={item.id}
             className={`crm-panel crm-message grid w-fit min-w-0 max-w-[90%] scroll-mt-32 gap-2 px-3 py-2.5
               ${own ? 'crm-message--own ml-auto' : 'mr-auto'}`}>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -510,7 +544,7 @@ function RequestConversation({
       {hasEarlier && <button className={`${BUTTON} justify-self-start`} type="button" disabled={loadingHistory}
         onClick={loadEarlier}>{loadingHistory ? 'Загружаем сообщения…' : 'Загрузить предыдущие сообщения'}</button>}
       <ol className="grid gap-3">
-      {visibleMessages.map((item) => <li id={`request-message-${item.id}`} aria-current={item.id === targetId || undefined}
+      {visibleMessages.map((item) => <li id={`request-message-${item.id}`} data-chat-message={item.id} aria-current={item.id === targetId || undefined}
         key={item.id} className={`crm-panel crm-message grid min-w-0 max-w-xl gap-2 p-3
           ${item.actor_user_id === actorId ? 'crm-message--own ml-auto' : 'mr-auto'}`}>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">

@@ -46,6 +46,7 @@ export type RequestSlotProps = {
   mobileTab?: MobileRequestTab;
   messageId?: RequestMessageId;
   summaryTarget?: HTMLElement | null;
+  onAccessLost?: () => void;
 };
 type BoardProps = {
   headerSettings?: ReactNode;
@@ -84,12 +85,14 @@ function useData<T>(path: string | null, revision: number, poll = false) {
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
+    let loading = false;
     function load() {
-      if (path === null || document.visibilityState === 'hidden') return;
+      if (loading || path === null || document.visibilityState === 'hidden') return;
+      loading = true;
       void api<T>(path, 'GET', undefined, controller.signal).then(
         (data) => { if (!controller.signal.aborted) setResult({ path, data }); },
         (error: unknown) => { if (!controller.signal.aborted) setResult({ path, error: message(error) }); },
-      );
+      ).finally(() => { loading = false; });
     }
     load();
     const interval = poll ? window.setInterval(load, 15_000) : undefined;
@@ -168,7 +171,7 @@ function CreateForm({ prefilled, onCreated, onClose }: {
       const result = await api<{ request: RequestRecord }>('', 'POST', {
         client_id: client?.id ?? null,
         contact_name: contact ?? (primaryContact?.name || ''),
-        contact_phone: phone ?? (primaryContact?.phone || ''),
+        contact_phone: phone ?? (primaryContact?.phone || undefined),
         title: data.get('title'),
         operation_key: operationKey.current,
       });
@@ -255,6 +258,8 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
   const { request, events } = detail;
   const mobile = useMobileRequestViewport();
   const [summaryTarget, setSummaryTarget] = useState<HTMLDivElement | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const onAccessLost = useCallback(() => setUnavailable(true), []);
   const [client, setClient] = useState<Client | null>(null);
   const [action, setAction] = useState<'move' | 'archive' | 'client' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -274,6 +279,10 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
       setBusy(false);
     }
   }
+  if (unavailable) return <div className={panel}>
+    <p role="alert">Заявка недоступна.</p>
+    <Link className={link} href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>
+  </div>;
   const stage = stages.find((stage) => stage.id === request.stage_id)?.name;
   const cardOnly = tab === 'card' ? 'grid' : 'hidden md:grid';
   return <article className="crm-panel crm-desktop-panel grid min-w-0 content-start gap-3 md:p-4">
@@ -335,7 +344,7 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
       {renderDeal?.({ request, reload })}
     </section>
     {mobile !== null && renderChat?.({
-      request, reload, mobileTab: mobile ? tab : undefined, messageId, summaryTarget: mobile ? null : summaryTarget,
+      request, reload, mobileTab: mobile ? tab : undefined, messageId, summaryTarget: mobile ? null : summaryTarget, onAccessLost,
     })}
     </div>
     <section className={`${cardOnly} crm-panel p-3`}>
@@ -343,7 +352,7 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
       <ol className="mt-2 grid gap-2 text-sm">
         {events.map((event) => <li key={event.id} className="border-l-2 border-[var(--border-color)] pl-3">
           <p><strong>{labels[event.kind] ?? 'Изменение заявки'}</strong>{event.body && <span className="whitespace-pre-wrap [overflow-wrap:anywhere]"> · {event.body}</span>}</p>
-          <p className="text-[var(--text-secondary)]">{event.actor_name} · <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString('ru-RU')}</time></p>
+          <p className="text-[var(--text-secondary)]">{event.actor_name} · <time dateTime={event.created_at}>{supplyDate(event.created_at)}</time></p>
         </li>)}
       </ol>
     </section>
@@ -415,7 +424,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
   const stages = useData<{ stages: Stage[] }>('/stages', revision);
   const search = new URLSearchParams({ archived: String(view === 'archived'), mine: String(mine || view === 'answers'), q: submittedQuery });
   const listing = useData<Listing>(`?${search}`, revision, true);
-  const detail = useData<Detail>(requestId === null ? null : `/${encodeURIComponent(requestId)}`, revision);
+  const detail = useData<Detail>(requestId === null ? null : `/${encodeURIComponent(requestId)}`, revision, true);
   const client = useData<{ clients: Client[] }>(
     clientId && listing?.data?.can_create ? `/clients?client_id=${encodeURIComponent(clientId)}` : null, revision,
   );

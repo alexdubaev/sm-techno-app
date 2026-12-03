@@ -133,13 +133,14 @@ export function MobileFileList({ companyId, messages, url, download, loading, co
   </>;
 }
 
-export function MobileSupplySummary({ thread, messages, creatorUserId, creatorName, loading }: {
-  thread: Thread; messages: ChatMessage[]; creatorUserId?: number | null; creatorName?: string | null; loading: boolean;
+export function MobileSupplySummary({ thread, messages, creatorUserId, creatorName, assigneeUserId, loading }: {
+  thread: Thread; messages: ChatMessage[]; creatorUserId?: number | null; creatorName?: string | null;
+  assigneeUserId?: number; loading: boolean;
 }) {
   const handoff = messages.find((message) => message.kind === 'handoff');
   const participants = new Map<number, string>();
   for (const message of messages) {
-    if (message.actor_user_id !== creatorUserId && message.actor_name !== thread.supply?.assignee_name) {
+    if (message.actor_user_id !== creatorUserId && message.actor_user_id !== assigneeUserId) {
       participants.set(message.actor_user_id, message.actor_name);
     }
   }
