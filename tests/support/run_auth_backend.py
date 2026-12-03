@@ -10,6 +10,7 @@ import uvicorn
 
 ADMIN_PASSWORD = "admin-e2e-password"
 OPERATOR_PASSWORD = "operator-e2e-password"
+SUPPLIER_PASSWORD = "supplier-e2e-password"
 
 
 def main() -> None:
@@ -48,6 +49,12 @@ def main() -> None:
         try:
             company = stock_sync_api.SERVICE.company_registry.create_company(
                 admin, name="SIRNICE", operation_key="observer-e2e-company",
+            )
+            supplier = stock_sync_api.SERVICE.create_user(
+                username="supplier", password=SUPPLIER_PASSWORD, role="supplier", full_name="E2E Supplier",
+            )
+            stock_sync_api.SERVICE.company_registry.set_membership(
+                admin, stock_sync_api.LEGACY_COMPANY_ID, supplier, "supplier",
             )
         finally:
             os.environ.pop("SM_TECHNO_OWNER_USER_ID")

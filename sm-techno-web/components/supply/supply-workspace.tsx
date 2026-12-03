@@ -54,9 +54,9 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
 
   const selected = items?.find((item) => item.id === requestId);
 
-  return <main className="mx-auto grid w-full max-w-7xl min-w-0 content-start gap-5 p-4 sm:p-6">
+  return <section aria-labelledby="supply-heading" className="mx-auto grid w-full max-w-7xl min-w-0 content-start gap-5 p-4 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">Снабжение</h1>
+      <h1 id="supply-heading" className="text-2xl font-semibold">Снабжение</h1>
       <button className="min-h-11 rounded-lg border border-[var(--border-color)] px-3 text-sm font-medium"
         type="button" onClick={reload}>Обновить список</button>
     </div>
@@ -89,5 +89,5 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
         </section>;
       })}
     </div>}
-  </main>;
+  </section>;
 }
