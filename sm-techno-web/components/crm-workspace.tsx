@@ -2,6 +2,7 @@
 
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
+import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type SetStateAction, type SubmitEvent } from "react";
 
@@ -1470,6 +1471,7 @@ function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompa
               <CrmClientPhoneActions clientId={currentClient.id} readOnly={controllerOptions.readOnly} phones={getCrmClientPhones(contactClient, contacts.find((contact) => contact.isPrimary))} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[#174EA6]" />
               {mailto ? <a href={mailto} className="inline-flex min-h-11 min-w-0 items-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold text-[#174EA6]" title={email}>Написать</a> : null}
             </div> : null}
+            {canEditWorkspace && <NewClientRequestLink clientId={currentClient.id} className="mt-2 inline-flex min-h-11 items-center rounded-lg border border-[var(--border-color)] px-3 text-xs font-semibold" />}
             <MessengerLinks telegram={currentClient.telegram} maxLink={currentClient.maxLink} className="mt-2" />
           </div>
           <button type="button" onClick={onClose} className="h-8 rounded-[8px] px-2 text-[12px] font-semibold text-[var(--text-secondary)] hover:bg-[#F6F8FB]">Закрыть</button>

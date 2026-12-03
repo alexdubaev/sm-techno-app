@@ -41,6 +41,7 @@ import {
 } from '@/components/crm/mobile/mobile-sheets';
 import { getSafeMailtoHref } from '@/components/crm/mobile/mobile-crm-utils';
 import { MessengerLinks } from '@/components/crm/messenger-links';
+import { NewClientRequestLink } from '@/components/requests/new-client-request-link';
 import { CrmClientPhoneActions } from '@/components/crm/crm-client-phone-actions';
 import { getCrmClientEmail, getCrmClientPhones } from '@/components/crm/crm-client-phones';
 import type { MobileDetailSection } from '@/components/crm/mobile/types';
@@ -404,6 +405,7 @@ function MobileClientDetailContent({
             </p>
           ) : null}
           <div className="mt-3 grid grid-cols-2 gap-2">
+            {canEditWorkspace && <NewClientRequestLink clientId={client.id} className={`${mobileButton} flex min-h-11 items-center justify-center`} />}
             {pipelineCompanyId ? <CrmClientPhoneActions
               clientId={client.id}
               phones={getCrmClientPhones(contactClient, primaryContact)}

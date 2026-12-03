@@ -47,6 +47,7 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
+from stock_sync_web.request_board import create_request_board_router
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
 from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
@@ -792,6 +793,7 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
+app.include_router(create_request_board_router(get_requests_context))
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
 app.include_router(create_bank_router(

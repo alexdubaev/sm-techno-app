@@ -511,6 +511,7 @@ class WebDatabase(Database):
         ("2026-12-02-crm-allocation-v1", "_add_crm_allocation"),
         ("2026-12-02-crm-pipeline-v1", "_add_crm_pipeline"),
         ("2026-12-02-crm-phone-statuses-v1", "_add_crm_phone_statuses"),
+        ("2026-12-03-request-board-v1", "_add_request_board"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -541,6 +542,11 @@ class WebDatabase(Database):
     @staticmethod
     def _add_crm_phone_statuses(conn: sqlite3.Connection) -> None:
         from stock_sync_web.crm_phone_statuses import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_request_board(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_board import migrate
         migrate(conn)
 
     def initialize(self) -> None:
@@ -632,6 +638,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-03-request-board-v1":
+            tables = {"request_stages", "customer_requests", "request_events"}
+            return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if version == "2026-12-02-crm-phone-statuses-v1":
             return conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_client_phone_statuses'"
