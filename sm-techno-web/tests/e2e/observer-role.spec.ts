@@ -57,6 +57,13 @@ test("an assigned observer can browse across companies without editing controls"
   await expect(page.locator('input[type="file"]')).toHaveCount(0);
 
   await page.goto("/crm");
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    const sections = page.getByRole("navigation", { name: "Разделы CRM" });
+    await expect(sections.getByRole("link", { name: "Заявки", exact: true })).toBeVisible();
+    await expect(sections.getByRole("link", { name: "Снабжение", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Создать заявку", exact: true })).toHaveCount(0);
+    await sections.getByRole("link", { name: "Клиенты", exact: true }).click();
+  }
   await expect(page.getByRole("button", { name: /^Архив/ }).filter({ visible: true }).first()).toBeVisible();
 
   await page.goto("/settings");
@@ -64,7 +71,7 @@ test("an assigned observer can browse across companies without editing controls"
   await company.selectOption({ label: "SIRNICE" }, { timeout: 5000 });
   await expect(company.locator("option:checked")).toHaveText("SIRNICE");
   const companyId = await company.inputValue();
-  await page.goto(`/crm?companyId=${companyId}`);
+  await page.goto(`/crm?view=clients&companyId=${companyId}`);
   await expect(page.getByText("Клиент SIRNICE для просмотра", { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: /создать клиента|добавить клиента|импорт|синхронизировать/i })).toHaveCount(0);
   const allocation = page.locator("summary").filter({ hasText: /^Закрепление$/ }).filter({ visible: true }).first();

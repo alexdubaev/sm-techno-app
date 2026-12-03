@@ -49,12 +49,22 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     winner, other = (first, second) if statuses[0] == 200 else (second, first)
     assert send(f"{supply}/messages", other, "forbidden", body="question").status_code == 403
     assert send(f"{crm}/messages", colleague, "forbidden", body="question").status_code == 403
-    assert send(f"{supply}/messages", winner, "ask", body="question").status_code == 200
+    question = send(f"{supply}/messages", winner, "ask", body="question")
+    assert question.status_code == 200, question.text
     assert send(f"{supply}/messages", winner, "ask", body="question").status_code == 200
     row = api.get("/api/requests", headers=creator).json()["requests"][0]
     assert row["unread_count"] == 1 and row["supply_status"] == "claimed"
+    assert row["due_at"] == "2099-12-03T08:15:00+00:00"
+    assert row["first_unread_message_id"] == question.json()["message_id"]
+    assert api.get("/api/requests", headers=creator).json()["requests"][0] == row
+    assert api.get("/api/supply", headers=winner).json()["requests"][0]["first_unread_message_id"] == sent.json()["message_id"]
+    assert api.get("/api/requests", headers={"X-Company-Id": "invalid", **creator}).status_code == 403
+    assert api.post(f"{crm}/messages/read", headers=creator, json=question.json()).status_code == 200
+    own_message = send(f"{crm}/messages", creator, "own", body="follow-up")
+    assert own_message.status_code == 200, own_message.text
+    assert api.get("/api/requests", headers=creator).json()["requests"][0]["first_unread_message_id"] is None
     seen = api.get(f"{crm}/messages", headers=observer).json()
-    assert seen["personal_message_count"] == 2
+    assert seen["personal_message_count"] == 3
 
     winner_name = "first" if winner == first else "second"
     registry.remove_membership(owner, company, service.db.get_user_by_username(winner_name)["id"])
@@ -66,7 +76,10 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert observed_board.headers["cache-control"] == "no-store"
     assert observed_board.json()["requests"][0]["personal_message_count"] - seen["personal_message_count"] == 1
     thread = api.get(f"{crm}/messages", headers=creator).json()
-    assert [m["kind"] for m in thread["messages"]] == ["handoff", "message", "answer"]
+    assert [m["kind"] for m in thread["messages"]] == ["handoff", "message", "message", "answer"]
+    row = api.get("/api/requests", headers=creator).json()["requests"][0]
+    assert row["unread_count"] == 1
+    assert row["first_unread_message_id"] == thread["messages"][-1]["id"]
     file_url = f'{crm}/files/{thread["messages"][-1]["files"][0]["id"]}'
     downloaded = api.get(file_url, headers=observer)
     assert downloaded.content == pdf, ascii(downloaded.text)
@@ -76,10 +89,42 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert api.post(f"{crm}/messages/read", headers=observer, json={"message_id": last_id}).status_code == 403
     assert api.post(f"{crm}/messages/read", headers=creator, json={"message_id": last_id}).status_code == 200
     assert api.get("/api/requests", headers=creator).json()["requests"][0]["unread_count"] == 0
-    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 3
+    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 4
     with service.db.transaction() as conn:
         assert [row["kind"] for row in conn.execute(
             "SELECT kind FROM request_notification_events WHERE request_id = ? ORDER BY id", (request_id,),
         )] == ["supply_requested", "supplier_message", "supply_answered"]
     assert api.delete(crm, headers=admin, params={"confirm": True}).status_code == 200
     assert api.get(file_url, headers=creator).status_code == 404
+
+
+def test_supply_handoff_and_text_answer_without_attachments(auth_api):
+    api = auth_api.client
+    admin = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    created = api.post("/api/requests", headers=admin, json={
+        "contact_name": "Example", "contact_phone": "555-0101", "operation_key": "no-files-create",
+    })
+    request_id = created.json()["request"]["id"]
+    crm = f"/api/requests/{request_id}"
+    supply = f"/api/supply/{request_id}"
+
+    def send(url, key, **data):
+        return api.post(url, headers=admin, data={"operation_key": key, **data})
+
+    sent = send(f"{crm}/handoff", "handoff")
+    assert sent.status_code == 200, sent.text
+    assert send(f"{crm}/handoff", "handoff").json() == sent.json()
+    assert send(f"{crm}/handoff", "new-handoff").status_code == 409
+    queue = api.get("/api/supply", headers=admin).json()["requests"]
+    assert [(row["id"], row["supply_status"], row["due_at"]) for row in queue] == [(request_id, "pending", None)]
+    assert api.post(f"{supply}/claim", headers=admin).status_code == 200
+    assert send(f"{supply}/messages", "empty-chat").status_code == 422
+    assert send(f"{supply}/answer", "empty-answer").status_code == 422
+    answer = send(f"{supply}/answer", "text-answer", body="Result")
+    assert answer.status_code == 200, answer.text
+    assert send(f"{supply}/answer", "text-answer", body="Result").json() == answer.json()
+    thread = api.get(f"{crm}/messages", headers=admin).json()
+    assert thread["supply"]["due_at"] is None
+    assert [(message["kind"], message["body"], message["files"]) for message in thread["messages"]] == [
+        ("handoff", "", []), ("answer", "Result", []),
+    ]

@@ -1,0 +1,1 @@
+Исходный SHA cef1e009. /crm открывает CrmWorkspace, /requests и /supply используют общий RequestChat. Запросы списка агрегируются пакетами через add_supply_state. История переписки выдаётся страницами по 50. Срок и чтение уже хранятся в request_supply/request_reads. Права наблюдателя используют локальный счётчик. Desktop и мобильные клиенты размещены в одном CRM workspace.

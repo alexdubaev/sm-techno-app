@@ -202,7 +202,7 @@ export function AppShell({ children }: ShellProps) {
 
   return (
     <Toaster>
-      <div className="app-shell min-h-screen bg-[var(--page-bg)] text-[var(--text-primary)]">
+      <div className="app-shell min-h-screen max-md:[&:has([data-mobile-request-detail])_.app-shell-dock]:hidden! max-md:[&:has([data-mobile-request-detail])_.app-shell-main]:pb-[env(safe-area-inset-bottom)]! bg-[var(--page-bg)] text-[var(--text-primary)]">
         <div className="app-shell-frame mx-auto min-h-screen max-w-[1680px] 2xl:flex">
           <aside className="app-shell-sidebar hidden w-[246px] shrink-0 border-r border-[var(--border-color)] bg-white/92 px-3 py-3 backdrop-blur-sm 2xl:flex 2xl:flex-col">
             <div className="app-shell-sidebar-brand mb-4 px-1.5">

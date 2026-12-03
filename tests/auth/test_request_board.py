@@ -21,11 +21,17 @@ def test_request_board_lifecycle_and_current_colleague_permission(auth_api, monk
     initial = api.get(f"{base}/stages", headers=observer)
     assert initial.status_code == 200 and [s["name"] for s in initial.json()["stages"]] == ["Новые"]
     stage = api.post(f"{base}/stages", headers=admin, json={"name": "Уточнение"}).json()["stage"]
-    payload = {"contact_name": "Example", "contact_phone": "555-0101", "operation_key": "create-example"}
+    payload = {"contact_name": "Example", "operation_key": "create-example"}
     created = api.post(base, headers=creator, json=payload)
     assert created.status_code == 200, created.text
     request = created.json()["request"]
     assert request["creator_user_id"] == creator_id
+    assert request["contact_phone"] == ""
+    listed = api.get(base, headers=creator).json()["requests"][0]
+    assert listed["id"] == request["id"]
+    assert listed["due_at"] is None
+    assert listed["first_unread_message_id"] is None
+    assert api.post(base, headers=creator, json={"operation_key": "anonymous"}).status_code == 422
     url = f'{base}/{request["id"]}'
     assert api.post(base, headers=creator, json=payload).json()["request"]["id"] == request["id"]
     assert api.patch(f"{url}/stage", headers=colleague, json={"stage_id": stage["id"]}).status_code == 403
@@ -59,7 +65,7 @@ def test_request_link_uses_company_client_permissions_and_document_name(auth_api
     registry.set_membership(owner, company_id, manager_id, "manager")
     company = registry.resolve(owner, company_id)
     card = company.service.db.create_crm_client_card({
-        "name": "Internal label", "document_name": "Карточка для документов", "phone": "555-0123",
+        "name": "Internal label", "document_name": "Карточка для документов",
     }, owner_user_id=owner["id"])
     other = {**manager, "X-Company-Id": company_id}
     base = "/api/requests"
@@ -70,6 +76,31 @@ def test_request_link_uses_company_client_permissions_and_document_name(auth_api
     company_admin = {**auth, "X-Company-Id": company_id}
     found = api.get(f"{base}/clients", headers=company_admin, params={"q": "КАРТОЧКА"}).json()["clients"]
     assert [client["id"] for client in found] == [card["id"]]
+    linked_payload = {"client_id": card["id"], "operation_key": "linked-create"}
+    assert api.post(base, headers=other, json=linked_payload).status_code == 404
+    linked_create = api.post(base, headers=company_admin, json=linked_payload)
+    assert linked_create.status_code == 200, linked_create.text
+    linked_request = linked_create.json()["request"]
+    assert linked_request["client_name"] == card["document_name"]
+    assert linked_request["contact_name"] == card["document_name"]
+    assert linked_request["contact_phone"] == ""
+    repeated = api.post(base, headers=company_admin, json=linked_payload)
+    assert repeated.json()["request"]["id"] == linked_request["id"]
+    second_card = company.service.db.create_crm_client_card({
+        "name": "Second internal label", "document_name": "Вторая карточка",
+        "contact_person": "Second contact", "phone": "555-0123",
+    }, owner_user_id=owner["id"])
+    second = api.post(base, headers=company_admin, json={
+        "client_id": second_card["id"], "operation_key": "second-linked-create",
+    })
+    assert second.status_code == 200, second.text
+    assert second.json()["request"]["contact_name"] == "Second contact"
+    assert second.json()["request"]["contact_phone"] == "555-0123"
+    cleared = api.post(base, headers=company_admin, json={
+        "client_id": second_card["id"], "contact_phone": "", "operation_key": "clear-linked-phone",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["request"]["contact_phone"] == ""
     other_request = api.post(base, headers=other, json=payload).json()["request"]
     url = f'{base}/{other_request["id"]}'
     assert api.patch(f"{url}/client", headers=other, json={"client_id": card["id"]}).status_code == 404

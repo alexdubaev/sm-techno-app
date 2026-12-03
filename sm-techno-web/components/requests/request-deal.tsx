@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { Button } from '@/components/ui/button';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import { dealStages, type DealStage } from '@/lib/crm-pipeline-api';
@@ -32,8 +31,8 @@ export function RequestDealDestination({ requestId, scope }: Pick<Props, 'reques
   if (!company) return null;
   const back = scope === 'supply' ? '/supply' : '/requests';
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
-      <Link className="inline-flex min-h-11 items-center underline"
+    <section className="crm-request-ui mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
+      <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
         href={withCompanyContext(`${back}?request=${requestId}`, company.id)}>К заявке</Link>
       <RequestDeal companyId={company.id} requestId={requestId} scope={scope} destination />
     </section>
@@ -88,7 +87,7 @@ function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, 
     if (!result) return <output>Загружаем сделку…</output>;
     if (!deal) return <p>Сделка по заявке ещё не создана.</p>;
     return (
-      <div className="space-y-2">
+      <div className="crm-panel space-y-2 p-4">
         <h1 className="text-2xl font-semibold">Сделка №{deal.id}</h1>
         {'title' in deal && <p>{deal.title} · {dealStages[deal.stage]}</p>}
       </div>
@@ -97,7 +96,7 @@ function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, 
   if (!deal && !canCreate && !error) return null;
 
   return (
-    <div className="space-y-2 text-sm">
+    <div className="crm-panel space-y-2 p-3 text-sm">
       {deal && (
         <div>
           <Link className="font-medium underline" href={withCompanyContext(`/${scope}/deal/${requestId}`, companyId)}>
@@ -110,9 +109,9 @@ function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, 
         </div>
       )}
       {canCreate ? (
-        <Button type="button" disabled={busy} onClick={() => void createDeal()}>
+        <button className="app-action-button min-h-11 px-3" type="button" disabled={busy} onClick={() => void createDeal()}>
           {busy ? 'Создаём сделку…' : 'Создать сделку'}
-        </Button>
+        </button>
       ) : null}
       {error ? <p role="alert" className="text-destructive">{error}</p> : null}
     </div>

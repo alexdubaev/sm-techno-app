@@ -34,7 +34,7 @@ import { CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type CrmAll
 import { CrmClientPhoneActions } from "@/components/crm/crm-client-phone-actions";
 import { ClientSourceNotes } from "@/components/crm/crm-client-source-notes";
 import { getCrmClientEmail, getCrmClientPhones } from "@/components/crm/crm-client-phones";
-import { withCompanyNavigation } from "@/lib/company-context";
+import { withCompanyContext, withCompanyNavigation } from "@/lib/company-context";
 import { ClientDocumentsPanel } from "@/components/crm/client-documents-panel";
 import { ClientSalesPanel } from "@/components/crm/client-sales-panel";
 import { ClientDealsPanel } from "@/components/crm/client-deals-panel";
@@ -147,9 +147,11 @@ function CrmWorkspaceEntry() {
 
 function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDocuments: boolean}) {
   const {user,isAdmin,isObserver,company,companyId}=useAuth();
-  const returnHref = withCompanyNavigation("/crm", companyId ?? undefined);
   const router=useRouter();
   const isMobile=useIsMobile();
+  const returnHref = isMobile
+    ? withCompanyContext("/crm?view=clients", companyId)
+    : withCompanyNavigation("/crm", companyId ?? undefined);
   const [resolved,setResolved]=useState<{client:CrmWorkspaceClient | null} | null>(null);
   useEffect(() => {
     let active=true;

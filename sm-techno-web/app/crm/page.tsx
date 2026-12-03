@@ -1,6 +1,6 @@
 import { AppShell } from "@/components/app-shell";
-import { CrmWorkspace } from "@/components/crm-workspace";
+import { CrmWorkspaceRoute } from "@/components/crm/crm-workspace-route";
 
 export default function CrmPage() {
-  return <AppShell><CrmWorkspace /></AppShell>;
+  return <AppShell><CrmWorkspaceRoute /></AppShell>;
 }

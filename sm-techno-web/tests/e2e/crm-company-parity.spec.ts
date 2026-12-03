@@ -35,6 +35,18 @@ async function installCrmFixture(page: Page, user: { id: number }) {
     { id: sirniceId, name: 'SIRNICE', role: 'admin', isLegacy: false, timezone: 'Europe/Moscow', capabilities: { onec: false } },
   ] } }));
   await page.route(/\/api\/users$/, (route) => route.fulfill({ json: { items: [user] } }));
+  await page.route(/\/api\/requests$/, (route) => {
+    const companyId = route.request().headers()['x-company-id'];
+    const pending = { id: 1042, title: 'Фильтр гидравлики', updated_at: created, supply_status: 'claimed' };
+    return route.fulfill({ json: {
+      can_create: true,
+      requests: companyId === legacyId ? [
+        { ...pending, unread_count: 1, first_unread_message_id: 17 },
+        { ...pending, id: 1038, title: 'Гидронасос', supply_status: 'answered' },
+        { ...pending, id: 1036, title: 'Коронки ковша', due_at: '2026-12-03T13:00:00Z' },
+      ] : [],
+    } });
+  });
   await page.route(/\/api\/crm\//, (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
@@ -129,7 +141,28 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await page.addInitScript((auth) => localStorage.setItem('sm-techno-auth-session', JSON.stringify(auth)), session);
   await installCrmFixture(page, session.user);
 
+  let clientDataRequests = 0;
+  page.on('request', (request) => {
+    if (/\/api\/crm\/(clients|tabs)(?:\?|$)/.test(request.url())) clientDataRequests += 1;
+  });
   await page.goto(`/crm?companyId=${legacyId}`);
+  const attention = page.getByRole('region', { name: 'Требуют внимания' });
+  await expect(attention.getByRole('link', { name: /Новое сообщение.*1042/ }))
+    .toHaveAttribute('href', `/requests?request=1042&tab=chat&message=17&from=crm&companyId=${legacyId}`);
+  await expect(attention.getByRole('link', { name: /Ответ готов.*1038/ })).toBeVisible();
+  await expect(attention.getByRole('link', { name: /Коронки ковша/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Создать заявку', exact: true }))
+    .toHaveAttribute('href', `/requests?new=1&from=crm&companyId=${legacyId}`);
+  const sections = page.getByRole('navigation', { name: 'Разделы CRM' });
+  await expect(sections.getByRole('link', { name: 'Заявки', exact: true }))
+    .toHaveAttribute('href', `/requests?companyId=${legacyId}`);
+  await expect(sections.getByRole('link', { name: 'Снабжение', exact: true }))
+    .toHaveAttribute('href', `/supply?companyId=${legacyId}`);
+  await page.getByRole('button', { name: 'Фильтры событий' }).click();
+  await page.getByRole('button', { name: 'Сообщения', exact: true }).click();
+  await expect(attention.getByRole('link')).toHaveCount(1);
+  expect(clientDataRequests).toBe(0);
+  await sections.getByRole('link', { name: 'Клиенты', exact: true }).click();
   const workspace = page.locator('[data-mobile-crm-workspace]');
   const tabs = workspace.getByRole('navigation', { name: 'Вкладки CRM' });
   await expect(tabs.getByRole('button', { name: 'Клиенты 1С', exact: true })).toBeVisible();
@@ -144,6 +177,8 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await form.getByRole('button', { name: 'Закрыть форму' }).click();
 
   await page.goto(`/crm?companyId=${sirniceId}`);
+  await expect(attention.getByText('Нет событий, требующих внимания.')).toBeVisible();
+  await sections.getByRole('link', { name: 'Клиенты', exact: true }).click();
   const primary = tabs.getByRole('button', { name: 'Общая база', exact: true });
   const work = tabs.getByRole('button', { name: 'В работе', exact: true });
   await expect(primary).toBeVisible();

@@ -5,14 +5,19 @@ import { RequestTelegramSettings } from '@/components/settings/telegram/request-
 import { RequestChat } from '@/components/supply/request-chat';
 import { RequestBoard } from './request-board';
 import { RequestDeal } from './request-deal';
+import { useMobileRequestViewport } from './mobile-request-header';
 
 export function RequestsWorkspace() {
   const { companyId } = useAuth();
-  return <>
-    <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"><RequestTelegramSettings /></div>
+  const mobile = useMobileRequestViewport();
+  return <div className="crm-request-ui contents max-md:[&:has([data-mobile-request-detail])>div]:hidden">
+    {mobile && <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"><RequestTelegramSettings /></div>}
     <RequestBoard
-      renderChat={({ request, reload }) => companyId && (
-        <RequestChat key={`${companyId}:${request.id}`} companyId={companyId} requestId={request.id} scope="requests" reload={reload} />
+      headerSettings={mobile === false ? <RequestTelegramSettings /> : undefined}
+      renderChat={({ request, reload, mobileTab, messageId, summaryTarget, onAccessLost }) => companyId && (
+        <RequestChat key={`${companyId}:${request.id}`} companyId={companyId} requestId={request.id} scope="requests" reload={reload}
+          mobileTab={mobileTab} messageId={messageId} summaryTarget={summaryTarget} onAccessLost={onAccessLost}
+          creatorUserId={request.creator_user_id} creatorName={request.creator_name} />
       )}
       renderDeal={({ request, reload }) => companyId && (
         <RequestDeal
@@ -25,5 +30,5 @@ export function RequestsWorkspace() {
         />
       )}
     />
-  </>;
+  </div>;
 }

@@ -84,22 +84,25 @@ def add_supply_state(conn, request_rows, user_id):
         batch = ids[offset:offset + 500]
         params = ", ".join("?" for _ in batch)
         rows = conn.execute(f"""
-            SELECT s.request_id,
+            SELECT s.request_id, s.due_at,
                 CASE WHEN s.answered_at IS NOT NULL THEN 'answered'
                      WHEN s.claimed_at IS NOT NULL THEN 'claimed'
                      ELSE 'pending' END AS supply_status,
                 COALESCE(MAX(m.id), 0) AS last_message_id,
                 SUM(CASE WHEN m.actor_user_id != ? THEN 1 ELSE 0 END) AS personal_message_count,
                 SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
-                    THEN 1 ELSE 0 END) AS unread_count
+                    THEN 1 ELSE 0 END) AS unread_count,
+                MIN(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
+                    THEN m.id END) AS first_unread_message_id
             FROM request_supply s
             LEFT JOIN request_reads v ON v.request_id = s.request_id AND v.user_id = ?
             LEFT JOIN request_messages m ON m.request_id = s.request_id
             WHERE s.request_id IN ({params})
             GROUP BY s.request_id
-            """, (user_id, user_id, user_id, *batch))
+            """, (user_id, user_id, user_id, user_id, *batch))
         summaries.update({row["request_id"]: {k: row[k] for k in (
             "supply_status", "last_message_id", "unread_count", "personal_message_count",
+            "due_at", "first_unread_message_id",
         )} for row in rows})
     return summaries
 
@@ -361,16 +364,14 @@ class RequestSupply(RequestBoard):
             if kind == "handoff":
                 if not choices["can_handoff"]:
                     raise HTTPException(409, "Заявку уже передали в снабжение.")
-                if not attachments:
-                    raise HTTPException(422, "Приложите хотя бы один файл.")
                 conn.execute("INSERT INTO request_supply(request_id, sent_at, due_at) VALUES (?, ?, ?)", (request_id, now, due_at))
                 self.add_event(conn, request_id, "transferred")
                 event = ("supply_requested", None)
             elif kind == "answer":
                 if not choices["can_answer"]:
                     raise HTTPException(409, "Ответ уже отправлен или заявка закреплена за другим сотрудником.")
-                if not attachments:
-                    raise HTTPException(422, "Приложите файл с ответом.")
+                if not body and not attachments:
+                    raise HTTPException(422, "Добавьте текст ответа или файл.")
                 conn.execute("UPDATE request_supply SET answered_at = ? WHERE request_id = ?", (now, request_id))
                 self.add_event(conn, request_id, "answered")
                 event = ("supply_answered", row["creator_user_id"])
