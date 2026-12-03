@@ -8,11 +8,17 @@ import UsersSettingsPage from "@/app/settings/users/page";
 import OneCSettingsPage from "@/app/settings/onec/page";
 import WorkWithPricePage from "@/app/work-with-price/page";
 import { LEGACY_COMPANY_ID } from "@/lib/company-context";
+import { AppShell } from "@/components/app-shell";
 import { AuthProvider } from "@/components/auth-provider";
 import { saveAuthSessionToStorage } from "@/lib/storage";
 import type { AppUser } from "@/lib/types";
 import { server } from "./server";
 
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => window.location.pathname,
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}));
 
 function account(role: AppUser["role"]): AppUser {
   return {
@@ -123,6 +129,51 @@ describe("rendered role gates", () => {
     expect(screen.getByRole("heading", { name: "Тестовый сотрудник" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /новый пользователь|показать пароль|удалить пользователя|сохранить изменения/i })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  test("a supplier sees only procurement and cannot mount the settings page", async () => {
+    const supplier = installSession("supplier");
+    server.use(
+      http.get("/api/auth/me", () => HttpResponse.json({ user: supplier })),
+      http.get("/api/companies", () => HttpResponse.json({
+        isOwner: false,
+        items: [{
+          id: LEGACY_COMPANY_ID, name: "СМ ТЕХНО", isLegacy: true, role: "supplier",
+          timezone: "Europe/Moscow", capabilities: { onec: false },
+        }],
+      })),
+    );
+    window.history.replaceState(null, "", "/settings/users");
+    const settings = render(<AuthProvider><UsersSettingsPage /></AuthProvider>);
+    expect(await screen.findByRole("link", { name: "Открыть снабжение" })).toHaveAttribute(
+      "href", `/supply?companyId=${LEGACY_COMPANY_ID}`,
+    );
+    expect(screen.queryByRole("heading", { name: "Пользователи" })).not.toBeInTheDocument();
+    settings.unmount();
+
+    window.history.replaceState(null, "", "/supply");
+    render(<AuthProvider><AppShell><h1>Очередь снабжения</h1></AppShell></AuthProvider>);
+    expect(await screen.findByRole("heading", { name: "Очередь снабжения" })).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "Снабжение" })).not.toHaveLength(0);
+    expect(screen.queryByRole("link", { name: /Настройки|Продажи|Заявки/ })).not.toBeInTheDocument();
+  });
+
+  test("an observer cannot mount the procurement board", async () => {
+    const observer = installSession("observer");
+    server.use(
+      ...commonHandlers(observer),
+      http.get("/api/companies", () => HttpResponse.json({
+        isOwner: false,
+        items: [{
+          id: LEGACY_COMPANY_ID, name: "СМ ТЕХНО", isLegacy: true, role: "observer",
+          timezone: "Europe/Moscow", capabilities: { onec: true },
+        }],
+      })),
+    );
+    window.history.replaceState(null, "", "/supply");
+    render(<AuthProvider><h1>Очередь снабжения</h1></AuthProvider>);
+    expect(await screen.findByRole("heading", { name: "Доска снабжения недоступна" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Очередь снабжения" })).not.toBeInTheDocument();
   });
 
   test("administrators see guarded navigation and load the settings controls", async () => {

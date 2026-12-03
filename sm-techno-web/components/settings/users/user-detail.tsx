@@ -188,7 +188,7 @@ export function UserDetail({
           onChange={() => onPasswordChange('app')}
         />
       </section>
-      <section className={styles.section}>
+      {draft.role !== 'supplier' && <section className={styles.section}>
         <h3>Доступ к 1С</h3>
         <label className={styles.field}>
           Логин 1С
@@ -208,7 +208,7 @@ export function UserDetail({
           reveal={revealOnecPassword}
           onChange={() => onPasswordChange('onec')}
         />
-      </section>
+      </section>}
       <section className={styles.danger}>
         <div>
           <h3>Удаление пользователя</h3>

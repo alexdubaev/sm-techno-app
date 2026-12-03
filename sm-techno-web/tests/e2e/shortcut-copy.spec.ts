@@ -21,6 +21,7 @@ test('copies a synthetic personal code to the real browser clipboard', async ({ 
   await page.getByText('Дополнительно: личный код').click();
   await expect(page.getByLabel('Личный код подключения')).toHaveValue(credential);
   await page.getByRole('button', { name: 'Копировать код' }).click();
-  await expect(page.getByRole('status')).toHaveText('Код скопирован');
+  const shortcuts = page.getByRole('region', { name: 'Команды iPhone', exact: true });
+  await expect(shortcuts.getByRole('status')).toHaveText('Код скопирован');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(credential);
 });

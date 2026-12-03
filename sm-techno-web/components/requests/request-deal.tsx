@@ -1,0 +1,120 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { useAuth } from '@/components/auth-provider';
+import { Button } from '@/components/ui/button';
+import { requestJsonWithInit } from '@/lib/api';
+import { withCompanyContext } from '@/lib/company-context';
+import { dealStages, type DealStage } from '@/lib/crm-pipeline-api';
+
+type Props = {
+  companyId: string;
+  requestId: number;
+  scope: 'requests' | 'supply';
+  clientId?: number | null;
+  archivedAt?: string | null;
+  reload?: () => void;
+  destination?: boolean;
+};
+
+type DealResult = {
+  deal: { id: number } | { id: number; title: string; stage: DealStage } | null;
+  canCreate: boolean;
+};
+
+export function RequestDeal(props: Props) {
+  return <DealPanel key={`${props.companyId}:${props.requestId}:${props.scope}`} {...props} />;
+}
+
+export function RequestDealDestination({ requestId, scope }: Pick<Props, 'requestId' | 'scope'>) {
+  const { company } = useAuth();
+  if (!company) return null;
+  const back = scope === 'supply' ? '/supply' : '/requests';
+  return (
+    <section className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
+      <Link className="inline-flex min-h-11 items-center underline"
+        href={withCompanyContext(`${back}?request=${requestId}`, company.id)}>К заявке</Link>
+      <RequestDeal companyId={company.id} requestId={requestId} scope={scope} destination />
+    </section>
+  );
+}
+
+function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, destination = false }: Props) {
+  const [result, setResult] = useState<DealResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const path = `/api/requests/${requestId}/deal`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void requestJsonWithInit<DealResult>(path, {
+      headers: { 'X-Company-Id': companyId },
+      signal: controller.signal,
+    }, 'Не удалось получить данные о сделке.').then((value) => {
+      if (!controller.signal.aborted) {
+        setResult(value);
+        setError('');
+      }
+    }, (failure: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(failure instanceof Error ? failure.message : 'Не удалось получить данные о сделке.');
+      }
+    });
+    return () => controller.abort();
+  }, [path, companyId, clientId, archivedAt]);
+
+  async function createDeal() {
+    setBusy(true);
+    setError('');
+    try {
+      const value = await requestJsonWithInit<DealResult>(path, {
+        method: 'POST',
+        headers: { 'X-Company-Id': companyId },
+      }, 'Не удалось создать сделку.');
+      setResult(value);
+      reload?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Не удалось создать сделку.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const deal = result?.deal;
+  const canCreate = scope === 'requests' && result?.canCreate && !archivedAt;
+  if (destination) {
+    if (error) return <p role="alert" className="text-destructive">{error}</p>;
+    if (!result) return <output>Загружаем сделку…</output>;
+    if (!deal) return <p>Сделка по заявке ещё не создана.</p>;
+    return (
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold">Сделка №{deal.id}</h1>
+        {'title' in deal && <p>{deal.title} · {dealStages[deal.stage]}</p>}
+      </div>
+    );
+  }
+  if (!deal && !canCreate && !error) return null;
+
+  return (
+    <div className="space-y-2 text-sm">
+      {deal && (
+        <div>
+          <Link className="font-medium underline" href={withCompanyContext(`/${scope}/deal/${requestId}`, companyId)}>
+            Сделка №{deal.id}
+          </Link>
+          {scope === 'requests' && 'title' in deal && <>
+            <p>{deal.title} · {dealStages[deal.stage]}</p>
+            <p className="text-muted-foreground">Клиент закреплён за сделкой.</p>
+          </>}
+        </div>
+      )}
+      {canCreate ? (
+        <Button type="button" disabled={busy} onClick={() => void createDeal()}>
+          {busy ? 'Создаём сделку…' : 'Создать сделку'}
+        </Button>
+      ) : null}
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    </div>
+  );
+}

@@ -7,6 +7,7 @@ export type AppNavItem = {
   mobileIcon: `/mobile-icons/${string}.webp`;
   adminOnly?: boolean;
   requiresWrite?: boolean;
+  supplyBoard?: boolean;
   isActive?: (pathname: string) => boolean;
   Icon: (props: SVGProps<SVGSVGElement>) => ReactNode;
 };
@@ -85,6 +86,13 @@ export const navigationGroups: AppNavGroup[] = [
         mobileIcon: '/mobile-icons/clients.webp',
         Icon: UsersIcon,
       },
+    ],
+  },
+  {
+    label: 'Заявки и снабжение',
+    items: [
+      { href: '/requests', label: 'Заявки', mobileIcon: '/mobile-icons/crm.webp', Icon: ClipboardIcon },
+      { href: '/supply', label: 'Снабжение', mobileIcon: '/mobile-icons/orders.webp', Icon: BoxIcon, supplyBoard: true },
     ],
   },
   {

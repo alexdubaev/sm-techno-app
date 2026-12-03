@@ -47,10 +47,19 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
+from stock_sync_web.request_board import create_request_board_router
+from stock_sync_web.request_supply import create_request_supply_router
+from stock_sync_web.request_notifications import (
+    create_request_telegram_router,
+    load_config as load_request_telegram_config,
+    queue_notification as queue_request_telegram_notification,
+    run_request_telegram_worker,
+)
 from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
 from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
 from stock_sync_web.crm_pipeline import ActivityKind
+from stock_sync_web.request_deals import create_request_deals_router
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -83,7 +92,7 @@ _selected_context: ContextVar[CompanyContext | None] = ContextVar("selected_comp
 
 @asynccontextmanager
 async def _app_lifespan(_: FastAPI):
-    """Run the optional incremental counterparty pull without affecting readiness."""
+    """Run optional background services without affecting readiness."""
     stop_event = asyncio.Event()
     task: asyncio.Task[None] | None = None
     raw_user_id = os.environ.get("SM_TECHNO_CRM_SYNC_USER_ID", "").strip()
@@ -114,12 +123,18 @@ async def _app_lifespan(_: FastAPI):
                     except TimeoutError:
                         pass
             task = asyncio.create_task(poll_counterparties())
+    telegram_config = load_request_telegram_config()
+    telegram_task = asyncio.create_task(
+        run_request_telegram_worker(lambda: SERVICE.company_registry, stop_event, telegram_config)
+    ) if telegram_config else None
     try:
         yield
     finally:
         stop_event.set()
         if task is not None:
             await task
+        if telegram_task is not None:
+            await telegram_task
 
 ALLOWED_ORIGINS = [
     origin.strip()
@@ -638,7 +653,7 @@ def _observer_read_allowed(request: Request) -> bool:
     raise HTTPException(403, "Наблюдателю доступен только просмотр.")
 
 
-async def _get_platform_user(request: Request, authorization: str | None = Header(None)) -> AsyncIterator[dict[str, Any]]:
+async def _get_session_user(request: Request, authorization: str | None = Header(None)) -> AsyncIterator[dict[str, Any]]:
     token = _extract_bearer_token(authorization)
     if not token:
         raise HTTPException(status_code=401, detail="Требуется вход в приложение.")
@@ -652,6 +667,23 @@ async def _get_platform_user(request: Request, authorization: str | None = Heade
             yield user
     else:
         yield user
+
+
+_SUPPLIER_PLATFORM_ROUTES = {
+    ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/logout"),
+    ("GET", "/api/companies"),
+}
+
+
+async def _get_platform_user(
+    request: Request,
+    user: dict[str, Any] = Depends(_get_session_user),
+) -> AsyncIterator[dict[str, Any]]:
+    route_path = getattr(request.scope.get("route"), "path", None)
+    if user.get("role") == "supplier" and (request.method, route_path) not in _SUPPLIER_PLATFORM_ROUTES:
+        raise HTTPException(403, COMPANY_ACCESS_DENIED)
+    yield user
 
 
 def get_company_registry() -> CompanyRegistry:
@@ -668,13 +700,16 @@ def _requested_company(request: Request) -> str | None:
     return links[0] if links else None
 
 
-async def _get_company_context(
+@asynccontextmanager
+async def _resolve_company_context(
     request: Request,
-    actor: dict[str, Any] = Depends(_get_platform_user),
+    actor: dict[str, Any],
+    *,
+    allow_supplier: bool = False,
 ) -> AsyncIterator[CompanyContext]:
     company_id = _requested_company(request)
     try:
-        context = await run_in_threadpool(lambda: get_company_registry().resolve(actor, company_id))
+        context = await run_in_threadpool(lambda: get_company_registry().resolve(actor, company_id, allow_supplier=allow_supplier))
     except CompanyAccessDenied as exc:
         raise HTTPException(403, COMPANY_ACCESS_DENIED) from exc
     except (OSError, sqlite3.Error, RuntimeError) as exc:
@@ -690,6 +725,22 @@ async def _get_company_context(
             yield context
     finally:
         _selected_context.reset(token)
+
+
+async def _get_company_context(
+    request: Request,
+    actor: dict[str, Any] = Depends(_get_platform_user),
+) -> AsyncIterator[CompanyContext]:
+    async with _resolve_company_context(request, actor) as context:
+        yield context
+
+
+async def get_requests_context(
+    request: Request,
+    actor: dict[str, Any] = Depends(_get_session_user),
+) -> AsyncIterator[CompanyContext]:
+    async with _resolve_company_context(request, actor, allow_supplier=True) as context:
+        yield context
 
 
 def _get_current_user(context: CompanyContext = Depends(_get_company_context)) -> dict[str, Any]:
@@ -756,6 +807,15 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
+app.include_router(create_request_board_router(get_requests_context))
+def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):
+    queue_request_telegram_notification(
+        conn, company_id, event_id, kind, creator_user_id, registry=get_company_registry(),
+    )
+
+
+app.include_router(create_request_supply_router(get_requests_context, _queue_request_telegram))
+app.include_router(create_request_telegram_router(get_requests_context, get_company_registry))
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
 app.include_router(create_bank_router(
@@ -1027,13 +1087,13 @@ def login(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     return {
         "token": result["token"],
-        "user": _serialize_user(result["user"], include_credential_status=result["user"]["role"] != "observer"),
+        "user": _serialize_user(result["user"], include_credential_status=result["user"]["role"] not in {"observer", "supplier"}),
     }
 
 
 @app.get("/api/auth/me")
 def auth_me(current_user: dict[str, Any] = Depends(_get_platform_user)) -> dict[str, Any]:
-    return {"user": _serialize_user(current_user, include_credential_status=current_user["role"] != "observer")}
+    return {"user": _serialize_user(current_user, include_credential_status=current_user["role"] not in {"observer", "supplier"})}
 
 
 @app.post("/api/auth/logout")
@@ -1170,8 +1230,9 @@ def update_user_account(
 ) -> dict[str, Any]:
     _require_platform_account_admin(current_user, user_id)
     role = str(payload.get("role") or "").strip() or None
-    if role and role.casefold() == "observer" and user_id == CompanyRegistry.owner_user_id():
-        raise HTTPException(403, "Владелец не может быть наблюдателем.")
+    if role and role.casefold() in {"observer", "supplier"} and user_id == CompanyRegistry.owner_user_id():
+        raise HTTPException(403, "Владелец не может быть наблюдателем." if role.casefold() == "observer"
+                            else "Владелец не может быть снабженцем.")
     is_active = bool(payload.get("isActive", payload.get("is_active", True)))
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")
     full_name = str(payload.get("fullName") or payload.get("full_name") or "").strip()
@@ -2104,6 +2165,9 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
         return {"event": _serialize_crm_event(event)}
     except Exception as exc:
         _crm_error(exc)
+
+
+app.include_router(create_request_deals_router(get_requests_context))
 
 
 def _crm_pipeline(method, current_user, *args, **kwargs):

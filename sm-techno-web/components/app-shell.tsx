@@ -77,10 +77,11 @@ export function AppShell({ children }: ShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, logout, company } = useAuth();
+  const isSupplier = company?.role === 'supplier';
   const seenReminderRevisions = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!user.id || isObserver) return;
+    if (!user.id || isObserver || isSupplier) return;
     const checkDueReminders = () => {
       void fetchCurrentUserDueCrmReminders()
         .then((items) =>
@@ -112,13 +113,18 @@ export function AppShell({ children }: ShellProps) {
       window.removeEventListener('focus', checkDueReminders);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isObserver, router, user.id]);
+  }, [isObserver, isSupplier, router, user.id]);
 
   const visibleNavGroups = navigationGroups
     .map((group) => ({
       ...group,
+      label: isSupplier && group.items.some((item) => item.supplyBoard) ? 'Снабжение' : group.label,
       items: group.items
-        .filter((item) => (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite))
+        .filter((item) => {
+          if (isSupplier) return item.supplyBoard;
+          if (item.supplyBoard) return isAdmin;
+          return (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite);
+        })
         .map((item) => {
           if (item.href !== '/manager') return item;
           if (isObserver) return { ...item, label: 'Продажи сотрудников' };
@@ -167,7 +173,7 @@ export function AppShell({ children }: ShellProps) {
   const mobilePrimaryItems = visibleNavGroups.flatMap((group) =>
     group.items.filter(
       (item) =>
-        item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
+        (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
     ),
   );
 
@@ -224,6 +230,7 @@ export function AppShell({ children }: ShellProps) {
               {company?.isLegacy && <div className="mt-1 break-words text-[11px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
             </div>
 
+            {isSupplier && <SupplierCompanySwitch />}
             <nav className="space-y-1.5" aria-label="Главное меню">
               {visibleNavGroups.map((group, groupIndex) => {
                 const groupActive = activeGroupLabel === group.label;
@@ -325,10 +332,11 @@ export function AppShell({ children }: ShellProps) {
                   </div>
                   {company?.isLegacy && <div className="truncate text-[10px] font-semibold text-[var(--text-primary)]">{company.name}</div>}
                 </div>
-                <Link href={withCompanyNavigation('/settings')} prefetch={false} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
+                {!isSupplier && <Link href={withCompanyNavigation('/settings')} prefetch={false} aria-label="Открыть настройки" className="app-glassy-only app-shell-mobile-settings app-icon-button size-11">
                   <Settings size={20} aria-hidden="true" />
-                </Link>
+                </Link>}
               </div>
+              {isSupplier && <SupplierCompanySwitch />}
             </div>
 
             <main className="app-shell-main min-w-0 px-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-2 md:px-3 md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pt-3 xl:px-3.5 xl:pb-[calc(5.5rem+env(safe-area-inset-bottom))] xl:pt-3.5 2xl:px-4 2xl:py-4">
@@ -436,5 +444,19 @@ function ChevronIcon(props: SVGProps<SVGSVGElement>) {
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+function SupplierCompanySwitch() {
+  const { company, companies, selectCompany } = useAuth();
+  if (!company || companies.length < 2) return null;
+  return (
+    <label className="my-2 block text-sm">
+      Компания
+      <select className="block min-h-11 w-full rounded-md border border-[var(--border-color)] bg-[var(--page-bg)] px-2"
+        value={company.id} onChange={(event) => selectCompany(event.target.value)}>
+        {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label>
   );
 }

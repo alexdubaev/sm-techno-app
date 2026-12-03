@@ -157,7 +157,7 @@ class ManagerRepository:
     def _sync_accounts(conn):
         conn.execute('''INSERT INTO manager_accounts(user_id, display_name)
             SELECT id, COALESCE(NULLIF(full_name, ''), username) FROM users
-            WHERE role<>'observer' AND NOT EXISTS (SELECT 1 FROM manager_accounts a WHERE a.user_id=users.id)''')
+            WHERE role NOT IN ('observer', 'supplier') AND NOT EXISTS (SELECT 1 FROM manager_accounts a WHERE a.user_id=users.id)''')
         conn.execute('''UPDATE manager_accounts SET display_name=(SELECT COALESCE(NULLIF(full_name,''), username) FROM users WHERE id=user_id)
             WHERE user_id IS NOT NULL AND display_name IS NOT (SELECT COALESCE(NULLIF(full_name,''), username) FROM users WHERE id=user_id)''')
 
@@ -167,7 +167,7 @@ class ManagerRepository:
         if not is_observer_read():
             with self.db.transaction() as conn:
                 needs_sync = conn.execute("""SELECT 1 FROM users u LEFT JOIN manager_accounts a ON a.user_id=u.id
-                    WHERE (a.id IS NULL AND u.role<>'observer')
+                    WHERE (a.id IS NULL AND u.role NOT IN ('observer', 'supplier'))
                        OR (a.id IS NOT NULL AND a.display_name IS NOT COALESCE(NULLIF(u.full_name,''),u.username))
                     LIMIT 1""").fetchone()
             if needs_sync:

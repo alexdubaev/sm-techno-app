@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AppMeta,
   AppUser,
   CommercialOffer,
@@ -527,7 +527,7 @@ function parseDownloadFilename(contentDisposition: string | null, fallbackFilena
   return fallbackFilename;
 }
 
-async function downloadApiFile(path: string, fallbackMessage: string, fallbackFilename: string) {
+export async function downloadApiFile(path: string, fallbackMessage: string, fallbackFilename: string) {
   const response = await fetchWithRetry(buildApiUrl(path), {
     cache: "no-store",
     headers: createHeaders(),

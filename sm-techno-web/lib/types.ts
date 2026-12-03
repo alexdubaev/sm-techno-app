@@ -73,6 +73,7 @@ export const appUserRoleLabels = {
   admin: "Администратор",
   user: "Пользователь",
   observer: "Наблюдатель",
+  supplier: "Снабженец",
 } as const;
 
 export type AppUserRole = keyof typeof appUserRoleLabels;

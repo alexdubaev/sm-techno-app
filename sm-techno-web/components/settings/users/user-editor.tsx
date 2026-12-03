@@ -81,6 +81,7 @@ export function UserEditor({
             <option value="user">{appUserRoleLabels.user}</option>
             <option value="admin">{appUserRoleLabels.admin}</option>
             <option value="observer">{appUserRoleLabels.observer}</option>
+            <option value="supplier">{appUserRoleLabels.supplier}</option>
           </select>
         </label>
         {!creating ? (
@@ -95,6 +96,7 @@ export function UserEditor({
           </label>
         ) : null}
       </div>
+      {draft.role === 'supplier' && <p className={styles.hint}>Назначьте доступ сотрудника в разделе «Компании».</p>}
       {self ? (
         <p className={styles.hint}>
           Вы редактируете свою учётную запись. Роль и активность защищены от
@@ -149,7 +151,7 @@ export function CreateUserCredentials({
           </label>
         </div>
       </section>
-      <section className={styles.section}>
+      {draft.role !== 'supplier' && <section className={styles.section}>
         <h3>Доступ к 1С</h3>
         <p className={styles.hint}>
           Индивидуальная учётная запись сотрудника. Можно заполнить позже.
@@ -181,7 +183,7 @@ export function CreateUserCredentials({
             />
           </label>
         </div>
-      </section>
+      </section>}
     </>
   );
 }

@@ -160,7 +160,9 @@ def test_observer_migration_preserves_existing_memberships_and_pre_migration_bac
                         role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'revoked')),
                         PRIMARY KEY (company_id, user_id)
                     )""")
-        conn.execute("INSERT INTO platform_company_memberships SELECT * FROM new_memberships")
+        conn.execute(
+            "INSERT INTO platform_company_memberships SELECT company_id, user_id, role FROM new_memberships"
+        )
         conn.execute("DROP TABLE new_memberships")
     with db.transaction() as conn:
         original = [tuple(row) for row in conn.execute(
@@ -175,7 +177,8 @@ def test_observer_migration_preserves_existing_memberships_and_pre_migration_bac
         CompanyRegistry(auth_api.service)
         with db.transaction() as conn:
             assert [tuple(row) for row in conn.execute(
-                "SELECT * FROM platform_company_memberships ORDER BY company_id, user_id")] == original
+                "SELECT company_id, user_id, role, can_view_colleague_requests FROM platform_company_memberships "
+                "ORDER BY company_id, user_id")] == [(*row, 1) for row in original]
             assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 
     created = http.post("/api/users", headers=admin, json={"username": "post-migration", "role": "observer", "password": PASSWORD})

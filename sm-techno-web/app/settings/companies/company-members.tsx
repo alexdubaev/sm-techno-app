@@ -6,10 +6,10 @@ import { requestJsonWithInit } from '@/lib/api';
 import type { Company, CompanyRole } from '@/lib/company-context';
 import { fieldClass } from './company-fields';
 
-type Account = { userId: number; username: string; fullName: string; role: CompanyRole | null; isOwner: boolean; platformRole?: CompanyRole };
+type Account = { userId: number; username: string; fullName: string; role: CompanyRole | null; isOwner: boolean; platformRole?: CompanyRole; canViewColleagueRequests?: boolean };
 type Accounts = { items: Account[] };
 
-const roleLabels = { admin: 'Администратор', manager: 'Менеджер', observer: 'Наблюдатель' };
+const roleLabels = { admin: 'Администратор', manager: 'Менеджер', observer: 'Наблюдатель', supplier: 'Снабженец' };
 const accountsError = 'Не удалось загрузить список сотрудников.';
 
 export function CompanyMembers({ company, isOwner }: { company: Company; isOwner: boolean }) {
@@ -56,10 +56,11 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       const { items } = await requestJsonWithInit<Accounts>(
         `${url}/candidates?${new URLSearchParams({ username })}`, {}, accountsError,
       );
-      const available = company.isLegacy ? items.filter((item) => item.platformRole === 'observer') : items;
+      const available = company.isLegacy && !isOwner ? items.filter((item) => item.platformRole !== 'admin') : items;
       setCandidates(available);
       setExactUsername(username);
       setCandidateId(available[0] ? String(available[0].userId) : '');
+      setRole(company.isLegacy && available[0]?.platformRole === 'admin' && isOwner ? 'admin' : 'manager');
       if (!available.length) setNotice('Сотрудник с таким логином не найден среди доступных для добавления.');
     } catch (error) {
       setError(error instanceof Error ? error.message : accountsError);
@@ -95,8 +96,30 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
     }
   };
 
+  const setColleaguePermission = async (member: Account, enabled: boolean) => {
+    setPending(true);
+    setError('');
+    setNotice('');
+    const message = 'Не удалось изменить просмотр заявок коллег.';
+    try {
+      await requestJsonWithInit(`${url}/members/${member.userId}/requests-permissions`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canViewColleagueRequests: enabled }),
+      }, message);
+      setMembers((current) => current?.map((row) =>
+        row.userId === member.userId ? { ...row, canViewColleagueRequests: enabled } : row) ?? null);
+      setNotice('Разрешение обновлено.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : message);
+    } finally {
+      setPending(false);
+    }
+  };
+
   const selectedCandidate = candidates.find(({ userId }) => String(userId) === candidateId);
-  const isObserverCandidate = selectedCandidate?.platformRole === 'observer';
+  const fixedCandidateRole = selectedCandidate?.platformRole === 'observer' || selectedCandidate?.platformRole === 'supplier'
+    ? selectedCandidate.platformRole : undefined;
   const visibleCandidates = canListCandidates && search.trim()
     ? candidates.filter(({ fullName, username }) =>
       `${fullName} ${username}`.toLowerCase().includes(search.trim().toLowerCase()))
@@ -112,8 +135,12 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       {members && members.length > 0 && (
         <ul className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)]">
           {members.map((member) => {
-            const canRevoke = !readOnly && !member.isOwner && (member.role === 'observer' || !company.isLegacy && (isOwner || member.role === 'manager'));
-            const canChangeRole = canRevoke && isOwner && member.role !== 'observer';
+            const canManageMember = !readOnly && !member.isOwner && (isOwner || (
+              member.role !== 'admin' && (!company.isLegacy || member.platformRole !== 'admin')
+            ));
+            const canRevoke = canManageMember && (member.role === 'supplier' || member.role === 'observer' || !company.isLegacy);
+            const canChangeRole = canManageMember && (member.role === 'manager' || member.role === 'admin'
+              || (member.role === 'supplier' && member.platformRole !== 'supplier'));
             return (
               <li key={member.userId} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1 break-words">
@@ -125,10 +152,20 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                     <select className={`${fieldClass} w-auto`} value={member.role ?? ''} disabled={pending}
                       aria-label={`Роль: ${member.username}`}
                       onChange={(event) => void change(member.userId, event.target.value as CompanyRole)}>
-                      <option value="manager">Менеджер</option>
-                      <option value="admin">Администратор</option>
+                      {(!company.isLegacy || member.role === 'manager' || member.platformRole === 'manager')
+                        && <option value="manager">Менеджер</option>}
+                      {isOwner && (!company.isLegacy || member.role === 'admin' || member.platformRole === 'admin')
+                        && <option value="admin">Администратор</option>}
+                      <option value="supplier">Снабженец</option>
                     </select>
                   ) : <span className="text-sm">{member.isOwner ? 'Владелец' : member.role && roleLabels[member.role]}</span>}
+                  {!readOnly && member.role === 'manager' && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={member.canViewColleagueRequests ?? true} disabled={pending}
+                        onChange={(event) => void setColleaguePermission(member, event.target.checked)} />
+                      Просмотр заявок коллег
+                    </label>
+                  )}
                   {canRevoke && (
                     <button className="app-action-button app-action-button--secondary min-h-11" type="button" disabled={pending}
                       aria-label={`Закрыть доступ: ${member.username}`}
@@ -146,7 +183,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
       )}
       {!readOnly && (
         <div className="space-y-3">
-          <h3 className="text-base font-semibold">{company.isLegacy ? 'Добавить наблюдателя' : 'Добавить сотрудника'}</h3>
+          <h3 className="text-base font-semibold">Добавить сотрудника</h3>
           {canListCandidates ? (
             <label className="grid gap-1 text-sm">
               Имя или логин
@@ -171,30 +208,39 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
               onSubmit={(event) => {
                 event.preventDefault();
                 if (selectedCandidate && !pending) {
-                  const nextRole = isObserverCandidate ? 'observer' : canListCandidates ? role : 'manager';
+                  const nextRole = fixedCandidateRole ?? role;
                   void change(selectedCandidate.userId, nextRole, canListCandidates ? undefined : exactUsername);
                 }
               }}>
               <label className="grid min-w-0 flex-1 gap-1 text-sm">
                 Сотрудник
-                <select className={fieldClass} value={candidateId} disabled={pending} onChange={(event) => setCandidateId(event.target.value)}>
+                <select className={fieldClass} value={candidateId} disabled={pending} onChange={(event) => {
+                    const value = event.target.value;
+                    setCandidateId(value);
+                    setRole(company.isLegacy && candidates.find((candidate) => String(candidate.userId) === value)?.platformRole === 'admin'
+                      ? 'admin' : 'manager');
+                  }}>
                   <option value="">Выберите сотрудника</option>
                   {visibleCandidates.map(({ userId, username, fullName }) => (
                     <option key={userId} value={userId}>{fullName ? `${fullName} (${username})` : username}</option>
                   ))}
                 </select>
               </label>
-              {canListCandidates && !isObserverCandidate && (
+              {selectedCandidate && !fixedCandidateRole && (
                 <label className="grid gap-1 text-sm">
                   Роль
                   <select className={fieldClass} value={role} disabled={pending} onChange={(event) => setRole(event.target.value as CompanyRole)}>
-                    <option value="manager">Менеджер</option>
-                    <option value="admin">Администратор</option>
+                    {(!company.isLegacy || selectedCandidate.platformRole === 'manager')
+                      && <option value="manager">Менеджер</option>}
+                    {isOwner && (!company.isLegacy || selectedCandidate.platformRole === 'admin')
+                      && <option value="admin">Администратор</option>}
+                    {(!company.isLegacy || selectedCandidate.platformRole !== 'admin' || isOwner)
+                      && <option value="supplier">Снабженец</option>}
                   </select>
                 </label>
               )}
               <button className="app-action-button min-h-11" type="submit" disabled={!candidateId || pending}>
-                {isObserverCandidate || company.isLegacy ? 'Добавить наблюдателя' : isOwner ? 'Добавить сотрудника' : 'Добавить менеджера'}
+                {fixedCandidateRole === 'observer' ? 'Добавить наблюдателя' : 'Добавить сотрудника'}
               </button>
             </form>
           )}
