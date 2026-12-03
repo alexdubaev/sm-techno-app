@@ -64,7 +64,7 @@ test('operator hands off without attachments, sends a photo and downloads the an
   await page.goto(`/requests?companyId=${companyId}`);
   await page.getByLabel('Подборка').selectOption('answers');
   const answer = page.getByRole('link', { name: new RegExp(title) });
-  await expect(mobile ? answer.getByLabel('Непрочитанные · 1') : answer.getByText('Непрочитанные · 1')).toBeVisible();
+  await expect(answer.getByLabel('Непрочитанные · 1', { exact: true })).toBeVisible();
   await answer.click();
   async function answerReadState() {
     const response = await request.get('/api/requests', {

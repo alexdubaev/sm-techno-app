@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { SubmitEvent, ReactNode, type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Building2, ChevronLeft, ChevronRight, CircleCheck, ClipboardList, Clock, MessageCircle, Package, UsersRound } from 'lucide-react';
 import { MobileRequestHeader, mobileRequestPanel, mobileRequestTab, requestMessageId, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
+import { KanbanRequestCard, RequestKanban } from './request-kanban';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
 import { CrmSectionNav } from '@/components/crm/crm-section-nav';
@@ -47,6 +48,7 @@ export type RequestSlotProps = {
   summaryTarget?: HTMLElement | null;
 };
 type BoardProps = {
+  headerSettings?: ReactNode;
   renderChat?: (props: RequestSlotProps) => ReactNode;
   renderDeal?: (props: RequestSlotProps) => ReactNode;
 };
@@ -202,7 +204,7 @@ function CreateForm({ prefilled, onCreated, onClose }: {
   </form>;
 }
 
-function StageSettings({ stages, reload }: { stages: Stage[]; reload: () => void }) {
+function StageSettings({ stages, reload, compact }: { stages: Stage[]; reload: () => void; compact?: boolean }) {
   const [editing, setEditing] = useState<Stage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -224,15 +226,15 @@ function StageSettings({ stages, reload }: { stages: Stage[]; reload: () => void
       setBusy(false);
     }
   }
-  return <details className={panel}>
-    <summary className="cursor-pointer font-semibold">Настроить этапы</summary>
+  return <details className={compact ? 'crm-panel max-w-sm px-3 text-sm' : panel}>
+    <summary className={`cursor-pointer font-semibold ${compact ? 'py-3' : ''}`}>Настроить этапы</summary>
     <ul className="mt-2 grid max-w-xl gap-1">
       {stages.map((stage) => <li key={stage.id} className="flex items-center justify-between gap-2 text-sm">
         {stage.name}
         <button className={button} type="button" onClick={() => setEditing(stage)}>Переименовать</button>
       </li>)}
     </ul>
-    <form className="mt-3 grid max-w-xl gap-2" onSubmit={(event) => void submit(event)}>
+    <form className={`mt-3 grid max-w-xl gap-2 ${compact ? 'pb-3' : ''}`} onSubmit={(event) => void submit(event)}>
       <label className="grid gap-1 text-sm font-medium">{editing ? 'Новое название этапа' : 'Название нового этапа'}
         <input key={editing?.id ?? 'new'} className={field} name="name" defaultValue={editing?.name} required maxLength={160} />
       </label>
@@ -386,8 +388,9 @@ export function RequestBoard(props: BoardProps) {
   return companyId ? <CompanyBoard key={companyId} companyId={companyId} {...props} /> : null;
 }
 
-function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string }) {
+function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { companyId: string }) {
   const { company, user } = useAuth();
+  const mobile = useMobileRequestViewport();
   const params = useSearchParams();
   const router = useRouter();
   const requestId = params.get('request');
@@ -423,6 +426,13 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
   });
   const visible = view === 'answers' ? items.filter((item) => item.supply_status === 'answered') : items;
   const columns = stages?.data?.stages ?? [];
+  const showKanban = requestId === null && view !== 'archived';
+  const cardsByStage = new Map<number, RequestRecord[]>();
+  for (const item of visible) {
+    const cards = cardsByStage.get(item.stage_id);
+    if (cards) cards.push(item);
+    else cardsByStage.set(item.stage_id, [item]);
+  }
   const stageIndex = Math.max(0, columns.findIndex(({ id }) => id === (selectedStage ?? Number(params.get('stage')))));
   const currentStage = columns[stageIndex];
   const boardStage = params.get('stage');
@@ -468,14 +478,62 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
     setDragged(undefined);
     setDropStage(undefined);
   }
+  function dragStart(item: RequestRecord) {
+    if (moving || !canMove(item)) return undefined;
+    return (event: DragEvent<HTMLAnchorElement>) => {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-crm-request', String(item.id));
+      setDragged(item);
+    };
+  }
+  function canDrop(target: Stage) {
+    return dragged && !moving && canMove(dragged) && dragged.stage_id !== target.id;
+  }
+  function overStage(event: DragEvent<HTMLElement>, target: Stage) {
+    if (!canDrop(target)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDropStage(target.id);
+  }
+  function leaveStage(event: DragEvent<HTMLElement>, target: Stage) {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setDropStage((current) => current === target.id ? undefined : current);
+  }
+  function dropOnStage(event: DragEvent<HTMLElement>, target: Stage) {
+    if (!dragged || !canDrop(target)) return;
+    event.preventDefault();
+    endDrag();
+    const current = visible.find((item) => item.id === dragged.id);
+    if (event.dataTransfer.getData('application/x-crm-request') === String(dragged.id) && current?.stage_id === dragged.stage_id) {
+      void move(current, target);
+    }
+  }
   const selectedDetail = requestId === null
-    ? <p className={`${panel} hidden text-sm text-[var(--text-secondary)] md:block`}>Выберите заявку из списка.</p>
+    ? null
     : detail?.data ? <RequestDetail key={requestId} detail={detail.data} stages={columns} companyId={companyId}
         reload={reload} onDeleted={() => { reload(); router.replace(withCompanyContext(backPath, companyId)); }}
         backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
         unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} {...slots} />
       : detail?.error ? <div className={panel}><p role="alert">{detail.error}</p><Link className={link} href={withCompanyContext(backPath, companyId)}>{backLabel}</Link></div>
       : <output>Загрузка заявки…</output>;
+  const filters = <form className={`${panel} flex flex-wrap items-end gap-3`} onSubmit={(event) => {
+    event.preventDefault();
+    setSubmittedQuery(query);
+  }}>
+    <label className="grid min-w-0 flex-auto gap-1 text-sm font-medium">Поиск заявок
+      <input className={field} placeholder="По теме, клиенту или телефону" value={query} maxLength={200} onChange={(event) => setQuery(event.target.value)} />
+    </label>
+    <button className={button} type="submit">Найти</button>
+    <label className="grid gap-1 text-sm font-medium">Подборка
+      <select className={field} value={view} onChange={(event) => setView(event.target.value as typeof view)}>
+        <option value="active">Активные</option><option value="archived">Архив</option><option value="answers">Ответы снабжения</option>
+      </select>
+    </label>
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input type="checkbox" checked={mine || view === 'answers'} disabled={view === 'answers'} onChange={(event) => setMine(event.target.checked)} />
+      Только мои
+    </label>
+  </form>;
   return <section aria-labelledby={requestId === null ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
     className={`mx-auto grid w-full max-w-[90rem] min-w-0 content-start gap-3 sm:px-6 md:gap-4 md:py-6 ${requestId === null ? 'px-1 py-2' : 'pb-4'}`}>
     <header className={`crm-panel flex-wrap items-center justify-between gap-2 p-3 ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
@@ -495,7 +553,14 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
       <span aria-current="page" className="crm-control crm-tab grid min-h-12 place-items-center p-1"><ClipboardList size={17} aria-hidden="true" />Заявки</span>
       {company?.role === 'admin' && <Link href={withCompanyContext('/supply', companyId)} className="crm-control grid min-h-12 place-items-center p-1"><Package size={17} aria-hidden="true" />Снабжение</Link>}
     </nav>}
-    <CrmSectionNav active="requests" className="hidden md:flex" />
+    <div className="hidden items-start justify-between gap-2 md:flex md:flex-wrap">
+      <CrmSectionNav active="requests" />
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
+        {headerSettings}
+        {requestId === null && mobile === false && listing?.data?.can_manage_stages &&
+          <StageSettings stages={columns} reload={reload} compact />}
+      </div>
+    </div>
     {(listing?.error || stages?.error) && <p role="alert" className="text-red-600">{listing?.error || stages?.error}</p>}
     {moveError && <p className="text-sm text-red-600" role="alert">{moveError}</p>}
     {(moving || moveStatus) && <output className="text-sm">{moving ? 'Сохраняем этап…' : moveStatus}</output>}
@@ -512,67 +577,53 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
             setCreate(false);
             if (clientId || createFromLink) router.replace(withCompanyContext(backPath, companyId));
           }} />}
-      {listing?.data?.can_manage_stages && <StageSettings stages={columns} reload={reload} />}
+      {mobile && listing?.data?.can_manage_stages && <StageSettings stages={columns} reload={reload} />}
     </>}
-    {view !== 'archived' && columns.length > 0 && <section aria-label="Этапы заявок" className="hidden flex-wrap gap-2 md:flex">
+    {requestId === null && filters}
+    {showKanban &&
+      <RequestKanban loading={!listing?.data && !listing?.error || !stages?.data && !stages?.error} columns={columns.map((stage) => {
+        const cards = cardsByStage.get(stage.id) ?? [];
+        return {
+          ...stage,
+          dropState: canDrop(stage) ? dropStage === stage.id ? 'active' : 'ready' : undefined,
+          dropHandlers: {
+            onDragOver: (event) => overStage(event, stage),
+            onDragLeave: (event) => leaveStage(event, stage),
+            onDrop: (event) => dropOnStage(event, stage),
+          },
+          count: cards.length,
+          cards: cards.map((item) => <KanbanRequestCard key={item.id} request={item}
+            href={withCompanyContext(requestPath(item.id), companyId)} onDragStart={dragStart(item)} onDragEnd={endDrag} />),
+        };
+      })} />}
+    {requestId !== null && view !== 'archived' && columns.length > 0 && <section aria-label="Этапы заявок" className="hidden flex-wrap gap-2 md:flex">
       {columns.map((target) => {
-        const valid = dragged && !moving && canMove(dragged) && dragged.stage_id !== target.id;
         return <div key={target.id}
-          className={`crm-control min-h-11 px-3 py-2 text-sm font-medium ${dropStage === target.id ? 'crm-drop-active' : valid ? 'crm-drop-ready' : ''}`}
-          onDragOver={(event) => {
-            if (!valid) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            setDropStage(target.id);
-          }}
-          onDragLeave={() => setDropStage((current) => current === target.id ? undefined : current)}
-          onDrop={(event) => {
-            if (!valid) return;
-            event.preventDefault();
-            endDrag();
-            const current = visible.find((item) => item.id === dragged.id);
-            if (event.dataTransfer.getData('application/x-crm-request') === String(dragged.id) && current?.stage_id === dragged.stage_id) {
-              void move(current, target);
-            }
-          }}>
-          <span>{target.name}</span> <span className="ml-1 text-[var(--text-secondary)]">{visible.filter((item) => item.stage_id === target.id).length}</span>
+          className={`crm-control min-h-11 px-3 py-2 text-sm font-medium ${dropStage === target.id ? 'crm-drop-active' : canDrop(target) ? 'crm-drop-ready' : ''}`}
+          onDragOver={(event) => overStage(event, target)}
+          onDragLeave={(event) => leaveStage(event, target)}
+          onDrop={(event) => dropOnStage(event, target)}>
+          <span>{target.name}</span> <span className="ml-1 text-[var(--text-secondary)]">{cardsByStage.get(target.id)?.length ?? 0}</span>
         </div>;
       })}
     </section>}
-    <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(17rem,0.8fr)_minmax(0,2fr)]">
-      <aside aria-label="Список заявок" className={`min-w-0 gap-3 md:sticky md:top-4 md:grid ${requestId !== null ? 'hidden' : 'grid'}`}>
-      <form className={`${panel} flex flex-wrap items-end gap-3`} onSubmit={(event) => {
-        event.preventDefault();
-        setSubmittedQuery(query);
-      }}>
-        <label className="grid flex-auto gap-1 text-sm font-medium">Поиск заявок
-          <input className={field} value={query} maxLength={200} onChange={(event) => setQuery(event.target.value)} />
-        </label>
-        <button className={button} type="submit">Найти</button>
-        <label className="grid gap-1 text-sm font-medium">Подборка
-          <select className={field} value={view} onChange={(event) => setView(event.target.value as typeof view)}>
-            <option value="active">Активные</option><option value="archived">Архив</option><option value="answers">Ответы снабжения</option>
-          </select>
-        </label>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" checked={mine || view === 'answers'} disabled={view === 'answers'} onChange={(event) => setMine(event.target.checked)} />
-          Только мои
-        </label>
-      </form>
+    <div className={`grid min-w-0 items-start gap-4 ${requestId !== null ? 'md:grid-cols-[minmax(17rem,0.8fr)_minmax(0,2fr)]' : ''}`}>
+      <aside aria-label="Список заявок" className={`min-w-0 gap-3 md:sticky md:top-4 ${showKanban ? 'grid md:hidden' : requestId !== null ? 'hidden md:grid' : 'grid'}`}>
+      {requestId !== null && filters}
       <div className="md:hidden">
       {view === 'active' ? <>
         {currentStage && <div className={`${mobileRequestPanel} grid grid-cols-[auto_1fr_auto] items-center gap-2 p-2 md:hidden`}>
           <button type="button" className={button} aria-label="Предыдущий этап" disabled={stageIndex === 0}
             onClick={() => setSelectedStage(columns[stageIndex - 1].id)}><ChevronLeft size={20} aria-hidden="true" /></button>
           <p aria-live="polite" className="text-center font-bold [overflow-wrap:anywhere]">
-            {currentStage.name} · {visible.filter((item) => item.stage_id === currentStage.id).length}
+            {currentStage.name} · {cardsByStage.get(currentStage.id)?.length ?? 0}
           </p>
           <button type="button" className={button} aria-label="Следующий этап" disabled={stageIndex === columns.length - 1}
             onClick={() => setSelectedStage(columns[stageIndex + 1].id)}><ChevronRight size={20} aria-hidden="true" /></button>
         </div>}
         <div>
           {columns.map((stage) => {
-            const cards = visible.filter((item) => item.stage_id === stage.id);
+            const cards = cardsByStage.get(stage.id) ?? [];
             return <section key={stage.id} className={`${currentStage?.id !== stage.id ? 'hidden' : ''} min-w-0`}>
               <ul className="grid gap-2">{cards.map((item) => <RequestCard key={item.id} request={item} companyId={companyId} boardStage={stage.id} />)}</ul>
               {!cards.length && listing?.data && <p className="text-sm text-[var(--text-secondary)]">Нет заявок</p>}
@@ -586,13 +637,8 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
       <ul className="hidden gap-2 md:grid md:max-h-[65vh] md:overflow-y-auto md:p-1">
         {visible.map((item) => <RequestCard key={item.id} request={item} companyId={companyId}
           selected={String(item.id) === requestId} stage={columns.find((stage) => stage.id === item.stage_id)?.name}
-          onDragStart={!moving && canMove(item) ? (event) => {
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('application/x-crm-request', String(item.id));
-            setDragged(item);
-          } : undefined} onDragEnd={endDrag} />)}
+          onDragStart={dragStart(item)} onDragEnd={endDrag} />)}
       </ul>
-      {view === 'active' && listing?.data && !visible.length && <p className="hidden text-sm text-[var(--text-secondary)] md:block">Нет заявок</p>}
       {!listing?.data && !listing?.error && <output>Загрузка заявок…</output>}
       {view !== 'active' && listing?.data && !visible.length && <p className="text-sm text-[var(--text-secondary)]">Нет заявок</p>}
       </aside>
