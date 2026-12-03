@@ -80,8 +80,8 @@ class LinkClient(BoardInput):
 
 
 class CreateRequest(BoardInput):
-    contact_name: Name
-    contact_phone: str = Field(min_length=1, max_length=60)
+    contact_name: str = Field(default="", max_length=160)
+    contact_phone: str = Field(default="", max_length=60)
     title: str = Field(default="", max_length=200)
     client_id: int | None = Field(default=None, gt=0)
     operation_key: str = Field(min_length=1, max_length=100)
@@ -262,7 +262,12 @@ def create_request_board_router(get_requests_context):
             term = q.strip().casefold()
             return {
                 "requests": [
-                    {**repo.request_record(row), **supply.get(row["id"], {})} for row in rows
+                    {
+                        **repo.request_record(row),
+                        "due_at": None,
+                        "first_unread_message_id": None,
+                        **supply.get(row["id"], {}),
+                    } for row in rows
                     if not term or any(term in (row[key] or "").casefold()
                                        for key in ("title", "contact_name", "contact_phone", "client_name"))
                 ],
@@ -280,13 +285,20 @@ def create_request_board_router(get_requests_context):
             ).fetchone()
             if row is None:
                 client = repo.require_client(conn, payload.client_id) if payload.client_id else None
+                contact_name = payload.contact_name
+                contact_phone = payload.contact_phone
+                if client is not None:
+                    contact_name = contact_name or (client["contact_person"] or "").strip() or client["name"]
+                    contact_phone = contact_phone or (client["phone"] or "").strip()
+                elif not contact_name:
+                    raise HTTPException(422, "Укажите имя контакта или выберите клиента.")
                 now = utc_now()
                 row = conn.execute(
                     """INSERT INTO customer_requests(creator_user_id, creator_name, stage_id, client_id,
                        client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key)
                        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                     (repo.actor_id, repo.actor_name, payload.client_id, client["name"] if client else None,
-                     payload.contact_name, payload.contact_phone, payload.title, now, now, payload.operation_key),
+                     contact_name, contact_phone, payload.title, now, now, payload.operation_key),
                 ).fetchone()
                 repo.add_event(conn, row["id"], "created")
                 if client:
