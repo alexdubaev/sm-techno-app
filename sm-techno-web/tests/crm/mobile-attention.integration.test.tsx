@@ -33,5 +33,4 @@ it('distinguishes a locally unread message from the ready answer on the same obs
     expect(params.get('from')).toBe('crm');
   }
   expect(screen.queryByRole('link', { name: 'Создать заявку' })).toBeNull();
-  expect(within(screen.getByRole('navigation', { name: 'Разделы CRM' })).queryByRole('link', { name: 'Снабжение' })).toBeNull();
 });

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
-import { CrmSectionNav } from '@/components/crm/crm-section-nav';
 import type { RequestRecord } from '@/components/requests/request-board';
 import { readObservedRequest } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
@@ -112,7 +111,6 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
           </button>
         </div>
       </div>
-      <CrmSectionNav />
     </header>
 
     <section className={`${surface} flex-1 p-3`} aria-labelledby="crm-attention-title" aria-busy={refreshing}>

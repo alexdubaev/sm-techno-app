@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { CrmSectionNav } from '@/components/crm/crm-section-nav';
 import { MobileRequestHeader, mobileRequestTab, requestMessageId, useMobileRequestViewport } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
 import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
@@ -72,13 +71,12 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
   const selected = items?.find((item) => item.id === requestId);
 
   return <section aria-labelledby={requestId ? undefined : 'supply-heading'} data-mobile-request-detail={requestId ? '' : undefined}
-    className={`crm-request-ui mx-auto grid w-full max-w-7xl min-w-0 content-start gap-4 sm:p-6 ${requestId ? 'pb-4' : 'p-4'}`}>
+    className="crm-request-ui grid w-full min-w-0 content-start gap-4 pb-4">
     <div className={`crm-panel flex-wrap items-center justify-between gap-3 p-3 ${requestId ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="supply-heading" className="text-2xl font-semibold">Снабжение</h1>
       <button className="app-action-button app-action-button--secondary min-h-11 px-3"
         type="button" onClick={reload}>Обновить список</button>
     </div>
-    <CrmSectionNav active="supply" className="hidden md:flex" />
     <div className={requestId ? 'hidden md:block' : 'contents'}><RequestTelegramSettings /></div>
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}

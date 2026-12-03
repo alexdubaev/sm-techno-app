@@ -1,3 +1,17 @@
+html:has(.crm-layout) {
+  scroll-behavior: auto;
+}
+
+@media (width >= 48rem) {
+  html:has(.crm-layout) { scrollbar-gutter: stable; }
+}
+
+@media (width < 48rem) {
+  .crm-layout:has([data-mobile-request-detail]) > nav {
+    display: none;
+  }
+}
+
 .crm-request-ui {
   --crm-panel: color-mix(in srgb, white 76%, transparent);
   --crm-inset: color-mix(in srgb, white 50%, transparent);

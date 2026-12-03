@@ -7,7 +7,7 @@ import vm from "node:vm";
 const require = createRequire(import.meta.url);
 const ts = require("../node_modules/typescript/lib/typescript.js");
 
-const crmPageUrl = new URL("../app/crm/page.tsx", import.meta.url);
+const crmPageUrl = new URL("../app/(crm-workspace)/crm/page.tsx", import.meta.url);
 const crmWorkspaceUrl = new URL("../components/crm-workspace.tsx", import.meta.url);
 const crmClientDetailControllerUrl = new URL("../components/crm/use-crm-client-detail.ts", import.meta.url);
 const crmWorkspaceCacheUrl = new URL("../lib/crm-workspace-cache.ts", import.meta.url);
