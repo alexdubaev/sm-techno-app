@@ -1,0 +1,133 @@
+import { expect, test } from '@playwright/test';
+
+const companyId = '00000000000000000000000000000001';
+
+test('opens a message older than the latest page and downloads its protected attachment', async ({ browser, page, request }, info) => {
+  test.setTimeout(60_000);
+  const title = `Длинная переписка ${info.project.name}`;
+  async function login(username: string) {
+    const response = await request.post('/api/auth/login', {
+      data: { username, password: `${username}-e2e-password` },
+    });
+    expect(response.ok()).toBe(true);
+    const { token } = await response.json();
+    return { Authorization: `Bearer ${token}`, 'X-Company-Id': companyId };
+  }
+  const operator = await login('operator');
+  const supplier = await login('supplier');
+  const created = await request.post('/api/requests', {
+    headers: operator,
+    data: { title, contact_name: 'Тестовый контакт', contact_phone: '555-0199', operation_key: title },
+  });
+  expect(created.ok()).toBe(true);
+  const { request: { id } } = await created.json();
+  const base = `/api/requests/${id}`;
+  const handoff = await request.post(`${base}/handoff`, {
+    headers: operator,
+    multipart: { operation_key: 'handoff-long', body: 'Сверьте маркировку', files: {
+      name: 'marking.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64'),
+    } },
+  });
+  expect(handoff.ok()).toBe(true);
+  const queueEntry = `/api/supply/${id}`;
+  expect((await request.post(`${queueEntry}/claim`, { headers: supplier })).ok()).toBe(true);
+  expect((await request.post(`${queueEntry}/answer`, {
+    headers: supplier,
+    multipart: { operation_key: 'answer-long', body: 'Маркировка подтверждена' },
+  })).ok()).toBe(true);
+  for (let index = 0; index < 52; index++) {
+    const message = await request.post(`${queueEntry}/messages`, {
+      headers: supplier,
+      multipart: { operation_key: `message-${index}`, body: `Проверка маркировки ${index}` },
+    });
+    expect(message.ok()).toBe(true);
+  }
+  const lastPage = await request.get(`${base}/messages`, { headers: operator });
+  expect(lastPage.ok()).toBe(true);
+  const { before } = await lastPage.json();
+  expect(before).toBeTruthy();
+  const previous = await request.get(`${base}/messages?before=${before}`, { headers: operator });
+  expect(previous.ok()).toBe(true);
+  const { messages } = await previous.json();
+  const first = messages.find((message: { body: string }) => message.body === 'Проверка маркировки 0');
+  expect(first).toBeDefined();
+
+  await page.goto('/');
+  await page.getByLabel('Логин').fill('operator');
+  await page.getByLabel('Пароль').fill('operator-e2e-password');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await expect(page.getByText('E2E Operator', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+
+  const detail = `/requests?request=${id}&companyId=${companyId}`;
+  const mobile = (info.project.use.viewport?.width ?? 1280) < 768;
+  async function unreadCount() {
+    const response = await request.get('/api/requests', { headers: operator });
+    expect(response.ok()).toBe(true);
+    const { requests } = await response.json();
+    return requests.find((entry: { id: number }) => entry.id === id).unread_count;
+  }
+
+  if (mobile) {
+    await page.goto(`${detail}&tab=files`);
+    const photo = page.getByRole('button', { name: 'Открыть фото marking.png' });
+    await photo.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('img', { name: 'marking.png' })).toBeVisible();
+    await expect.poll(() => dialog.getByRole('img', { name: 'marking.png' }).evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    await dialog.getByRole('button', { name: 'Закрыть фото' }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Скачать marking.png' }).click();
+    expect((await download).suggestedFilename()).toBe('marking.png');
+    expect(await unreadCount()).toBe(53);
+  }
+  await page.goto(`${detail}&tab=chat&message=${first.id}`);
+  if (!mobile) await expect(page.getByRole('heading', { name: 'Переписка со снабжением', exact: true })).toBeVisible();
+  const target = page.locator(`#request-message-${first.id}`);
+  await expect(target).toContainText('Проверка маркировки 0');
+  await expect(target).toHaveAttribute('aria-current', 'true');
+  await expect(target).toBeInViewport();
+  await expect.poll(unreadCount).toBe(51);
+  await page.goto(`${detail}&tab=chat&message=answer`);
+  const answer = page.locator('li[aria-current="true"]').filter({ hasText: 'Маркировка подтверждена' });
+  await expect(answer).toBeInViewport();
+  await expect.poll(unreadCount).toBe(51);
+
+  if (mobile) {
+    const admin = await login('admin');
+    const username = 'observer-chat-history';
+    const password = 'observer-chat-e2e-password';
+    const observer = await request.post('/api/users', {
+      headers: admin, data: { username, fullName: 'Наблюдатель переписки', role: 'observer', password },
+    });
+    expect(observer.ok()).toBe(true);
+    const { user } = await observer.json();
+    expect((await request.put(`/api/companies/${companyId}/members/${user.id}`, {
+      headers: admin, data: { role: 'observer', username },
+    })).ok()).toBe(true);
+    const context = await browser.newContext({ viewport: info.project.use.viewport });
+    try {
+      const observerPage = await context.newPage();
+      await observerPage.goto('/');
+      await observerPage.getByLabel('Логин').fill(username);
+      await observerPage.getByLabel('Пароль').fill(password);
+      await observerPage.getByRole('button', { name: 'Войти', exact: true }).click();
+      await expect(observerPage.getByText('Наблюдатель переписки', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+      await observerPage.goto(`${detail}&tab=card`);
+      const requestTabs = observerPage.getByRole('navigation', { name: 'Разделы заявки', exact: true });
+      await expect(requestTabs.getByLabel('Непрочитанные · 54', { exact: true })).toBeVisible();
+      let readRequests = 0;
+      observerPage.on('request', (pending) => {
+        if (pending.method() === 'POST' && pending.url().includes(`${base}/messages/read`)) readRequests++;
+      });
+      await observerPage.goto(`${detail}&tab=chat&message=unread`);
+      const oldest = observerPage.locator('li[aria-current="true"]').filter({ hasText: 'Сверьте маркировку' });
+      await expect(oldest).toBeInViewport();
+      await expect(requestTabs.getByLabel('Непрочитанные · 53', { exact: true })).toBeVisible();
+      expect(readRequests).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }
+});
+

@@ -1,4 +1,5 @@
-import { requestJsonWithInit } from '@/lib/api';
+import { buildApiUrl, requestJsonWithInit } from '@/lib/api';
+import { loadAuthTokenFromStorage } from '@/lib/storage';
 
 export type Scope = 'requests' | 'supply';
 
@@ -79,4 +80,24 @@ export function markObservedRequest(companyId: string, actorId: number, requestI
   } catch {
     // The browser may prevent local storage for this tab.
   }
+}
+
+const previewTypes: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+  webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
+};
+
+export function supplyPhotoType(filename: string) {
+  const extension = filename.split('.').at(-1)?.toLowerCase();
+  return extension && Object.hasOwn(previewTypes, extension) ? previewTypes[extension] : undefined;
+}
+
+export async function fetchSupplyPhoto(companyId: string, url: string, type: string, signal: AbortSignal) {
+  const headers = new Headers({ 'X-Company-Id': companyId });
+  const token = loadAuthTokenFromStorage();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(buildApiUrl(url), { cache: 'no-store', headers, redirect: 'error', signal });
+  if (!response.ok) throw new Error('Не удалось открыть фото.');
+  const bytes = await response.arrayBuffer();
+  return URL.createObjectURL(new Blob([bytes], { type }));
 }
