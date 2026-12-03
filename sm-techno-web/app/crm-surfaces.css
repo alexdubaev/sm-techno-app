@@ -1,0 +1,150 @@
+.crm-request-ui {
+  --crm-panel: color-mix(in srgb, white 76%, transparent);
+  --crm-inset: color-mix(in srgb, white 50%, transparent);
+  --crm-control: color-mix(in srgb, white 89%, transparent);
+  --crm-hover: color-mix(in srgb, var(--panel-muted) 92%, transparent);
+  --crm-edge: var(--border-color);
+  --crm-shadow: 0 8px 22px #07162e0c;
+  --crm-unread: #dbeafea6;
+  --crm-ready: #d1fae5ad;
+  --crm-due: #fef3c7c7;
+  --crm-selected: #fff1bcd9;
+  --crm-nav-background: color-mix(in srgb, var(--brand-dark) 92%, transparent);
+}
+
+html[data-ui-theme='glassy'] .crm-request-ui {
+  --crm-panel: var(--glass-panel);
+  --crm-inset: linear-gradient(115deg, #ffffff60, #e8eef64d);
+  --crm-control: var(--glass-control);
+  --crm-hover: #f8fbffcd;
+  --crm-edge: var(--glass-edge);
+  --crm-shadow: var(--glass-shadow);
+  --crm-selected: linear-gradient(115deg, #fff4d7db, #ffe5a3c7);
+}
+
+.crm-request-ui .crm-panel {
+  border: 1px solid var(--crm-edge);
+  border-radius: 20px;
+  background: var(--crm-panel);
+  box-shadow: var(--crm-shadow);
+}
+
+.crm-request-ui .crm-panel .crm-panel {
+  background: var(--crm-inset);
+}
+
+.crm-request-ui.crm-photo-dialog {
+  --glass-dense: var(--crm-control);
+  background: var(--crm-control);
+  backdrop-filter: blur(18px) saturate(115%);
+}
+
+@media (width < 48rem) {
+  .crm-request-ui .crm-desktop-panel {
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+}
+
+.crm-request-ui .crm-control {
+  border: 1px solid var(--crm-edge);
+  border-radius: var(--app-control-radius);
+  background: var(--crm-control);
+}
+
+.crm-request-ui .crm-control:is(a, button, summary):hover:not(:disabled, [aria-current='page']),
+.crm-request-ui .crm-card:hover {
+  background: var(--crm-hover);
+}
+
+.crm-request-ui .crm-control:focus-visible,
+.crm-request-ui .crm-card:focus-visible {
+  outline: 2px solid #966e05;
+  outline-offset: 2px;
+}
+
+.crm-request-ui .crm-tab[aria-current='page'] {
+  background: var(--crm-nav-background);
+  border-color: transparent;
+  color: white;
+}
+
+.crm-request-ui .crm-card[aria-current='true'],
+.crm-request-ui .crm-panel.crm-message--own,
+.crm-request-ui .crm-panel .crm-panel.crm-message--own {
+  background: var(--crm-selected);
+  border-color: #b68b34;
+}
+
+.crm-request-ui .crm-message[aria-current='true'] {
+  outline: 2px solid #966e05;
+  outline-offset: -2px;
+}
+
+.crm-request-ui .crm-panel.crm-sticky {
+  backdrop-filter: blur(18px) saturate(115%);
+  background: var(--crm-control);
+}
+
+.crm-request-ui .crm-badge {
+  --badge-bg: var(--crm-unread);
+  border: 1px solid var(--crm-edge);
+  background: var(--badge-bg);
+  color: #152942;
+}
+
+.crm-request-ui .crm-badge--ready { --badge-bg: var(--crm-ready); color: #125231; }
+.crm-request-ui .crm-badge--due { --badge-bg: var(--crm-due); color: #68460a; }
+
+.crm-request-ui .crm-field:not(select) {
+  background: var(--crm-control);
+  border-color: var(--crm-edge);
+}
+
+.crm-request-ui select.crm-field {
+  background-color: #f8faffcf;
+  border-color: var(--crm-edge);
+}
+
+html[data-ui-theme='glassy'] .crm-request-ui .crm-field:not(:disabled) {
+  border-color: #aabbd0;
+}
+
+.crm-request-ui .crm-field:focus-visible {
+  outline: 2px solid #966e05;
+  outline-offset: 1px;
+}
+
+.crm-request-ui .crm-drop-ready { border-color: #8d6e28; border-style: dashed; }
+.crm-request-ui .crm-drop-active { background: var(--crm-selected); border-color: #8d6e28; }
+
+.crm-request-ui .app-action-button:not(:disabled, [aria-disabled='true']) {
+  --action-background: color-mix(in srgb, var(--brand-yellow) 88%, transparent);
+  --action-hover: color-mix(in srgb, var(--brand-yellow-hover) 94%, transparent);
+  background: var(--action-background);
+}
+
+.crm-request-ui .app-action-button--secondary:not(:disabled, [aria-disabled='true']) {
+  --action-background: var(--crm-control);
+  --action-hover: var(--crm-hover);
+}
+
+.crm-request-ui .app-action-button--danger:not(:disabled, [aria-disabled='true']) {
+  --action-background: #fff2f0db;
+  --action-hover: #ffe6e2eb;
+}
+
+.crm-request-ui .app-action-button:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--action-hover);
+}
+
+.crm-request-ui .app-action-button:is(:disabled, [aria-disabled='true']) {
+  background: var(--crm-control);
+  color: var(--text-secondary);
+}
+
+html[data-ui-theme='glassy'] .crm-request-ui .app-action-button:not(.app-action-button--secondary, .app-action-button--danger) {
+  --action-background: linear-gradient(160deg, #ffda52e8, #ffc400e8 55%, #f1ae00e8);
+  --action-hover: linear-gradient(150deg, #ffe070f0, #ffcc22f0 64%, #f8b500f0);
+}

@@ -8,7 +8,7 @@ import { RequestDeal } from './request-deal';
 
 export function RequestsWorkspace() {
   const { companyId } = useAuth();
-  return <div className="contents max-md:[&:has([data-mobile-request-detail])>div]:hidden">
+  return <div className="crm-request-ui contents max-md:[&:has([data-mobile-request-detail])>div]:hidden">
     <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"><RequestTelegramSettings /></div>
     <RequestBoard
       renderChat={({ request, reload, mobileTab, messageId, summaryTarget }) => companyId && (

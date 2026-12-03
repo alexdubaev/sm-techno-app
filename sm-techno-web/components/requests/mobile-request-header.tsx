@@ -27,7 +27,7 @@ export function requestMessageId(value: string | null | undefined): RequestMessa
   return value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
 }
 
-export const mobileRequestPanel = 'app-surface rounded-2xl border border-[var(--border-color)] bg-[var(--surface,#fff)]';
+export const mobileRequestPanel = 'crm-panel';
 
 const tabs = [
   { id: 'card', label: 'Карточка', Icon: ClipboardList },
@@ -48,9 +48,9 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
   query: string;
   unread?: number;
 }) {
-  return <header className={`sticky top-0 z-30 grid gap-2 p-2 backdrop-blur-xl md:hidden ${mobileRequestPanel}`}>
+  return <header className={`${mobileRequestPanel} crm-sticky sticky top-0 z-30 grid gap-2 p-2 md:hidden`}>
     <div className="flex min-w-0 items-center gap-2 md:hidden">
-      <Link href={withCompanyContext(backPath, companyId)} aria-label={backLabel} className="grid size-11 shrink-0 place-items-center rounded-xl border border-[var(--border-color)]">
+      <Link href={withCompanyContext(backPath, companyId)} aria-label={backLabel} className="crm-control grid size-11 shrink-0 place-items-center">
         <ArrowLeft size={20} aria-hidden="true" />
       </Link>
       <div className="min-w-0 flex-1">
@@ -59,7 +59,7 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
           <Building2 size={15} className="shrink-0" aria-hidden="true" /> <span className="truncate">{client}</span>
         </p>}
       </div>
-      {phone && <a className="grid size-11 shrink-0 place-items-center rounded-xl border border-[var(--border-color)]" aria-label="Позвонить клиенту" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
+      {phone && <a className="crm-control grid size-11 shrink-0 place-items-center" aria-label="Позвонить клиенту" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
         <Phone size={18} aria-hidden="true" />
       </a>}
     </div>
@@ -71,9 +71,9 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
         params.set('tab', id);
         return <Link key={id} href={withCompanyContext(`${route}?${params}`, companyId)} replace scroll={false}
           aria-current={tab === id ? 'page' : undefined}
-          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-1 text-[13px] font-semibold ${tab === id ? 'border-transparent bg-[var(--brand-dark,#102342)] text-white!' : 'border-[var(--border-color)]'}`}>
+          className="crm-control crm-tab flex min-h-11 items-center justify-center gap-1.5 px-1 text-[13px] font-semibold">
           <Icon size={16} aria-hidden="true" /> {label}
-          {id === 'chat' && unread > 0 && <span aria-label={`Непрочитанные · ${unread}`} className="rounded-full bg-amber-300 px-1.5 text-xs text-slate-950">{unread}</span>}
+          {id === 'chat' && unread > 0 && <span aria-label={`Непрочитанные · ${unread}`} className="crm-badge crm-badge--due rounded-full px-1.5 text-xs">{unread}</span>}
         </Link>;
       })}
     </nav>

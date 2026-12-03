@@ -1,6 +1,7 @@
 ﻿import type { Metadata } from "next";
 import "./globals.css";
 import "./glassy.css";
+import "./crm-surfaces.css";
 import { StockShareSessionBridge } from "@/components/stock/stock-share-session-bridge";
 import { AuthProvider } from "@/components/auth-provider";
 import { defaultUiTheme, uiThemeBootstrap } from "@/lib/ui-theme";

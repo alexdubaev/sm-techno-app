@@ -51,10 +51,12 @@ type BoardProps = {
   renderDeal?: (props: RequestSlotProps) => ReactNode;
 };
 
-const field = 'w-full min-h-11 rounded-lg border border-[var(--border-color)] bg-[var(--surface,#fff)] px-3 py-2 text-sm';
-const button = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm font-semibold disabled:opacity-50';
-const primary = `${button} bg-[var(--brand-yellow,#f7cf4a)] text-slate-950`;
-const panel = 'rounded-xl border border-[var(--border-color)] bg-[var(--surface,#fff)] p-4';
+const field = 'crm-field w-full min-h-11 rounded-[var(--app-control-radius)] border px-3 py-2 text-sm';
+const actionButton = 'app-action-button app-action-button--wrap min-h-11 px-3 py-2';
+const button = `${actionButton} app-action-button--secondary`;
+const primary = actionButton;
+const danger = `${actionButton} app-action-button--danger`;
+const panel = 'crm-panel p-4';
 const link = 'font-semibold text-blue-700 underline decoration-transparent hover:decoration-current';
 const labels: Record<string, string> = {
   created: 'Создана заявка', stage_changed: 'Изменён этап', client_linked: 'Привязан клиент',
@@ -102,7 +104,7 @@ function ClientPicker({ value, onChange }: { value: Client | null; onChange: (cl
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState<string | null>(null);
   const clients = useData<{ clients: Client[] }>(submitted === null || value ? null : `/clients?q=${encodeURIComponent(submitted)}`, 0);
-  if (value) return <div className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+  if (value) return <div className="crm-control flex items-center justify-between gap-2 p-3 text-sm">
     <span><strong>Клиент</strong> {value.name}</span>
     <button className={button} type="button" onClick={() => onChange(null)}>Сбросить выбор</button>
   </div>;
@@ -113,9 +115,9 @@ function ClientPicker({ value, onChange }: { value: Client | null; onChange: (cl
     </label>
     <button className={`${button} justify-self-start`} type="button" onClick={() => setSubmitted(query.trim())}>Найти клиента</button>
     {clients?.error && <p role="alert">{clients.error}</p>}
-    {clients?.data && (clients.data.clients.length ? <ul className="grid max-h-48 gap-1 overflow-auto rounded-lg border p-1">
+    {clients?.data && (clients.data.clients.length ? <ul className="crm-panel grid max-h-48 gap-1 overflow-auto p-1">
       {clients.data.clients.map((client) => <li key={client.id}>
-        <button className="min-h-11 w-full rounded-md px-2 text-left text-sm hover:bg-slate-100 hover:text-slate-950" type="button"
+        <button className="crm-control min-h-11 w-full px-2 text-left text-sm" type="button"
           onClick={() => onChange(client)}>{client.name}{client.phone ? ` · ${client.phone}` : ''}</button>
       </li>)}
     </ul> : <p className="text-sm">Клиенты не найдены.</p>)}
@@ -272,7 +274,7 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
   }
   const stage = stages.find((stage) => stage.id === request.stage_id)?.name;
   const cardOnly = tab === 'card' ? 'grid' : 'hidden md:grid';
-  return <article className="grid min-w-0 content-start gap-3 md:rounded-xl md:border md:border-[var(--border-color)] md:bg-[var(--surface,#fff)] md:p-4">
+  return <article className="crm-panel crm-desktop-panel grid min-w-0 content-start gap-3 md:p-4">
     <div className="hidden md:block">
       <Link href={withCompanyContext(backPath, companyId)} className={link}>{backLabel}</Link>
       <h2 className="mt-2 text-xl font-bold [overflow-wrap:anywhere]">{request.title || request.contact_name}</h2>
@@ -301,9 +303,9 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
           {!request.client_id && <button className={button} type="button" onClick={() => setAction('client')}>Привязать клиента</button>}
           <button className={button} type="button" onClick={() => setAction('archive')}>В архив</button>
         </>}
-        {request.can_delete && <button className={`${button} text-red-700`} type="button" onClick={() => setAction('delete')}>Удалить</button>}
+        {request.can_delete && <button className={danger} type="button" onClick={() => setAction('delete')}>Удалить</button>}
       </div>}
-      {action && <form className="grid max-w-lg gap-2" onSubmit={(event) => {
+      {action && <form className="crm-panel grid max-w-lg gap-2 p-3" onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         if (action === 'move') {
@@ -323,7 +325,7 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
         {action === 'client' && <ClientPicker value={client} onChange={setClient} />}
         {action === 'delete' && <p className="text-sm">Удалить заявку №{request.id} вместе с историей и перепиской?</p>}
         <div className="flex flex-wrap gap-2">
-          <button className={button} type="submit" disabled={busy || moving || (action === 'client' && !client)}>{action === 'delete' ? 'Подтвердить удаление' : 'Подтвердить'}</button>
+          <button className={action === 'delete' ? danger : primary} type="submit" disabled={busy || moving || (action === 'client' && !client)}>{action === 'delete' ? 'Подтвердить удаление' : 'Подтвердить'}</button>
           <button className={button} type="button" onClick={() => setAction(null)}>Отмена</button>
         </div>
       </form>}
@@ -334,7 +336,7 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
       request, reload, mobileTab: mobile ? tab : undefined, messageId, summaryTarget: mobile ? null : summaryTarget,
     })}
     </div>
-    <section className={cardOnly}>
+    <section className={`${cardOnly} crm-panel p-3`}>
       <h3 className="font-semibold">История</h3>
       <ol className="mt-2 grid gap-2 text-sm">
         {events.map((event) => <li key={event.id} className="border-l-2 border-[var(--border-color)] pl-3">
@@ -356,10 +358,10 @@ function RequestCard({ request, companyId, boardStage, selected, stage, onDragSt
   return <li>
     <Link href={href} aria-current={selected || undefined} scroll={false} draggable={Boolean(onDragStart)}
       onDragStart={onDragStart} onDragEnd={onDragEnd}
-      className={`${mobileRequestPanel} block min-h-11 p-3 text-sm hover:border-blue-500 md:rounded-xl ${selected ? 'ring-2 ring-[var(--brand-yellow,#f7cf4a)]' : ''} ${onDragStart ? 'cursor-grab active:cursor-grabbing' : ''}`}>
+      className={`${mobileRequestPanel} crm-card block min-h-11 p-3 text-sm ${onDragStart ? 'cursor-grab active:cursor-grabbing' : ''}`}>
       <span className="flex items-start justify-between gap-2 md:hidden">
         <strong className="text-base [overflow-wrap:anywhere]">№{request.id} · {title}</strong>
-        {unread > 0 && <span aria-label={`Непрочитанные · ${unread}`} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-950">
+        {unread > 0 && <span aria-label={`Непрочитанные · ${unread}`} className="crm-badge inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold">
           <MessageCircle size={15} aria-hidden="true" /> {unread}
         </span>}
       </span>
@@ -369,10 +371,10 @@ function RequestCard({ request, companyId, boardStage, selected, stage, onDragSt
       <span className="hidden font-semibold [overflow-wrap:anywhere] md:block">{title}</span>
       <span className="mt-1 hidden text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere] md:block">№{request.id} · {request.client_name || request.contact_name} · {request.creator_name}</span>
       {stage && <span className="mt-1 hidden text-xs font-medium text-[var(--text-secondary)] md:block">{stage}</span>}
-      {unread > 0 && <span className="mt-2 hidden rounded-md bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-950 md:inline-block">Непрочитанные · {unread}</span>}
-      {request.supply_status === 'answered' ? <span className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-950">
+      {unread > 0 && <span className="crm-badge mt-2 hidden rounded-md px-2 py-1 text-xs font-semibold md:inline-block">Непрочитанные · {unread}</span>}
+      {request.supply_status === 'answered' ? <span className="crm-badge crm-badge--ready mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold">
         <CircleCheck size={15} aria-hidden="true" /> Ответ готов
-      </span> : request.due_at && <span className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">
+      </span> : request.due_at && <span className="crm-badge crm-badge--due mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold">
         <Clock size={15} aria-hidden="true" /> Ответ до <time dateTime={request.due_at}>{supplyDate(request.due_at)}</time>
       </span>}
     </Link>
@@ -476,7 +478,7 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
       : <output>Загрузка заявки…</output>;
   return <section aria-labelledby={requestId === null ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
     className={`mx-auto grid w-full max-w-[90rem] min-w-0 content-start gap-3 sm:px-6 md:gap-4 md:py-6 ${requestId === null ? 'px-1 py-2' : 'pb-4'}`}>
-    <header className={`flex-wrap items-center justify-between gap-2 ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
+    <header className={`crm-panel flex-wrap items-center justify-between gap-2 p-3 ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="requests-heading" className="text-2xl font-bold">Заявки</h1>
       <div className="flex flex-wrap items-center gap-2">
         <button className={button} type="button" onClick={reload}>Обновить</button>
@@ -488,10 +490,10 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
       </div>
     </header>
     {requestId === null && <nav aria-label="Разделы CRM" className={`${mobileRequestPanel} grid grid-flow-col auto-cols-fr gap-1 p-2 text-center text-xs font-semibold md:hidden`}>
-      <Link href={withCompanyContext('/crm', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1">CRM</Link>
-      <Link href={withCompanyContext('/crm?view=clients', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1"><UsersRound size={17} aria-hidden="true" />Клиенты</Link>
-      <span aria-current="page" className="grid min-h-12 place-items-center rounded-lg bg-[var(--brand-dark,#102342)] p-1 text-white"><ClipboardList size={17} aria-hidden="true" />Заявки</span>
-      {company?.role === 'admin' && <Link href={withCompanyContext('/supply', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1"><Package size={17} aria-hidden="true" />Снабжение</Link>}
+      <Link href={withCompanyContext('/crm', companyId)} className="crm-control grid min-h-12 place-items-center p-1">CRM</Link>
+      <Link href={withCompanyContext('/crm?view=clients', companyId)} className="crm-control grid min-h-12 place-items-center p-1"><UsersRound size={17} aria-hidden="true" />Клиенты</Link>
+      <span aria-current="page" className="crm-control crm-tab grid min-h-12 place-items-center p-1"><ClipboardList size={17} aria-hidden="true" />Заявки</span>
+      {company?.role === 'admin' && <Link href={withCompanyContext('/supply', companyId)} className="crm-control grid min-h-12 place-items-center p-1"><Package size={17} aria-hidden="true" />Снабжение</Link>}
     </nav>}
     <CrmSectionNav active="requests" className="hidden md:flex" />
     {(listing?.error || stages?.error) && <p role="alert" className="text-red-600">{listing?.error || stages?.error}</p>}
@@ -516,7 +518,7 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
       {columns.map((target) => {
         const valid = dragged && !moving && canMove(dragged) && dragged.stage_id !== target.id;
         return <div key={target.id}
-          className={`min-h-11 rounded-xl border px-3 py-2 text-sm font-medium ${dropStage === target.id ? 'border-blue-600 bg-blue-100 text-blue-950' : valid ? 'border-dashed border-blue-500' : 'border-[var(--border-color)] bg-card'}`}
+          className={`crm-control min-h-11 px-3 py-2 text-sm font-medium ${dropStage === target.id ? 'crm-drop-active' : valid ? 'crm-drop-ready' : ''}`}
           onDragOver={(event) => {
             if (!valid) return;
             event.preventDefault();
@@ -533,7 +535,7 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
               void move(current, target);
             }
           }}>
-          <span>{target.name}</span> <span className="ml-1 opacity-70">{visible.filter((item) => item.stage_id === target.id).length}</span>
+          <span>{target.name}</span> <span className="ml-1 text-[var(--text-secondary)]">{visible.filter((item) => item.stage_id === target.id).length}</span>
         </div>;
       })}
     </section>}

@@ -6,8 +6,8 @@ import { Download, FileText, Image as ImageIcon, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { fetchSupplyPhoto, supplyDate, supplyPhotoType, type ChatFile, type ChatMessage, type Thread } from './supply-api';
 
-const card = 'app-surface rounded-xl border border-[var(--border-color)] bg-[var(--surface,#fff)] p-3';
-const control = 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border-color)] px-3 text-sm font-medium';
+const card = 'crm-panel p-3';
+const control = 'app-action-button app-action-button--secondary min-h-11 gap-2 px-3';
 
 function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} Б`;
@@ -68,18 +68,18 @@ function PhotoPreview({ companyId, url, file, download, compact }: AttachmentPro
   return <Dialog open={open} onOpenChange={(value) => { if (value) setIntersected(true); setOpen(value); }}>
     <DialogTrigger ref={trigger} aria-label={`Открыть фото ${file.filename}`}
       className={compact
-        ? 'grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-[var(--border-color)]'
-        : 'grid w-full gap-2 overflow-hidden rounded-xl border border-current/20 p-2 text-left text-sm'}>
+        ? 'crm-control grid size-14 shrink-0 place-items-center overflow-hidden'
+        : 'crm-control grid w-full gap-2 overflow-hidden p-2 text-left text-sm'}>
       {photo
         ? <Image unoptimized width={640} height={480} src={objectUrl} alt="" onError={() => setFailed(true)}
           className={compact ? 'size-full object-cover' : 'max-h-52 w-full rounded-lg object-cover'} />
         : <ImageIcon className={compact ? 'size-6' : 'size-5'} aria-hidden />}
       {!compact && <span className="[overflow-wrap:anywhere]">{file.filename}</span>}
     </DialogTrigger>
-    <DialogContent className="sm:max-w-2xl" showCloseButton={false}>
+    <DialogContent className="crm-request-ui crm-photo-dialog sm:max-w-2xl" showCloseButton={false}>
       <DialogTitle className="pr-10 [overflow-wrap:anywhere]">{file.filename}</DialogTitle>
       <DialogDescription className="sr-only">Фото из переписки по заявке</DialogDescription>
-      <DialogClose aria-label="Закрыть фото" className="absolute right-2 top-1 grid size-11 place-items-center rounded-xl">
+      <DialogClose aria-label="Закрыть фото" className="crm-control absolute right-2 top-1 grid size-11 place-items-center">
         <X className="size-5" aria-hidden />
       </DialogClose>
       {photo && <Image unoptimized width={960} height={720} src={objectUrl} alt={file.filename} onError={() => setFailed(true)}
@@ -95,7 +95,7 @@ function PhotoPreview({ companyId, url, file, download, compact }: AttachmentPro
 
 export function MobileChatAttachment({ file, companyId, url, download }: AttachmentProps) {
   if (supplyPhotoType(file.filename)) return <PhotoPreview file={file} companyId={companyId} url={url} download={download} />;
-  return <button type="button" className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-current/20 px-2 text-left text-sm"
+  return <button type="button" className="crm-control flex min-h-11 w-full items-center gap-2 px-2 text-left text-sm"
     aria-label={`Скачать ${file.filename}`} onClick={() => void download(file.id, file.filename)}>
     <FileText className="size-5 shrink-0" aria-hidden />
     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.filename}</span>
@@ -112,7 +112,7 @@ export function MobileFileList({ companyId, messages, url, download, loading, co
       {attachments.map(({ file, message }) => <li key={file.id} className={`${card} flex min-w-0 items-center gap-3`}>
         {supplyPhotoType(file.filename)
           ? <PhotoPreview compact file={file} companyId={companyId} url={url} download={download} />
-          : <span className="grid size-14 shrink-0 place-items-center rounded-xl border border-[var(--border-color)]">
+          : <span className="crm-control grid size-14 shrink-0 place-items-center">
             <FileText className="size-6" aria-hidden />
           </span>}
         <div className="min-w-0 flex-1">
@@ -122,7 +122,7 @@ export function MobileFileList({ companyId, messages, url, download, loading, co
             <time>{supplyDate(message.created_at)}</time> · {formatFileSize(file.size)}
           </p>
         </div>
-        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-[var(--border-color)]"
+        <button type="button" className="crm-control grid size-11 shrink-0 place-items-center"
           aria-label={`Скачать ${file.filename}`} onClick={() => void download(file.id, file.filename)}>
           <Download className="size-5" aria-hidden />
         </button>

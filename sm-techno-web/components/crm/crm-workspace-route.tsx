@@ -28,18 +28,18 @@ function CrmRouteContent() {
   const mobile = useSyncExternalStore(subscribe, getMobile, getServerMobile);
   if (mobile === null || !params) return loading;
   const clientDetail = params.has('documents') || params.has('client');
-  if (!mobile) return <>
+  if (!mobile) return <div className="crm-request-ui">
     <CrmSectionNav active="clients" className="mx-auto mb-3 max-w-[1500px]" />
     <CrmWorkspace />
-  </>;
+  </div>;
   if (clientDetail || !companyId) return <CrmWorkspace />;
-  if (params.get('view') === 'clients') return <>
+  if (params.get('view') === 'clients') return <div className="crm-request-ui">
     <Link href={withCompanyContext('/crm', companyId)}
       className="app-action-button app-action-button--secondary mb-2 gap-2">
       <ArrowLeft className="size-4" aria-hidden="true" /> Требуют внимания
     </Link>
     <CrmWorkspace />
-  </>;
+  </div>;
   return <MobileCrmHome key={`${companyId}:${user.id}`} companyId={companyId} />;
 }
 

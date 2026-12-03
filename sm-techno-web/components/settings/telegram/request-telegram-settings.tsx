@@ -7,7 +7,7 @@ import { requestJsonWithInit } from '@/lib/api';
 type Status = { configured: boolean; enabled: boolean; linked: boolean };
 type LinkResult = { url: string; expiresIn: number };
 
-const button = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-color)] px-3 text-sm font-medium disabled:opacity-50';
+const button = 'app-action-button app-action-button--secondary app-action-button--wrap min-h-11 px-3';
 const fallback = 'Не удалось обновить настройки Telegram.';
 
 export function RequestTelegramSettings() {
@@ -79,7 +79,7 @@ function CompanyTelegramSettings({ companyId, canConfigure }: { companyId: strin
     }
   }
 
-  return <details className="rounded-lg border border-[var(--border-color)] px-3 text-sm">
+  return <details className="crm-panel px-3 text-sm">
     <summary className="cursor-pointer py-3 font-medium">Оповещения в Telegram</summary>
     <div className="grid gap-3 pb-3">
       {!status && !error && <output>Проверяем настройки…</output>}

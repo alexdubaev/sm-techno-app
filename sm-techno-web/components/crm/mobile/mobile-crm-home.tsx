@@ -23,7 +23,7 @@ const filters = [
   { value: 'deadline', label: 'Сроки' },
 ] as const;
 const eventIcons = { message: MessageCircle, answer: MessageSquareCheck, deadline: Clock };
-const surface = 'app-surface rounded-[20px] border border-[var(--border-color)] bg-white';
+const surface = 'crm-panel';
 const control = 'app-action-button app-action-button--secondary';
 
 function parseDate(value: string) {
@@ -94,7 +94,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
     setRevision((value) => value + 1);
   }
 
-  return <div className="mx-auto flex min-h-[calc(100svh-11rem)] w-full max-w-xl flex-col gap-3">
+  return <div className="crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full max-w-xl flex-col gap-3">
     <header className={`${surface} grid gap-3 p-3`}>
       <div className="flex items-center justify-between gap-2">
         <h1 className="px-1 text-[1.65rem] font-extrabold leading-tight">CRM</h1>
@@ -118,7 +118,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
     <section className={`${surface} flex-1 p-3`} aria-labelledby="crm-attention-title" aria-busy={refreshing}>
       <h2 id="crm-attention-title" className="px-1 text-[1.38rem] font-extrabold leading-tight">Требуют внимания</h2>
       <div id="crm-attention-filters" hidden={!showFilters}>
-        <fieldset className="mt-3 flex flex-wrap gap-1.5" aria-label="Тип события">
+        <fieldset className="crm-control mt-3 flex flex-wrap gap-1.5 p-2" aria-label="Тип события">
           {filters.map(({ value, label }) => <button key={value} type="button" aria-pressed={filter === value}
             className={`${filter === value ? 'app-action-button' : control} !px-2.5 !text-xs`}
             onClick={() => setFilter(value)}>{label}</button>)}
@@ -144,8 +144,8 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
           }
           return <li key={`${request.id}:${kind}`}>
             <Link href={withCompanyContext(`/requests?${params}`, companyId)}
-              className="flex min-h-[4rem] items-center gap-2.5 rounded-[var(--app-control-radius)] border border-[var(--glass-edge,var(--border-color))] bg-[var(--glass-control,var(--panel-muted))] p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2">
-              <span className={`grid size-10 shrink-0 place-items-center rounded-[var(--app-control-radius)] border border-[var(--glass-edge,var(--border-color))] ${kind === 'message' ? 'bg-[var(--glass-selected,#fff4d7)]' : 'bg-white/35'}`}>
+              className="crm-control flex min-h-[4rem] items-center gap-2.5 p-2.5">
+              <span className={`crm-badge grid size-10 shrink-0 place-items-center rounded-[var(--app-control-radius)] ${kind === 'answer' ? 'crm-badge--ready' : kind === 'deadline' ? 'crm-badge--due' : ''}`}>
                 <Icon className="size-5" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">

@@ -19,9 +19,9 @@ const MODE_LABELS = {
   messages: 'Отправить сообщение',
   answer: 'Отправить менеджеру',
 };
-const FIELD = 'min-h-11 w-full rounded-lg border border-[var(--border-color)] bg-transparent px-3 py-2 text-sm';
-const BUTTON = 'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm font-semibold disabled:cursor-default disabled:opacity-60';
-const PRIMARY = `${BUTTON} bg-[var(--brand-yellow,#f7cf4a)] text-slate-950`;
+const FIELD = 'crm-field min-h-11 w-full rounded-[var(--app-control-radius)] border px-3 py-2 text-sm';
+const PRIMARY = 'app-action-button app-action-button--wrap min-h-11 px-3 py-2';
+const BUTTON = `${PRIMARY} app-action-button--secondary`;
 const FILE_TYPES = '.jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.pdf,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,.txt';
 const BYTE_LIMIT = 1024 * 1024;
 
@@ -79,7 +79,7 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
     }
   }
 
-  return <form className={compact ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2" : "grid gap-3"} onSubmit={(event) => void submit(event)}>
+  return <form className={compact ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2" : "crm-panel grid gap-3 p-3"} onSubmit={(event) => void submit(event)}>
     <label className={compact ? "col-start-2 row-start-1" : "grid gap-1 text-sm font-medium"}>
       <span className={compact ? 'sr-only' : undefined}>{mode === 'messages' ? 'Сообщение' : mode === 'handoff' ? 'Комментарий (необязательно)' : 'Итоговый ответ'}</span>
       <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => setText(event.target.value)} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} />
@@ -96,7 +96,7 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
           event.currentTarget.value = '';
         }} />
       </label>
-      <label className={compact ? `${BUTTON} relative w-11 p-0 focus-within:ring-2` : `${BUTTON} sm:hidden`}>
+      <label className={compact ? `${BUTTON} relative w-11 p-0 focus-within:ring-2` : `${BUTTON} sm:hidden!`}>
         {compact ? <><Camera className="size-5" aria-hidden /><span className="sr-only">Снять фото</span></> : 'Снять фото'}
         <input type="file" className="sr-only" accept="image/*" capture="environment" disabled={busy} onChange={(event) => {
           pick(event.currentTarget.files);
@@ -106,7 +106,7 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
     </div>
     {!compact && <p className="text-xs text-[var(--text-secondary)]">Фото, PDF, документы и таблицы. До 5 файлов, 8 МБ на файл, 24 МБ за отправку.</p>}
     {!!files.length && <ul className={`col-span-full grid gap-1 text-sm ${compact ? 'max-h-24 overflow-y-auto' : ''}`}>{files.map((file, index) =>
-      <li key={index} className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-[var(--border-color)] px-2">
+      <li key={index} className="crm-control flex min-w-0 items-center justify-between gap-2 px-2">
         <span className="break-all">{file.name}</span>
         <button className="min-h-11 px-2 font-medium" type="button" disabled={busy} aria-label={`Убрать ${file.name}`}
           onClick={() => setFiles((existing) => existing.filter((_, position) => position !== index))}>Убрать</button>
@@ -439,7 +439,7 @@ function RequestConversation({
         </button>)}
     </>}
     {thread && mobileTab === 'chat' && <>
-      {thread.supply?.due_at && <p className="w-fit rounded-xl bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-950">
+      {thread.supply?.due_at && <p className="crm-badge crm-badge--due w-fit rounded-xl px-3 py-1.5 text-sm font-medium">
         Ответить до <time>{supplyDate(thread.supply.due_at)}</time>
       </p>}
       {!thread.supply && <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
@@ -455,31 +455,30 @@ function RequestConversation({
           const own = item.actor_user_id === actorId;
           const targeted = item.id === targetId;
           return <li id={`request-message-${item.id}`} aria-current={targeted || undefined} key={item.id}
-            className={`grid w-fit min-w-0 max-w-[90%] scroll-mt-32 gap-2 rounded-2xl border px-3 py-2.5
-              ${own ? 'ml-auto rounded-br-sm border-amber-300 bg-amber-100 text-slate-950' : 'app-surface mr-auto rounded-bl-sm border-[var(--border-color)] bg-[var(--surface,#fff)]'}
-              ${targeted ? 'ring-2 ring-blue-500' : ''}`}>
+            className={`crm-panel crm-message grid w-fit min-w-0 max-w-[90%] scroll-mt-32 gap-2 px-3 py-2.5
+              ${own ? 'crm-message--own ml-auto' : 'mr-auto'}`}>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
               <strong className="text-sm [overflow-wrap:anywhere]">{item.actor_name}
                 {authorRole(item)}
               </strong>
-              <time className="ml-auto text-xs opacity-70">{supplyDate(item.created_at)}</time>
+              <time className="ml-auto text-xs text-[var(--text-secondary)]">{supplyDate(item.created_at)}</time>
             </div>
-            {item.kind === 'handoff' && <p className="text-xs font-medium opacity-80">Передача в снабжение</p>}
-            {item.kind === 'answer' && <p className="w-fit rounded-md bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-950">Итоговый ответ снабжения</p>}
+            {item.kind === 'handoff' && <p className="text-xs font-medium text-[var(--text-secondary)]">Передача в снабжение</p>}
+            {item.kind === 'answer' && <p className="crm-badge crm-badge--ready w-fit rounded-md px-2 py-1 text-xs font-semibold">Итоговый ответ снабжения</p>}
             {item.body && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{item.body}</p>}
             {item.files.map((file) => <MobileChatAttachment key={file.id} file={file} companyId={companyId} url={url} download={download} />)}
           </li>;
         })}
       </ol>}
       {claimButton}
-      {mode === 'answer' && thread.can_answer ? <div className="app-surface grid gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--surface,#fff)] p-3">
+      {mode === 'answer' && thread.can_answer ? <div className="crm-panel grid gap-2 p-3">
         <h2 className="font-semibold">Итоговый ответ</h2>
         <Composer mode="answer" companyId={companyId} url={url} sent={sent} close={closeForm} />
       </div> : <>
         {thread.can_answer && <button className={`${BUTTON} justify-self-start`} type="button" onClick={() => setMode('answer')}>
           Подготовить итоговый ответ
         </button>}
-        {thread.can_chat && <div ref={composer} className="app-surface sticky bottom-1 z-10 rounded-xl border border-[var(--border-color)] bg-[var(--surface,#fff)] p-2 shadow-sm backdrop-blur-xl">
+        {thread.can_chat && <div ref={composer} className="crm-panel crm-sticky sticky bottom-1 z-10 p-2">
           <Composer compact mode="messages" companyId={companyId} url={url} sent={sent} />
         </div>}
       </>}
@@ -487,7 +486,7 @@ function RequestConversation({
     </>}
   </section>;
 
-  return <section ref={section} className="grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] p-4">
+  return <section ref={section} className="crm-panel grid min-w-0 gap-4 p-4">
     {summaryTarget && summary && createPortal(summary, summaryTarget)}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold">Переписка со снабжением</h2>
@@ -512,9 +511,8 @@ function RequestConversation({
         onClick={loadEarlier}>{loadingHistory ? 'Загружаем сообщения…' : 'Загрузить предыдущие сообщения'}</button>}
       <ol className="grid gap-3">
       {visibleMessages.map((item) => <li id={`request-message-${item.id}`} aria-current={item.id === targetId || undefined}
-        key={item.id} className={`grid min-w-0 max-w-xl gap-2 rounded-xl border p-3
-          ${item.actor_user_id === actorId ? 'ml-auto border-[var(--brand-yellow,#f7cf4a)]' : 'mr-auto border-[var(--border-color)]'}
-          ${item.id === targetId ? 'ring-2 ring-blue-500' : ''}`}>
+        key={item.id} className={`crm-panel crm-message grid min-w-0 max-w-xl gap-2 p-3
+          ${item.actor_user_id === actorId ? 'crm-message--own ml-auto' : 'mr-auto'}`}>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
           <strong className="[overflow-wrap:anywhere]">{item.actor_name}
             {authorRole(item)}
@@ -522,14 +520,14 @@ function RequestConversation({
           <time className="text-xs text-[var(--text-secondary)]" dateTime={`${item.created_at}Z`}>{supplyDate(item.created_at)}</time>
         </div>
         {item.kind === 'handoff' && <p className="text-sm font-medium">Передача в снабжение</p>}
-        {item.kind === 'answer' && <p className="text-sm font-medium">Ответ снабжения</p>}
+        {item.kind === 'answer' && <p className="crm-badge crm-badge--ready w-fit rounded-md px-2 py-1 text-sm font-medium">Ответ снабжения</p>}
         {item.body && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{item.body}</p>}
         {item.files.map((file) => <MobileChatAttachment key={file.id} file={file} companyId={companyId} url={url} download={download} />)}
       </li>)}
       </ol>
     </div>}
-    {thread?.supply && <details className="min-w-0" onToggle={(event) => setDesktopFilesOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer rounded-lg py-2 text-sm font-medium">Файлы заявки</summary>
+    {thread?.supply && <details className="crm-control grid min-w-0 gap-2 p-2" onToggle={(event) => setDesktopFilesOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer p-2 text-sm font-medium">Файлы заявки</summary>
       {desktopFilesOpen && <MobileFileList companyId={companyId} messages={messages} url={url}
         download={download} loading={loadingHistory} complete={!before} />}
     </details>}
