@@ -1,0 +1,446 @@
+"""Private company-local purchasing handoffs and their request conversations."""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from urllib.parse import quote
+from zipfile import BadZipFile, ZipFile
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from stock_sync_desktop.database import utc_now
+from stock_sync_web.company_context import CompanyContext
+from stock_sync_web.request_board import RequestBoard
+from stock_sync_web.shortcut_routes import bounded_body
+from stock_sync_web.stock_valuation import PrivateRoute
+
+LOGGER = logging.getLogger(__name__)
+MAX_FILES = 5
+FILE_LIMIT = 8 * 1024 * 1024
+TOTAL_LIMIT = 24 * 1024 * 1024
+NotificationQueue = Callable[[sqlite3.Connection, str, int, str, int | None], None]
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS request_supply (
+        request_id INTEGER PRIMARY KEY REFERENCES customer_requests(id) ON DELETE CASCADE,
+        sent_at TEXT NOT NULL, due_at TEXT,
+        assignee_user_id INTEGER, assignee_name TEXT, claimed_at TEXT, answered_at TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS request_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL REFERENCES request_supply(request_id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('handoff', 'message', 'answer')),
+        body TEXT NOT NULL, actor_user_id INTEGER NOT NULL, actor_name TEXT NOT NULL,
+        operation_key TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE (request_id, actor_user_id, kind, operation_key)
+    )""",
+    "CREATE INDEX IF NOT EXISTS request_messages_thread_idx ON request_messages(request_id, id)",
+    """CREATE TABLE IF NOT EXISTS request_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id INTEGER NOT NULL REFERENCES request_messages(id) ON DELETE CASCADE,
+        filename TEXT NOT NULL, size INTEGER NOT NULL, content BLOB NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS request_attachments_message_idx ON request_attachments(message_id)",
+    """CREATE TABLE IF NOT EXISTS request_reads (
+        request_id INTEGER NOT NULL REFERENCES request_supply(request_id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL, message_id INTEGER NOT NULL REFERENCES request_messages(id) ON DELETE CASCADE,
+        PRIMARY KEY (request_id, user_id)
+    )""",
+    """CREATE TABLE IF NOT EXISTS request_notification_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL REFERENCES customer_requests(id) ON DELETE CASCADE,
+        message_id INTEGER NOT NULL UNIQUE REFERENCES request_messages(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('supply_requested', 'supplier_message', 'supply_answered')),
+        recipient_user_id INTEGER, created_at TEXT NOT NULL
+    )""",
+)
+
+
+def migrate(conn):
+    for statement in _SCHEMA:
+        conn.execute(statement)
+
+
+def request_was_sent(conn, row):
+    return conn.execute(
+        "SELECT 1 FROM request_supply WHERE request_id = ?", (row["id"],),
+    ).fetchone() is not None
+
+
+def add_supply_state(conn, request_rows, user_id):
+    summaries = {}
+    ids = [row["id"] for row in request_rows]
+    for offset in range(0, len(ids), 500):
+        batch = ids[offset:offset + 500]
+        params = ", ".join("?" for _ in batch)
+        rows = conn.execute(f"""
+            SELECT s.request_id,
+                CASE WHEN s.answered_at IS NOT NULL THEN 'answered'
+                     WHEN s.claimed_at IS NOT NULL THEN 'claimed'
+                     ELSE 'pending' END AS supply_status,
+                COALESCE(MAX(m.id), 0) AS last_message_id,
+                SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
+                    THEN 1 ELSE 0 END) AS unread_count
+            FROM request_supply s
+            LEFT JOIN request_reads v ON v.request_id = s.request_id AND v.user_id = ?
+            LEFT JOIN request_messages m ON m.request_id = s.request_id
+            WHERE s.request_id IN ({params})
+            GROUP BY s.request_id
+            """, (user_id, user_id, *batch))
+        summaries.update({row["request_id"]: {k: row[k] for k in (
+            "supply_status", "last_message_id", "unread_count",
+        )} for row in rows})
+    return summaries
+
+
+def _due_at(value):
+    if not value:
+        return None
+    try:
+        date = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        if date.utcoffset() is None:
+            raise ValueError
+        normalized = date.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Укажите дату и время ответа.") from None
+    return normalized.isoformat(timespec="seconds")
+
+
+def _supported_file(name, content):
+    extension = PurePosixPath(name).suffix.lower()
+    signatures = {
+        ".pdf": b"%PDF-", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff",
+        ".png": b"\x89PNG\r\n\x1a\n", ".gif": (b"GIF87a", b"GIF89a"),
+        ".doc": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", ".xls": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+    }
+    office_members = {
+        ".docx": "word/document.xml", ".xlsx": "xl/workbook.xml",
+        ".odt": "content.xml", ".ods": "content.xml",
+    }
+    if extension in office_members:
+        try:
+            with ZipFile(io.BytesIO(content)) as archive:
+                archive.getinfo(office_members[extension])
+                archive.getinfo("[Content_Types].xml" if extension in {".docx", ".xlsx"} else "mimetype")
+        except (BadZipFile, KeyError, ValueError):
+            return False
+        return True
+    if extension == ".webp":
+        return content.startswith(b"RIFF") and content[8:12] == b"WEBP"
+    if extension in {".heic", ".heif"}:
+        return content[4:8] == b"ftyp" and content[8:12] in {b"heic", b"heix", b"mif1", b"msf1"}
+    if extension in {".txt", ".csv"}:
+        try:
+            return "\0" not in content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return False
+    return extension in signatures and content.startswith(signatures[extension])
+
+
+async def _upload(request):
+    content_type = request.headers.get("content-type", "").split(";")[0].lower()
+    if content_type not in {"multipart/form-data", "application/x-www-form-urlencoded"}:
+        raise HTTPException(415, "Неподдерживаемый тип отправки.")
+    maximum = TOTAL_LIMIT + 64 * 1024 if content_type == "multipart/form-data" else 64 * 1024
+    raw = await bounded_body(request, maximum)
+    clone = Request(request.scope, receive=_receive_once(raw))
+    attachments = []
+    size = 0
+    async with clone.form(max_files=MAX_FILES, max_fields=3, max_part_size=32 * 1024) as form:
+        operation_key = form.get("operation_key", "")
+        body = form.get("body", "")
+        due_at = form.get("due_at", "")
+        if (
+            not all(isinstance(value, str) for value in (operation_key, body, due_at))
+            or len(body) > 4000 or len(due_at) > 64
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", operation_key)
+            or any(len(form.getlist(key)) > 1 for key in ("operation_key", "body", "due_at"))
+            or len(form.getlist("files")) > MAX_FILES
+        ):
+            raise HTTPException(422, "Проверьте текст сообщения и данные отправки.")
+        for item in form.getlist("files"):
+            if not isinstance(item, UploadFile) or not item.filename:
+                raise HTTPException(422, "Проверьте вложения.")
+            name = PurePosixPath(item.filename.replace("\\", "/")).name
+            content = await item.read(FILE_LIMIT + 1)
+            size += len(content)
+            if len(content) > FILE_LIMIT or size > TOTAL_LIMIT:
+                raise HTTPException(413, "До 8 МБ на файл и до 24 МБ за отправку.")
+            if not name or len(name) > 180 or any(ord(char) < 32 or ord(char) == 127 for char in name):
+                raise HTTPException(422, "Проверьте имя файла.")
+            if not content or not _supported_file(name, content):
+                raise HTTPException(422, "Проверьте формат вложения.")
+            attachments.append((name, content))
+        if any(key not in {"operation_key", "body", "due_at", "files"} for key in form):
+            raise HTTPException(422, "Проверьте данные отправки.")
+    return operation_key, body.strip(), _due_at(due_at.strip()), attachments
+
+
+def _receive_once(raw):
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        sent = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    return receive
+
+
+class ReadCursor(BaseModel):
+    message_id: int = Field(gt=0)
+
+
+class RequestSupply(RequestBoard):
+    def __init__(self, context, queue_notification=None):
+        super().__init__(context)
+        self.queue_notification = queue_notification
+
+    def require_supply(self):
+        if self.role not in {"supplier", "admin"}:
+            raise HTTPException(403, "Доска снабжения недоступна.")
+
+    def _thread_access(self, conn, request_id, scope, *, handoff=False):
+        if scope == "supply":
+            self.require_supply()
+        else:
+            self.require_board()
+        row = self.require_request(conn, request_id, write=handoff, supply=request_was_sent if scope == "supply" else None)
+        state = conn.execute("SELECT * FROM request_supply WHERE request_id = ?", (request_id,)).fetchone()
+        if scope == "supply" and state is None:
+            raise HTTPException(404, "Заявка не передана в снабжение.")
+        return row, state
+
+    def _options(self, row, state, scope):
+        active = row["archived_at"] is None
+        assigned_here = state is not None and state["assignee_user_id"] == self.actor_id
+        owns_request = self.role == "admin" or (self.role == "user" and row["creator_user_id"] == self.actor_id)
+        can_chat = self.role == "admin" or (assigned_here if scope == "supply" else owns_request)
+        return {
+            "can_handoff": active and scope == "requests" and owns_request and state is None,
+            "can_chat": active and state is not None and can_chat,
+            "can_claim": active and scope == "supply" and state["assignee_user_id"] is None,
+            "can_answer": active and scope == "supply" and assigned_here and state["answered_at"] is None,
+            "can_read_mark": self.role != "observer",
+        }
+
+    def authorize_send(self, request_id, scope, kind):
+        if scope == "requests":
+            self.require_creator_role()
+        with self.db.transaction() as conn:
+            self._thread_access(conn, request_id, scope, handoff=kind == "handoff")
+
+    def list(self):
+        self.require_supply()
+        with self.db.transaction() as conn:
+            rows = conn.execute("""
+                SELECT r.id, r.title, r.contact_name, r.client_name, r.creator_name, r.updated_at,
+                    s.sent_at, s.due_at, s.assignee_name, s.answered_at
+                FROM request_supply s JOIN customer_requests r ON r.id = s.request_id
+                WHERE r.archived_at IS NULL
+                ORDER BY CASE WHEN s.answered_at IS NULL THEN 0 ELSE 1 END,
+                    s.due_at IS NULL, s.due_at, s.sent_at DESC, r.id DESC
+                """).fetchall()
+            states = add_supply_state(conn, rows, self.actor_id)
+            return {"requests": [{**dict(row), **states[row["id"]]} for row in rows]}
+
+    def thread(self, request_id, scope, before):
+        with self.db.transaction() as conn:
+            row, state = self._thread_access(conn, request_id, scope)
+            records = conn.execute("""
+                SELECT id, kind, body, actor_user_id, actor_name, created_at
+                FROM request_messages WHERE request_id = ? AND (? IS NULL OR id < ?)
+                ORDER BY id DESC LIMIT 51
+                """, (request_id, before, before)).fetchall()
+            items = {}
+            for record in reversed(records[:50]):
+                items[record["id"]] = {**dict(record), "files": []}
+            if items:
+                params = ", ".join("?" for _ in items)
+                for file in conn.execute(
+                    f"SELECT id, message_id, filename, size FROM request_attachments WHERE message_id IN ({params}) ORDER BY id",
+                    tuple(items),
+                ):
+                    items[file["message_id"]]["files"].append({
+                        "id": file["id"], "filename": file["filename"], "size": file["size"],
+                    })
+            return {
+                "messages": list(items.values()), "before": min(items) if len(records) > 50 else None,
+                "supply": {k: state[k] for k in ("sent_at", "due_at", "assignee_name", "claimed_at", "answered_at")} if state else None,
+                **self._options(row, state, scope),
+            }
+
+    def file(self, request_id, file_id, scope):
+        with self.db.transaction() as conn:
+            self._thread_access(conn, request_id, scope)
+            file = conn.execute("""
+                SELECT a.filename, a.content FROM request_attachments a
+                JOIN request_messages m ON m.id = a.message_id WHERE m.request_id = ? AND a.id = ?
+                """, (request_id, file_id)).fetchone()
+            if file is None:
+                raise HTTPException(404, "Файл не найден.")
+            return Response(file["content"], media_type="application/octet-stream", headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["filename"], safe=""),
+                "X-Content-Type-Options": "nosniff",
+            })
+
+    def mark_read(self, request_id, scope, cursor):
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._thread_access(conn, request_id, scope)
+            if not self._options(row, state, scope)["can_read_mark"]:
+                raise HTTPException(403, "Наблюдателю доступен только просмотр.")
+            message = conn.execute(
+                "SELECT id FROM request_messages WHERE id = ? AND request_id = ?", (cursor, request_id),
+            ).fetchone()
+            if message is None:
+                raise HTTPException(404, "Сообщение не найдено.")
+            conn.execute("""
+                INSERT INTO request_reads(request_id, user_id, message_id) VALUES (?, ?, ?)
+                ON CONFLICT(request_id, user_id)
+                DO UPDATE SET message_id = excluded.message_id WHERE excluded.message_id > request_reads.message_id
+                """, (request_id, self.actor_id, cursor))
+            return {"ok": True}
+
+    def claim(self, request_id):
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._thread_access(conn, request_id, "supply")
+            if row["archived_at"] is not None:
+                raise HTTPException(409, "Заявка в архиве.")
+            if state["assignee_user_id"] == self.actor_id:
+                return {"ok": True}
+            if not self._options(row, state, "supply")["can_claim"]:
+                raise HTTPException(409, "Заявку уже взяли в работу.")
+            conn.execute("""
+                UPDATE request_supply SET assignee_user_id = ?, assignee_name = ?, claimed_at = ?
+                WHERE request_id = ?
+                """, (self.actor_id, self.actor_name, utc_now(), request_id))
+            self.add_event(conn, request_id, "claimed")
+            return {"ok": True}
+
+    def send(self, request_id, scope, kind, form):
+        operation_key, body, due_at, attachments = form
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._thread_access(conn, request_id, scope, handoff=kind == "handoff")
+            prior = conn.execute("""
+                SELECT id FROM request_messages
+                WHERE request_id = ? AND actor_user_id = ? AND kind = ? AND operation_key = ?
+                """, (request_id, self.actor_id, kind, operation_key)).fetchone()
+            if prior is not None:
+                return {"message_id": prior["id"]}
+            if row["archived_at"] is not None:
+                raise HTTPException(409, "Заявка в архиве.")
+            choices = self._options(row, state, scope)
+            now = utc_now()
+            event = None
+            if kind == "handoff":
+                if not choices["can_handoff"]:
+                    raise HTTPException(409, "Заявку уже передали в снабжение.")
+                if not attachments:
+                    raise HTTPException(422, "Приложите хотя бы один файл.")
+                conn.execute("INSERT INTO request_supply(request_id, sent_at, due_at) VALUES (?, ?, ?)", (request_id, now, due_at))
+                self.add_event(conn, request_id, "transferred")
+                event = ("supply_requested", None)
+            elif kind == "answer":
+                if not choices["can_answer"]:
+                    raise HTTPException(409, "Ответ уже отправлен или заявка закреплена за другим сотрудником.")
+                if not attachments:
+                    raise HTTPException(422, "Приложите файл с ответом.")
+                conn.execute("UPDATE request_supply SET answered_at = ? WHERE request_id = ?", (now, request_id))
+                self.add_event(conn, request_id, "answered")
+                event = ("supply_answered", row["creator_user_id"])
+            else:
+                if not choices["can_chat"]:
+                    raise HTTPException(403, "Недоступна отправка сообщения.")
+                if not body and not attachments:
+                    raise HTTPException(422, "Добавьте текст или файл.")
+                if scope == "supply" and self.actor_id != row["creator_user_id"]:
+                    event = ("supplier_message", row["creator_user_id"])
+
+            message_id = conn.execute("""
+                INSERT INTO request_messages(request_id, kind, body, actor_user_id, actor_name, operation_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """, (request_id, kind, body, self.actor_id, self.actor_name, operation_key, now)).fetchone()["id"]
+            conn.executemany("INSERT INTO request_attachments(message_id, filename, size, content) VALUES (?, ?, ?, ?)", [
+                (message_id, name, len(content), content) for name, content in attachments
+            ])
+            if event:
+                self._notify(conn, request_id, message_id, now, *event)
+            return {"message_id": message_id}
+
+    def _notify(self, conn, request_id, message_id, now, kind, recipient):
+        event_id = conn.execute("""
+            INSERT INTO request_notification_events(request_id, message_id, kind, recipient_user_id, created_at)
+            VALUES (?, ?, ?, ?, ?) RETURNING id
+            """, (request_id, message_id, kind, recipient, now)).fetchone()["id"]
+        if self.queue_notification is None:
+            return
+        conn.execute("SAVEPOINT request_notification")
+        try:
+            self.queue_notification(conn, self.context.company_id, event_id, kind, recipient)
+        except Exception:
+            conn.execute("ROLLBACK TO request_notification")
+            LOGGER.warning("Request notification queue failed for event %d", event_id)
+        finally:
+            conn.execute("RELEASE request_notification")
+
+
+def create_request_supply_router(current_context, queue_notification: NotificationQueue | None = None):
+    router = APIRouter(tags=["request-supply"], route_class=PrivateRoute)
+
+    def repo(context: CompanyContext = Depends(current_context)):
+        return RequestSupply(context, queue_notification)
+
+    async def send(request, request_id, service, scope, kind):
+        await run_in_threadpool(service.authorize_send, request_id, scope, kind)
+        upload = await _upload(request)
+        return await run_in_threadpool(service.send, request_id, scope, kind, upload)
+
+    @router.get("/api/supply")
+    def supply_listing(service=Depends(repo)):
+        return service.list()
+
+    @router.post("/api/supply/{request_id}/claim")
+    def claim(request_id: int, service=Depends(repo)):
+        return service.claim(request_id)
+
+    @router.post("/api/requests/{request_id}/handoff")
+    async def handoff(request_id: int, request: Request, service=Depends(repo)):
+        return await send(request, request_id, service, "requests", "handoff")
+
+    @router.post("/api/supply/{request_id}/answer")
+    async def answer(request_id: int, request: Request, service=Depends(repo)):
+        return await send(request, request_id, service, "supply", "answer")
+
+    def thread_routes(scope):
+        path = f"/api/{scope}/{{request_id}}"
+
+        @router.get(f"{path}/messages")
+        def thread(request_id: int, before: int | None = None, service=Depends(repo)):
+            return service.thread(request_id, scope, before)
+
+        @router.post(f"{path}/messages")
+        async def message(request_id: int, request: Request, service=Depends(repo)):
+            return await send(request, request_id, service, scope, "message")
+
+        @router.post(f"{path}/messages/read")
+        def mark(request_id: int, body: ReadCursor, service=Depends(repo)):
+            return service.mark_read(request_id, scope, body.message_id)
+
+        @router.get(f"{path}/files/{{file_id}}")
+        def file(request_id: int, file_id: int, service=Depends(repo)):
+            return service.file(request_id, file_id, scope)
+
+    thread_routes("requests")
+    thread_routes("supply")
+    return router

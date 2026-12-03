@@ -241,6 +241,8 @@ def create_request_board_router(get_requests_context):
         stage_id: int | None = Query(default=None, gt=0),
         mine: bool = False, q: str = Query(default="", max_length=200),
     ):
+        from stock_sync_web.request_supply import add_supply_state
+
         repo.require_board()
         with repo.db.transaction() as conn:
             conditions = ["archived_at IS NOT NULL" if archived else "archived_at IS NULL"]
@@ -254,11 +256,12 @@ def create_request_board_router(get_requests_context):
             rows = conn.execute(
                 f"SELECT * FROM customer_requests WHERE {' AND '.join(conditions)} ORDER BY updated_at DESC, id DESC",
                 params,
-            )
+            ).fetchall()
+            supply = add_supply_state(conn, rows, repo.actor_id)
             term = q.strip().casefold()
             return {
                 "requests": [
-                    repo.request_record(row) for row in rows
+                    {**repo.request_record(row), **supply.get(row["id"], {})} for row in rows
                     if not term or any(term in (row[key] or "").casefold()
                                        for key in ("title", "contact_name", "contact_phone", "client_name"))
                 ],

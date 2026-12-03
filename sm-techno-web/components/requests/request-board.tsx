@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { SubmitEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
+import { readObservedRequest } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 
@@ -60,17 +61,22 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : 'Не удалось выполнить операцию с заявкой.';
 }
 
-function useData<T>(path: string | null, revision: number) {
+function useData<T>(path: string | null, revision: number, poll = false) {
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
-    void api<T>(path, 'GET', undefined, controller.signal).then(
-      (data) => { if (!controller.signal.aborted) setResult({ path, data }); },
-      (error: unknown) => { if (!controller.signal.aborted) setResult({ path, error: message(error) }); },
-    );
-    return () => controller.abort();
-  }, [path, revision]);
+    function load() {
+      if (path === null || document.visibilityState === 'hidden') return;
+      void api<T>(path, 'GET', undefined, controller.signal).then(
+        (data) => { if (!controller.signal.aborted) setResult({ path, data }); },
+        (error: unknown) => { if (!controller.signal.aborted) setResult({ path, error: message(error) }); },
+      );
+    }
+    load();
+    const interval = poll ? window.setInterval(load, 15_000) : undefined;
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, [path, revision, poll]);
   return result?.path === path ? result : undefined;
 }
 
@@ -294,6 +300,7 @@ export function RequestBoard(props: BoardProps) {
 }
 
 function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string }) {
+  const { company, user } = useAuth();
   const params = useSearchParams();
   const router = useRouter();
   const requestId = params.get('request');
@@ -308,12 +315,16 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
   const [selectedStage, setSelectedStage] = useState(1);
   const stages = useData<{ stages: Stage[] }>('/stages', revision);
   const search = new URLSearchParams({ archived: String(view === 'archived'), mine: String(mine || view === 'answers'), q: submittedQuery });
-  const listing = useData<Listing>(`?${search}`, revision);
+  const listing = useData<Listing>(`?${search}`, revision, requestId === null);
   const detail = useData<Detail>(requestId === null ? null : `/${encodeURIComponent(requestId)}`, revision);
   const client = useData<{ clients: Client[] }>(
     clientId && listing?.data?.can_create ? `/clients?client_id=${encodeURIComponent(clientId)}` : null, revision,
   );
-  const items = listing?.data?.requests ?? [];
+  const items = (listing?.data?.requests ?? []).map((item) => {
+    if (company?.role !== 'observer' || !user?.id || !item.last_message_id) return item;
+    const viewed = readObservedRequest(companyId, user.id, item.id);
+    return { ...item, unread_count: viewed >= item.last_message_id ? 0 : item.unread_count };
+  });
   const visible = view === 'answers' ? items.filter((item) => item.supply_status === 'answered') : items;
   const columns = stages?.data?.stages ?? [];
   return <section aria-labelledby="requests-heading" className="mx-auto grid w-full max-w-[90rem] gap-4 px-3 py-4 sm:px-6 sm:py-6">
