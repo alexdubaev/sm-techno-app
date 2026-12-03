@@ -4,6 +4,7 @@ import type { ReactNode, SVGProps } from 'react';
 export type AppNavItem = {
   href: string;
   label: string;
+  sidebarLabel?: string;
   mobileIcon: `/mobile-icons/${string}.webp`;
   adminOnly?: boolean;
   requiresWrite?: boolean;
@@ -75,12 +76,6 @@ export const navigationGroups: AppNavGroup[] = [
     label: 'Клиенты',
     items: [
       {
-        href: '/crm',
-        label: 'CRM',
-        mobileIcon: '/mobile-icons/crm.webp',
-        Icon: UsersIcon,
-      },
-      {
         href: '/clients',
         label: 'Клиенты',
         mobileIcon: '/mobile-icons/clients.webp',
@@ -89,8 +84,15 @@ export const navigationGroups: AppNavGroup[] = [
     ],
   },
   {
-    label: 'Заявки и снабжение',
+    label: 'CRM',
     items: [
+      {
+        href: '/crm',
+        label: 'CRM',
+        sidebarLabel: 'Клиенты',
+        mobileIcon: '/mobile-icons/crm.webp',
+        Icon: UsersIcon,
+      },
       { href: '/requests', label: 'Заявки', mobileIcon: '/mobile-icons/crm.webp', Icon: ClipboardIcon },
       { href: '/supply', label: 'Снабжение', mobileIcon: '/mobile-icons/orders.webp', Icon: BoxIcon, supplyBoard: true },
     ],

@@ -2,12 +2,11 @@
 
 import Link from 'next/link';
 import { SubmitEvent, ReactNode, type DragEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, ChevronLeft, ChevronRight, CircleCheck, ClipboardList, Clock, MessageCircle, Package, UsersRound } from 'lucide-react';
+import { Building2, ChevronLeft, ChevronRight, CircleCheck, Clock, MessageCircle } from 'lucide-react';
 import { MobileRequestHeader, mobileRequestPanel, mobileRequestTab, requestMessageId, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
 import { KanbanRequestCard, RequestKanban } from './request-kanban';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
-import { CrmSectionNav } from '@/components/crm/crm-section-nav';
 import { readObservedRequest, supplyDate } from '@/components/supply/supply-api';
 import { fetchCrmContacts, requestJsonWithInit } from '@/lib/api';
 import { getActiveCompanyId, withCompanyContext } from '@/lib/company-context';
@@ -544,7 +543,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     </label>
   </form>;
   return <section aria-labelledby={requestId === null ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
-    className={`mx-auto grid w-full max-w-[90rem] min-w-0 content-start gap-3 sm:px-6 md:gap-4 md:py-6 ${requestId === null ? 'px-1 py-2' : 'pb-4'}`}>
+    className="grid w-full min-w-0 content-start gap-3 pb-4 md:gap-4">
     <header className={`crm-panel flex-wrap items-center justify-between gap-2 p-3 ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="requests-heading" className="text-2xl font-bold">Заявки</h1>
       <div className="flex flex-wrap items-center gap-2">
@@ -556,19 +555,10 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
           }}>Новая заявка</button>}
       </div>
     </header>
-    {requestId === null && <nav aria-label="Разделы CRM" className={`${mobileRequestPanel} grid grid-flow-col auto-cols-fr gap-1 p-2 text-center text-xs font-semibold md:hidden`}>
-      <Link href={withCompanyContext('/crm', companyId)} className="crm-control grid min-h-12 place-items-center p-1">CRM</Link>
-      <Link href={withCompanyContext('/crm?view=clients', companyId)} className="crm-control grid min-h-12 place-items-center p-1"><UsersRound size={17} aria-hidden="true" />Клиенты</Link>
-      <span aria-current="page" className="crm-control crm-tab grid min-h-12 place-items-center p-1"><ClipboardList size={17} aria-hidden="true" />Заявки</span>
-      {company?.role === 'admin' && <Link href={withCompanyContext('/supply', companyId)} className="crm-control grid min-h-12 place-items-center p-1"><Package size={17} aria-hidden="true" />Снабжение</Link>}
-    </nav>}
-    <div className="hidden items-start justify-between gap-2 md:flex md:flex-wrap">
-      <CrmSectionNav active="requests" />
-      <div className="flex min-w-0 flex-wrap items-start gap-2">
-        {headerSettings}
-        {requestId === null && mobile === false && listing?.data?.can_manage_stages &&
-          <StageSettings stages={columns} reload={reload} compact />}
-      </div>
+    <div className={`flex-wrap items-start gap-2 empty:hidden ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
+      {headerSettings}
+      {requestId === null && mobile === false && listing?.data?.can_manage_stages &&
+        <StageSettings stages={columns} reload={reload} compact />}
     </div>
     {(listing?.error || stages?.error) && <p role="alert" className="text-red-600">{listing?.error || stages?.error}</p>}
     {moveError && <p className="text-sm text-red-600" role="alert">{moveError}</p>}

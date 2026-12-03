@@ -23,7 +23,10 @@ export function MobileBottomNav({
   onMoreClick,
   pathname,
 }: MobileBottomNavProps) {
-  const moreActive = !items.some((item) => isNavItemActive(item, pathname));
+  // The dock links to the CRM overview for all three workspace sections.
+  const activeItem = items.find(item => isNavItemActive(item, pathname))
+    ?? (/^\/(requests|supply)(\/|$)/.test(pathname) ? items.find(item => item.href === '/crm') : undefined);
+  const moreActive = !activeItem;
   const itemCount = items.length + 1;
 
   return (
@@ -37,7 +40,7 @@ export function MobileBottomNav({
       }}
     >
       {items.map((item) => (
-        <PrimaryLink item={item} key={item.href} pathname={pathname} />
+        <PrimaryLink item={item} key={item.href} active={item === activeItem} />
       ))}
       <button
         aria-current={moreActive ? 'page' : undefined}
@@ -64,12 +67,11 @@ export function MobileBottomNav({
 
 function PrimaryLink({
   item,
-  pathname,
+  active,
 }: {
   item: AppNavItem;
-  pathname: string;
+  active: boolean;
 }) {
-  const active = isNavItemActive(item, pathname);
   const Icon = item.href === '/dashboard' ? House : item.Icon;
 
   return (

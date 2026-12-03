@@ -429,7 +429,7 @@ function SidebarLink({
       }`}
     >
       <Icon className="h-[17px] w-[17px] shrink-0" />
-      <span className="truncate">{item.label}</span>
+      <span className="truncate">{item.sidebarLabel ?? item.label}</span>
     </Link>
   );
 }

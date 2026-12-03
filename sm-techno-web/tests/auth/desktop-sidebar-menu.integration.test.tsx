@@ -67,7 +67,7 @@ describe('desktop sidebar menu', () => {
   it('highlights and expands a clicked group at once without navigating', async () => {
     const user = userEvent.setup();
     const { sidebar } = await renderShell('/stock');
-    const clients = groupButton(sidebar, 'Клиенты');
+    const clients = groupButton(sidebar, 'CRM');
     const collapse = collapseOf(clients);
     expect(collapse).toHaveClass('app-nav-collapse');
     expect(collapse).toHaveAttribute('data-open', 'false');
@@ -83,7 +83,7 @@ describe('desktop sidebar menu', () => {
     expect(collapse).not.toHaveAttribute('aria-hidden');
     expect(groupButton(sidebar, 'Прайсы').className).not.toContain('bg-[var(--brand-dark)]');
     expect(state.push).not.toHaveBeenCalled();
-    expect(within(sidebar).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '/crm');
+    expect(within(collapse).getByRole('link', { name: 'Клиенты' })).toHaveAttribute('href', '/crm');
 
     await user.click(clients);
     expect(clients).toHaveAttribute('aria-expanded', 'false');
@@ -100,7 +100,7 @@ describe('desktop sidebar menu', () => {
   it('follows the address when the page changes by any route', async () => {
     const user = userEvent.setup();
     const { sidebar, rerenderShell } = await renderShell('/stock');
-    await user.click(groupButton(sidebar, 'Клиенты'));
+    await user.click(groupButton(sidebar, 'CRM'));
 
     state.pathname = '/documents/journal';
     rerenderShell();
@@ -108,8 +108,8 @@ describe('desktop sidebar menu', () => {
     const documents = groupButton(sidebar, 'Документы');
     expect(documents.className).toContain('bg-[var(--brand-dark)]');
     expect(documents).toHaveAttribute('aria-expanded', 'true');
-    expect(groupButton(sidebar, 'Клиенты').className).not.toContain('bg-[var(--brand-dark)]');
-    expect(groupButton(sidebar, 'Клиенты')).toHaveAttribute('aria-expanded', 'false');
+    expect(groupButton(sidebar, 'CRM').className).not.toContain('bg-[var(--brand-dark)]');
+    expect(groupButton(sidebar, 'CRM')).toHaveAttribute('aria-expanded', 'false');
     expect(within(sidebar).getByRole('link', { name: 'Журнал документов' })).toHaveAttribute('aria-current', 'page');
   });
 });
