@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { MobileRequestHeader, mobileRequestTab, requestMessageId } from '@/components/requests/mobile-request-header';
+import { CrmSectionNav } from '@/components/crm/crm-section-nav';
+import { MobileRequestHeader, mobileRequestTab, requestMessageId, useMobileRequestViewport } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
 import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
 import { withCompanyContext } from '@/lib/company-context';
@@ -30,6 +31,7 @@ export function SupplyWorkspace({ requestId }: { requestId?: number }) {
 function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: number }) {
   const { company } = useAuth();
   const params = useSearchParams();
+  const mobile = useMobileRequestViewport();
   const tab = mobileRequestTab(params.get('tab'));
   const fromCrm = company?.role === 'admin' && params.get('from') === 'crm';
   const backPath = fromCrm ? '/crm' : '/supply';
@@ -37,6 +39,7 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
   const [items, setItems] = useState<SupplyCard[]>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [summaryTarget, setSummaryTarget] = useState<HTMLDivElement | null>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
@@ -70,6 +73,7 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
       <button className="min-h-11 rounded-lg border border-[var(--border-color)] px-3 text-sm font-medium"
         type="button" onClick={reload}>Обновить список</button>
     </div>
+    <CrmSectionNav active="supply" className="hidden md:flex" />
     <div className={requestId ? 'hidden md:block' : 'contents'}><RequestTelegramSettings /></div>
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}
@@ -83,10 +87,18 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
         <Link className="inline-flex min-h-11 items-center font-medium underline" href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>
       </div>
       {selected && <p className="hidden text-sm md:block text-[var(--text-secondary)]">Заявка №{requestId} · {selected.creator_name} · {supplyLabels[selected.supply_status]}</p>}
-      <RequestChat key={requestId} companyId={companyId} requestId={requestId} scope="supply" reload={reload}
-        mobileTab={tab} messageId={requestMessageId(params.get('message'))} creatorName={selected?.creator_name} />
-      <div className={tab === 'card' ? 'contents' : 'hidden md:contents'}>
-        <RequestDeal key={`deal:${requestId}`} companyId={companyId} requestId={requestId} scope="supply" />
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <section aria-label="Карточка заявки" className={`min-w-0 gap-3 ${tab === 'card' ? 'grid' : 'hidden md:grid'}`}>
+          {selected && <dl className="grid gap-2 text-sm">
+            <div><dt className="font-semibold">Контакт</dt><dd className="[overflow-wrap:anywhere]">{selected.contact_name}</dd></div>
+            {selected.client_name && <div><dt className="font-semibold">Клиент</dt><dd className="[overflow-wrap:anywhere]">{selected.client_name}</dd></div>}
+          </dl>}
+          {mobile === false && <div ref={setSummaryTarget} />}
+          <RequestDeal key={`deal:${requestId}`} companyId={companyId} requestId={requestId} scope="supply" />
+        </section>
+        {mobile !== null && <RequestChat key={requestId} companyId={companyId} requestId={requestId} scope="supply" reload={reload}
+          mobileTab={mobile ? tab : undefined} messageId={requestMessageId(params.get('message'))}
+          creatorName={selected?.creator_name} summaryTarget={mobile ? null : summaryTarget} />}
       </div>
     </article>}
     {!requestId && items && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-3">

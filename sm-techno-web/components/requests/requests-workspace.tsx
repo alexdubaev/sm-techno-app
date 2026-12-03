@@ -11,9 +11,10 @@ export function RequestsWorkspace() {
   return <div className="contents max-md:[&:has([data-mobile-request-detail])>div]:hidden">
     <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6"><RequestTelegramSettings /></div>
     <RequestBoard
-      renderChat={({ request, reload, mobileTab, messageId }) => companyId && (
+      renderChat={({ request, reload, mobileTab, messageId, summaryTarget }) => companyId && (
         <RequestChat key={`${companyId}:${request.id}`} companyId={companyId} requestId={request.id} scope="requests" reload={reload}
-          mobileTab={mobileTab} messageId={messageId} creatorUserId={request.creator_user_id} creatorName={request.creator_name} />
+          mobileTab={mobileTab} messageId={messageId} summaryTarget={summaryTarget}
+          creatorUserId={request.creator_user_id} creatorName={request.creator_name} />
       )}
       renderDeal={({ request, reload }) => companyId && (
         <RequestDeal

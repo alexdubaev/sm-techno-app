@@ -26,9 +26,12 @@ test('manager creates, moves and archives a request from the board', async ({ pa
   await expect(board.getByRole('heading', { name: 'Заявки', exact: true })).toBeVisible();
   await board.getByRole('button', { name: 'Новая заявка' }).click();
   await board.getByLabel('Имя контакта').fill(contactName);
-  await board.getByLabel('Телефон').fill('555-0101');
   await board.getByRole('button', { name: 'Создать заявку' }).click();
   await expect(board.getByRole('heading', { name: contactName })).toBeVisible();
+  if (mobile) {
+    await expect(board.getByRole('link', { name: 'Карточка' })).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await page.screenshot({ path: testInfo.outputPath('mobile-request.png') });
+  }
   await board.getByRole('button', { name: 'Переместить' }).click();
   await board.getByLabel('Новый этап').selectOption({ label: stageName });
   await board.getByRole('button', { name: 'Подтвердить', exact: true }).click();
@@ -42,6 +45,7 @@ test('manager creates, moves and archives a request from the board', async ({ pa
       await next.click();
     }
     await expect(moved).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('mobile-board.png') });
     await moved.click();
     await expect(board.getByRole('link', { name: 'Карточка' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('navigation', { name: 'Основная навигация' })).toBeHidden();
