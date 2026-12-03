@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
+import { MobileRequestHeader, mobileRequestTab, requestMessageId } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
 import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
 import { withCompanyContext } from '@/lib/company-context';
@@ -26,6 +28,12 @@ export function SupplyWorkspace({ requestId }: { requestId?: number }) {
 }
 
 function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: number }) {
+  const { company } = useAuth();
+  const params = useSearchParams();
+  const tab = mobileRequestTab(params.get('tab'));
+  const fromCrm = company?.role === 'admin' && params.get('from') === 'crm';
+  const backPath = fromCrm ? '/crm' : '/supply';
+  const backLabel = fromCrm ? 'К ближайшим событиям' : 'К списку';
   const [items, setItems] = useState<SupplyCard[]>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -55,23 +63,31 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
 
   const selected = items?.find((item) => item.id === requestId);
 
-  return <section aria-labelledby="supply-heading" className="mx-auto grid w-full max-w-7xl min-w-0 content-start gap-5 p-4 sm:p-6">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+  return <section aria-labelledby={requestId ? undefined : 'supply-heading'} data-mobile-request-detail={requestId ? '' : undefined}
+    className={`mx-auto grid w-full max-w-7xl min-w-0 content-start gap-4 sm:p-6 ${requestId ? 'pb-4' : 'p-4'}`}>
+    <div className={`flex-wrap items-center justify-between gap-3 ${requestId ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="supply-heading" className="text-2xl font-semibold">Снабжение</h1>
       <button className="min-h-11 rounded-lg border border-[var(--border-color)] px-3 text-sm font-medium"
         type="button" onClick={reload}>Обновить список</button>
     </div>
-    <RequestTelegramSettings />
+    <div className={requestId ? 'hidden md:block' : 'contents'}><RequestTelegramSettings /></div>
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}
-    {requestId && <article className="grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    {requestId && <article className="grid min-w-0 gap-3 md:rounded-xl md:border md:border-[var(--border-color)] md:p-4">
+      <MobileRequestHeader companyId={companyId} route="/supply" requestId={requestId}
+        title={selected?.title || selected?.client_name || selected?.contact_name || 'Заявка'}
+        client={selected?.client_name || selected?.contact_name} backPath={backPath} backLabel={backLabel}
+        tab={tab} query={params.toString()} unread={selected?.unread_count} />
+      <div className="hidden flex-wrap items-baseline justify-between gap-2 md:flex">
         <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected?.title || selected?.client_name || selected?.contact_name || `Заявка №${requestId}`}</h2>
-        <Link className="inline-flex min-h-11 items-center font-medium underline" href={withCompanyContext('/supply', companyId)}>К списку</Link>
+        <Link className="inline-flex min-h-11 items-center font-medium underline" href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>
       </div>
-      {selected && <p className="text-sm text-[var(--text-secondary)]">Заявка №{requestId} · {selected.creator_name} · {supplyLabels[selected.supply_status]}</p>}
-      <RequestChat key={requestId} companyId={companyId} requestId={requestId} scope="supply" reload={reload} />
-      <RequestDeal key={`deal:${requestId}`} companyId={companyId} requestId={requestId} scope="supply" />
+      {selected && <p className="hidden text-sm md:block text-[var(--text-secondary)]">Заявка №{requestId} · {selected.creator_name} · {supplyLabels[selected.supply_status]}</p>}
+      <RequestChat key={requestId} companyId={companyId} requestId={requestId} scope="supply" reload={reload}
+        mobileTab={tab} messageId={requestMessageId(params.get('message'))} creatorName={selected?.creator_name} />
+      <div className={tab === 'card' ? 'contents' : 'hidden md:contents'}>
+        <RequestDeal key={`deal:${requestId}`} companyId={companyId} requestId={requestId} scope="supply" />
+      </div>
     </article>}
     {!requestId && items && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-3">
       {queue.map(({ id, label }) => {

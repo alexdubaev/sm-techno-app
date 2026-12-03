@@ -2,9 +2,11 @@
 
 import Link from 'next/link';
 import { SubmitEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Building2, ChevronLeft, ChevronRight, CircleCheck, ClipboardList, Clock, MessageCircle, Package, UsersRound } from 'lucide-react';
+import { MobileRequestHeader, mobileRequestPanel, mobileRequestTab, requestMessageId, type MobileRequestTab } from './mobile-request-header';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
-import { readObservedRequest } from '@/components/supply/supply-api';
+import { readObservedRequest, supplyDate } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 
@@ -28,12 +30,14 @@ export type RequestRecord = {
   can_write: boolean;
   can_delete: boolean;
   supply_status?: 'pending' | 'claimed' | 'answered' | null;
+  due_at?: string | null;
+  first_unread_message_id?: number | null;
   unread_count?: number;
   personal_message_count?: number;
 };
 type Listing = { requests: RequestRecord[]; can_create: boolean; can_manage_stages: boolean };
 type Detail = { request: RequestRecord; events: BoardEvent[] };
-export type RequestSlotProps = { request: RequestRecord; reload: () => void };
+export type RequestSlotProps = { request: RequestRecord; reload: () => void; mobileTab?: MobileRequestTab; messageId?: number };
 type BoardProps = {
   renderChat?: (props: RequestSlotProps) => ReactNode;
   renderDeal?: (props: RequestSlotProps) => ReactNode;
@@ -206,7 +210,8 @@ function StageSettings({ stages, reload }: { stages: Stage[]; reload: () => void
   </details>;
 }
 
-function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderChat, renderDeal }: {
+function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderChat, renderDeal, backPath, backLabel, query, tab, messageId, unread }: {
+  backPath: string; backLabel: string; query: string; tab: MobileRequestTab; messageId?: number; unread?: number;
   detail: Detail; stages: Stage[]; companyId: string; reload: () => void; onDeleted: () => void;
 } & BoardProps) {
   const { request, events } = detail;
@@ -229,50 +234,60 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
       setBusy(false);
     }
   }
-  return <article className={`${panel} grid gap-4`}>
-    <div>
-      <Link href={withCompanyContext('/requests', companyId)} className={link}>К доске заявок</Link>
+  const stage = stages.find((stage) => stage.id === request.stage_id)?.name;
+  const cardOnly = tab === 'card' ? 'grid' : 'hidden md:grid';
+  return <article className="grid min-w-0 content-start gap-3 md:rounded-xl md:border md:border-[var(--border-color)] md:bg-[var(--surface,#fff)] md:p-4">
+    <MobileRequestHeader companyId={companyId} route="/requests" requestId={request.id} title={request.title || request.contact_name}
+      client={request.client_name} phone={request.contact_phone} backPath={backPath} backLabel={backLabel}
+      tab={tab} query={query} unread={unread} />
+    <div className="hidden md:block">
+      <Link href={withCompanyContext(backPath, companyId)} className={link}>{backLabel}</Link>
       <h2 className="mt-2 text-xl font-bold [overflow-wrap:anywhere]">{request.title || request.contact_name}</h2>
-      <p className="text-sm text-[var(--text-secondary)]">Заявка №{request.id} · {request.creator_name} · {stages.find((stage) => stage.id === request.stage_id)?.name}</p>
+      <p className="text-sm text-[var(--text-secondary)]">Заявка №{request.id} · {request.creator_name} · {stage}</p>
     </div>
-    <dl className="grid gap-2 text-sm">
-      <div><dt className="font-semibold">Контакт</dt><dd className="[overflow-wrap:anywhere]">{request.contact_name} · {request.contact_phone}</dd></div>
-      {request.client_name && <div><dt className="font-semibold">Клиент</dt><dd className="[overflow-wrap:anywhere]">{request.client_name}</dd></div>}
-      {request.archive_reason && <div><dt className="font-semibold">Причина архивации</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request.archive_reason}</dd></div>}
-    </dl>
-    {(request.can_write || request.can_delete) && <div className="flex flex-wrap gap-2">
-      {request.can_write && <>
-        <button className={button} type="button" onClick={() => setAction('move')}>Переместить</button>
-        {!request.client_id && <button className={button} type="button" onClick={() => setAction('client')}>Привязать клиента</button>}
-        <button className={button} type="button" onClick={() => setAction('archive')}>В архив</button>
-      </>}
-      {request.can_delete && <button className={`${button} text-red-700`} type="button" onClick={() => setAction('delete')}>Удалить</button>}
-    </div>}
-    {action && <form className="grid max-w-lg gap-2" onSubmit={(event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      if (action === 'move') void mutate('/stage', 'PATCH', { stage_id: Number(data.get('stage')) });
-      if (action === 'archive') void mutate('/archive', 'POST', { reason: data.get('reason') });
-      if (action === 'client' && client) void mutate('/client', 'PATCH', { client_id: client.id });
-      if (action === 'delete') void mutate('?confirm=true', 'DELETE');
-    }}>
-      {action === 'move' && <label className="grid gap-1 text-sm font-medium">Новый этап
-        <select className={field} name="stage" defaultValue={request.stage_id}>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select>
-      </label>}
-      {action === 'archive' && <label className="grid gap-1 text-sm font-medium">Причина архивации
-        <textarea className={field} name="reason" required maxLength={2000} />
-      </label>}
-      {action === 'client' && <ClientPicker value={client} onChange={setClient} />}
-      {action === 'delete' && <p className="text-sm">Удалить заявку №{request.id} вместе с историей и перепиской?</p>}
-      <div className="flex flex-wrap gap-2">
-        <button className={button} type="submit" disabled={busy || (action === 'client' && !client)}>{action === 'delete' ? 'Подтвердить удаление' : 'Подтвердить'}</button>
-        <button className={button} type="button" onClick={() => setAction(null)}>Отмена</button>
-      </div>
-    </form>}
-    {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-    {renderDeal?.({ request, reload })}
-    {renderChat?.({ request, reload })}
-    <section>
+    <div className={`${cardOnly} min-w-0 gap-3`}>
+      <dl className={`grid gap-2 p-3 text-sm md:border-0 md:p-0 ${mobileRequestPanel}`}>
+        {stage && <div className="flex items-center justify-between gap-2 md:hidden">
+          <dt className="font-semibold">Этап заявки</dt><dd className="text-right font-medium">{stage}</dd>
+        </div>}
+        <div><dt className="font-semibold">Контакт</dt><dd className="[overflow-wrap:anywhere]">{request.contact_name} · {request.contact_phone}</dd></div>
+        {request.client_name && <div><dt className="font-semibold">Клиент</dt><dd className="[overflow-wrap:anywhere]">{request.client_name}</dd></div>}
+        {request.archive_reason && <div><dt className="font-semibold">Причина архивации</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request.archive_reason}</dd></div>}
+      </dl>
+      {(request.can_write || request.can_delete) && <div className="flex flex-wrap gap-2">
+        {request.can_write && <>
+          <button className={button} type="button" onClick={() => setAction('move')}>Переместить</button>
+          {!request.client_id && <button className={button} type="button" onClick={() => setAction('client')}>Привязать клиента</button>}
+          <button className={button} type="button" onClick={() => setAction('archive')}>В архив</button>
+        </>}
+        {request.can_delete && <button className={`${button} text-red-700`} type="button" onClick={() => setAction('delete')}>Удалить</button>}
+      </div>}
+      {action && <form className="grid max-w-lg gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        if (action === 'move') void mutate('/stage', 'PATCH', { stage_id: Number(data.get('stage')) });
+        if (action === 'archive') void mutate('/archive', 'POST', { reason: data.get('reason') });
+        if (action === 'client' && client) void mutate('/client', 'PATCH', { client_id: client.id });
+        if (action === 'delete') void mutate('?confirm=true', 'DELETE');
+      }}>
+        {action === 'move' && <label className="grid gap-1 text-sm font-medium">Новый этап
+          <select className={field} name="stage" defaultValue={request.stage_id}>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select>
+        </label>}
+        {action === 'archive' && <label className="grid gap-1 text-sm font-medium">Причина архивации
+          <textarea className={field} name="reason" required maxLength={2000} />
+        </label>}
+        {action === 'client' && <ClientPicker value={client} onChange={setClient} />}
+        {action === 'delete' && <p className="text-sm">Удалить заявку №{request.id} вместе с историей и перепиской?</p>}
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="submit" disabled={busy || (action === 'client' && !client)}>{action === 'delete' ? 'Подтвердить удаление' : 'Подтвердить'}</button>
+          <button className={button} type="button" onClick={() => setAction(null)}>Отмена</button>
+        </div>
+      </form>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {renderDeal?.({ request, reload })}
+    </div>
+    {renderChat?.({ request, reload, mobileTab: tab, messageId })}
+    <section className={cardOnly}>
       <h3 className="font-semibold">История</h3>
       <ol className="mt-2 grid gap-2 text-sm">
         {events.map((event) => <li key={event.id} className="border-l-2 border-[var(--border-color)] pl-3">
@@ -284,12 +299,29 @@ function RequestDetail({ detail, stages, companyId, reload, onDeleted, renderCha
   </article>;
 }
 
-function RequestCard({ request, companyId }: { request: RequestRecord; companyId: string }) {
+function RequestCard({ request, companyId, boardStage }: { request: RequestRecord; companyId: string; boardStage?: number }) {
+  const title = request.title || request.contact_name;
+  const unread = request.unread_count ?? 0;
+  const href = withCompanyContext(`${requestPath(request.id)}${boardStage ? `&stage=${boardStage}` : ''}`, companyId);
   return <li>
-    <Link href={withCompanyContext(requestPath(request.id), companyId)} className={`${panel} block min-h-11 text-sm hover:border-blue-500`}>
-      <span className="block font-semibold [overflow-wrap:anywhere]">{request.title || request.contact_name}</span>
-      <span className="mt-1 block text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">№{request.id} · {request.contact_name} · {request.creator_name}</span>
-      {!!request.unread_count && <span className="mt-2 inline-block rounded-md bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-950">Непрочитанные · {request.unread_count}</span>}
+    <Link href={href} className={`${mobileRequestPanel} block min-h-11 p-4 text-sm hover:border-blue-500 md:rounded-xl`}>
+      <span className="flex items-start justify-between gap-2 md:hidden">
+        <strong className="text-base [overflow-wrap:anywhere]">№{request.id} · {title}</strong>
+        {unread > 0 && <span aria-label={`Непрочитанные · ${unread}`} className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-950">
+          <MessageCircle size={15} aria-hidden="true" /> {unread}
+        </span>}
+      </span>
+      <span className="mt-1 flex items-start gap-2 text-[var(--text-secondary)] [overflow-wrap:anywhere] md:hidden">
+        <Building2 size={16} className="shrink-0" aria-hidden="true" /> {request.client_name || request.contact_name}
+      </span>
+      <span className="hidden font-semibold [overflow-wrap:anywhere] md:block">{title}</span>
+      <span className="mt-1 hidden text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere] md:block">№{request.id} · {request.contact_name} · {request.creator_name}</span>
+      {unread > 0 && <span className="mt-2 hidden rounded-md bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-950 md:inline-block">Непрочитанные · {unread}</span>}
+      {request.supply_status === 'answered' ? <span className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-950 md:hidden">
+        <CircleCheck size={15} aria-hidden="true" /> Ответ готов
+      </span> : request.due_at && <span className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950 md:hidden">
+        <Clock size={15} aria-hidden="true" /> Ответ до <time dateTime={request.due_at}>{supplyDate(request.due_at)}</time>
+      </span>}
     </Link>
   </li>;
 }
@@ -307,12 +339,15 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
   const clientId = params.get('client');
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const createFromLink = params.get('new') === '1';
+  const fromCrm = params.get('from') === 'crm';
   const [create, setCreate] = useState(false);
+  const showCreate = create || createFromLink;
   const [view, setView] = useState<'active' | 'archived' | 'answers'>('active');
   const [mine, setMine] = useState(false);
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
-  const [selectedStage, setSelectedStage] = useState(1);
+  const [selectedStage, setSelectedStage] = useState<number>();
   const stages = useData<{ stages: Stage[] }>('/stages', revision);
   const search = new URLSearchParams({ archived: String(view === 'archived'), mine: String(mine || view === 'answers'), q: submittedQuery });
   const listing = useData<Listing>(`?${search}`, revision, requestId === null);
@@ -327,33 +362,49 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
   });
   const visible = view === 'answers' ? items.filter((item) => item.supply_status === 'answered') : items;
   const columns = stages?.data?.stages ?? [];
-  return <section aria-labelledby="requests-heading" className="mx-auto grid w-full max-w-[90rem] gap-4 px-3 py-4 sm:px-6 sm:py-6">
-    <header className="flex flex-wrap items-center justify-between gap-2">
+  const stageIndex = Math.max(0, columns.findIndex(({ id }) => id === (selectedStage ?? Number(params.get('stage')))));
+  const currentStage = columns[stageIndex];
+  const boardStage = params.get('stage');
+  const boardPath = boardStage ? `/requests?stage=${encodeURIComponent(boardStage)}` : '/requests';
+  const backPath = fromCrm ? '/crm' : boardPath;
+  const backLabel = fromCrm ? 'К ближайшим событиям' : 'К доске заявок';
+  const tab = mobileRequestTab(params.get('tab'));
+  return <section aria-labelledby={requestId === null ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
+    className={`mx-auto grid w-full max-w-[90rem] min-w-0 content-start gap-3 sm:px-6 md:gap-4 md:py-6 ${requestId === null ? 'px-1 py-2' : 'pb-4'}`}>
+    <header className={`flex-wrap items-center justify-between gap-2 ${requestId !== null ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="requests-heading" className="text-2xl font-bold">Заявки</h1>
       <div className="flex flex-wrap items-center gap-2">
         <button className={button} type="button" onClick={reload}>Обновить</button>
-        {listing?.data?.can_create && requestId === null && !create && !clientId &&
+        {listing?.data?.can_create && requestId === null && !showCreate && !clientId &&
           <button className={primary} type="button" onClick={() => setCreate(true)}>Новая заявка</button>}
       </div>
     </header>
+    {requestId === null && <nav aria-label="Разделы CRM" className={`${mobileRequestPanel} grid grid-flow-col auto-cols-fr gap-1 p-2 text-center text-xs font-semibold md:hidden`}>
+      <Link href={withCompanyContext('/crm', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1">CRM</Link>
+      <Link href={withCompanyContext('/crm?view=clients', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1"><UsersRound size={17} aria-hidden="true" />Клиенты</Link>
+      <span aria-current="page" className="grid min-h-12 place-items-center rounded-lg bg-[var(--brand-dark,#102342)] p-1 text-white"><ClipboardList size={17} aria-hidden="true" />Заявки</span>
+      {company?.role === 'admin' && <Link href={withCompanyContext('/supply', companyId)} className="grid min-h-12 place-items-center rounded-lg border border-[var(--border-color)] p-1"><Package size={17} aria-hidden="true" />Снабжение</Link>}
+    </nav>}
     {(listing?.error || stages?.error) && <p role="alert" className="text-red-600">{listing?.error || stages?.error}</p>}
     {requestId !== null ? (
       detail?.data ? <RequestDetail key={requestId} detail={detail.data} stages={columns} companyId={companyId}
-        reload={reload} onDeleted={() => { reload(); router.replace(withCompanyContext('/requests', companyId)); }} {...slots} />
-        : detail?.error ? <div className={panel}><p role="alert">{detail.error}</p><Link className={link} href={withCompanyContext('/requests', companyId)}>К доске заявок</Link></div>
+        reload={reload} onDeleted={() => { reload(); router.replace(withCompanyContext(backPath, companyId)); }}
+        backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
+        unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} {...slots} />
+        : detail?.error ? <div className={panel}><p role="alert">{detail.error}</p><Link className={link} href={withCompanyContext(backPath, companyId)}>{backLabel}</Link></div>
         : <output>Загрузка заявки…</output>
     ) : <>
       {client?.error && <p role="alert" className="text-red-600">{client.error}</p>}
-      {listing?.data?.can_create && (create || (clientId && (client?.data || client?.error))) &&
+      {listing?.data?.can_create && (showCreate || (clientId && (client?.data || client?.error))) &&
         <CreateForm key={clientId ?? 'new'} prefilled={client?.data?.clients[0] ?? null}
           onCreated={(record) => {
             reload();
             setCreate(false);
-            router.replace(withCompanyContext(requestPath(record.id), companyId));
+            router.replace(withCompanyContext(`${requestPath(record.id)}${fromCrm ? '&from=crm' : ''}`, companyId));
           }}
           onClose={() => {
             setCreate(false);
-            if (clientId) router.replace(withCompanyContext('/requests', companyId));
+            if (clientId || createFromLink) router.replace(withCompanyContext(backPath, companyId));
           }} />}
       {listing?.data?.can_manage_stages && <StageSettings stages={columns} reload={reload} />}
       <form className={`${panel} flex flex-wrap items-end gap-3`} onSubmit={(event) => {
@@ -375,17 +426,21 @@ function CompanyBoard({ companyId, ...slots }: BoardProps & { companyId: string 
         </label>
       </form>
       {view === 'active' ? <>
-        <label className="grid gap-1 text-sm font-medium md:hidden">Этап
-          <select className={field} value={selectedStage} onChange={(event) => setSelectedStage(Number(event.target.value))}>
-            {columns.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
-          </select>
-        </label>
+        {currentStage && <div className={`${mobileRequestPanel} grid grid-cols-[auto_1fr_auto] items-center gap-2 p-2 md:hidden`}>
+          <button type="button" className={button} aria-label="Предыдущий этап" disabled={stageIndex === 0}
+            onClick={() => setSelectedStage(columns[stageIndex - 1].id)}><ChevronLeft size={20} aria-hidden="true" /></button>
+          <p aria-live="polite" className="text-center font-bold [overflow-wrap:anywhere]">
+            {currentStage.name} · {visible.filter((item) => item.stage_id === currentStage.id).length}
+          </p>
+          <button type="button" className={button} aria-label="Следующий этап" disabled={stageIndex === columns.length - 1}
+            onClick={() => setSelectedStage(columns[stageIndex + 1].id)}><ChevronRight size={20} aria-hidden="true" /></button>
+        </div>}
         <div className="md:flex md:gap-3 md:overflow-x-auto md:pb-2">
           {columns.map((stage) => {
             const cards = visible.filter((item) => item.stage_id === stage.id);
-            return <section key={stage.id} className={`${selectedStage !== stage.id ? 'hidden md:block' : ''} min-w-0 md:w-72 md:shrink-0`}>
-              <h2 className="mb-2 font-semibold [overflow-wrap:anywhere]">{stage.name} <span className="text-sm text-[var(--text-secondary)]">{cards.length}</span></h2>
-              <ul className="grid gap-2">{cards.map((item) => <RequestCard key={item.id} request={item} companyId={companyId} />)}</ul>
+            return <section key={stage.id} className={`${currentStage?.id !== stage.id ? 'hidden md:block' : ''} min-w-0 md:w-72 md:shrink-0`}>
+              <h2 className="mb-2 hidden font-semibold md:block [overflow-wrap:anywhere]">{stage.name} <span className="text-sm text-[var(--text-secondary)]">{cards.length}</span></h2>
+              <ul className="grid gap-2">{cards.map((item) => <RequestCard key={item.id} request={item} companyId={companyId} boardStage={stage.id} />)}</ul>
               {!cards.length && listing?.data && <p className="text-sm text-[var(--text-secondary)]">Нет заявок</p>}
             </section>;
           })}
