@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
+import { RequestDeal } from '@/components/requests/request-deal';
 import { withCompanyContext } from '@/lib/company-context';
 import { RequestChat } from './request-chat';
 import { supplyDate, supplyLabels, supplyRequest, type SupplyCard } from './supply-api';
@@ -68,6 +69,7 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
       </div>
       {selected && <p className="text-sm text-[var(--text-secondary)]">Заявка №{requestId} · {selected.creator_name} · {supplyLabels[selected.supply_status]}</p>}
       <RequestChat key={requestId} companyId={companyId} requestId={requestId} scope="supply" reload={reload} />
+      <RequestDeal key={`deal:${requestId}`} companyId={companyId} requestId={requestId} scope="supply" />
     </article>}
     {!requestId && items && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-3">
       {queue.map(({ id, label }) => {

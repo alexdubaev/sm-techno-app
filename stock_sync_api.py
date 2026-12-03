@@ -53,6 +53,7 @@ from stock_sync_web.crm_import import ImportValidationError
 from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepository
 from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
 from stock_sync_web.crm_pipeline import ActivityKind
+from stock_sync_web.request_deals import create_request_deals_router
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -2145,6 +2146,9 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
         return {"event": _serialize_crm_event(event)}
     except Exception as exc:
         _crm_error(exc)
+
+
+app.include_router(create_request_deals_router(get_requests_context))
 
 
 def _crm_pipeline(method, current_user, *args, **kwargs):

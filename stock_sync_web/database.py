@@ -513,6 +513,7 @@ class WebDatabase(Database):
         ("2026-12-02-crm-phone-statuses-v1", "_add_crm_phone_statuses"),
         ("2026-12-03-request-board-v1", "_add_request_board"),
         ("2026-12-03-request-supply-v1", "_add_request_supply"),
+        ("2026-12-03-request-deals-v1", "_add_request_deals"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -538,6 +539,11 @@ class WebDatabase(Database):
     @staticmethod
     def _add_crm_pipeline(conn: sqlite3.Connection) -> None:
         from stock_sync_web.crm_pipeline import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_request_deals(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_deals import migrate
         migrate(conn)
 
     @staticmethod
@@ -644,6 +650,10 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-03-request-deals-v1":
+            return conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_deals'"
+            ).fetchone() is not None
         if version == "2026-12-03-request-supply-v1":
             tables = {"request_supply", "request_messages", "request_attachments", "request_reads", "request_notification_events"}
             return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
