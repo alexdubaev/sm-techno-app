@@ -21,6 +21,15 @@ export type SupplyCard = {
   assignee_name: string | null;
   supply_status: 'pending' | 'claimed' | 'answered';
   unread_count: number;
+  // Поля очереди снабжения для мастер-детали и сортировки.
+  assignee_user_id: number | null;
+  contact_phone: string;
+  stage_name: string;
+  activity_at: string;
+  sent_at?: string;
+  answered_at?: string | null;
+  updated_at?: string;
+  first_unread_message_id?: number | null;
 };
 
 export type ChatFile = { id: number; filename: string; size: number };
@@ -42,8 +51,15 @@ export type Thread = {
   can_claim: boolean;
   can_answer: boolean;
   can_read_mark: boolean;
+  // Сервер отдаёт всегда; необязательны, чтобы не ломать прежние моки Thread.
+  can_release?: boolean;
+  can_reopen?: boolean;
+  can_change_due?: boolean;
   personal_message_count: number | null;
 };
+
+/** Ответ действий снабжения: release, supply/reopen, supply/due. */
+export type SupplyStateResponse = { supply: SupplyState };
 
 export const supplyLabels = {
   pending: 'Ждёт принятия',

@@ -24,6 +24,13 @@ html:has(.crm-layout) {
   --crm-due: #fef3c7c7;
   --crm-selected: #fff1bcd9;
   --crm-nav-background: color-mix(in srgb, var(--brand-dark) 92%, transparent);
+  /* Статусы и сроки заявок (request-status.ts). */
+  --crm-overdue: #fee2e2d9;
+  --crm-overdue-text: #8f1d1d;
+  --crm-today: #a15c07;
+  --crm-progress: #e0e7ffcc;
+  --crm-progress-text: #27357a;
+  --crm-sheet-surface: color-mix(in srgb, white 96%, transparent);
 }
 
 html[data-ui-theme='glassy'] .crm-request-ui {
@@ -34,6 +41,9 @@ html[data-ui-theme='glassy'] .crm-request-ui {
   --crm-edge: var(--glass-edge);
   --crm-shadow: var(--glass-shadow);
   --crm-selected: linear-gradient(115deg, #fff4d7db, #ffe5a3c7);
+  --crm-overdue: linear-gradient(115deg, #ffe4e4d9, #fecacabf);
+  --crm-progress: linear-gradient(115deg, #eef2ffd9, #dfe6ffbf);
+  --crm-sheet-surface: var(--glass-dense);
 }
 
 .crm-request-ui .crm-panel {
@@ -109,7 +119,12 @@ html[data-ui-theme='glassy'] .crm-request-ui {
 }
 
 .crm-request-ui .crm-badge--ready { --badge-bg: var(--crm-ready); color: #125231; }
-.crm-request-ui .crm-badge--due { --badge-bg: var(--crm-due); color: #68460a; }
+.crm-request-ui .crm-badge--due { --badge-bg: var(--crm-due); color: #68460a; border-color: color-mix(in srgb, var(--crm-today) 35%, transparent); }
+.crm-request-ui .crm-badge--overdue { --badge-bg: var(--crm-overdue); color: var(--crm-overdue-text); border-color: #f2a7a7; }
+.crm-request-ui .crm-badge--progress { --badge-bg: var(--crm-progress); color: var(--crm-progress-text); }
+.crm-request-ui .crm-badge--waiting { --badge-bg: var(--crm-due); color: #68460a; }
+.crm-request-ui .crm-badge--neutral { --badge-bg: var(--crm-control); color: var(--text-primary); }
+.crm-request-ui .crm-badge--muted { --badge-bg: var(--crm-inset); color: var(--text-secondary); }
 
 .crm-request-ui .crm-field:not(select) {
   background: var(--crm-control);
@@ -161,4 +176,125 @@ html[data-ui-theme='glassy'] .crm-request-ui .crm-field:not(:disabled) {
 html[data-ui-theme='glassy'] .crm-request-ui .app-action-button:not(.app-action-button--secondary, .app-action-button--danger) {
   --action-background: linear-gradient(160deg, #ffda52e8, #ffc400e8 55%, #f1ae00e8);
   --action-hover: linear-gradient(150deg, #ffe070f0, #ffcc22f0 64%, #f8b500f0);
+}
+
+/* Шторка CRM (components/crm/crm-sheet.tsx). Попап в портале несёт класс .crm-request-ui сам. */
+.crm-request-ui.crm-sheet {
+  --glass-dense: var(--crm-control);
+  gap: 0;
+  border: 1px solid var(--crm-edge);
+  background: var(--crm-sheet-surface);
+  color: var(--text-primary);
+  box-shadow: var(--crm-shadow), 0 -12px 40px #07162e1f;
+  backdrop-filter: blur(22px) saturate(120%);
+}
+
+.crm-request-ui.crm-sheet[data-side='bottom'] {
+  max-height: 92dvh;
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+}
+
+.crm-request-ui.crm-sheet[data-side='bottom'][data-size='full'] {
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+
+.crm-request-ui.crm-sheet[data-side='right'] {
+  width: min(30rem, 100vw);
+  max-width: none;
+  border-right: 0;
+  border-radius: 20px 0 0 20px;
+}
+
+.crm-request-ui.crm-sheet[data-side='right'][data-size='full'] {
+  width: min(44rem, 100vw);
+}
+
+.crm-request-ui .crm-sheet__header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+  border-bottom: 1px solid var(--crm-edge);
+}
+
+.crm-request-ui .crm-sheet__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.crm-request-ui .crm-sheet__grip {
+  display: none;
+}
+
+.crm-request-ui.crm-sheet[data-side='bottom'] .crm-sheet__grip {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  display: block;
+  width: 2.5rem;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--crm-edge);
+  transform: translateX(-50%);
+}
+
+.crm-request-ui .crm-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+}
+
+.crm-request-ui .crm-sheet__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--crm-edge);
+}
+
+/* Плавающая кнопка (components/crm/crm-fab.tsx): только телефон, над нижним доком. */
+.crm-request-ui .crm-fab {
+  position: fixed;
+  right: 1rem;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  z-index: 41;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.25rem;
+  padding: 0 1.25rem 0 1rem;
+  border: 1px solid color-mix(in srgb, var(--brand-yellow-hover) 60%, transparent);
+  border-radius: 999px;
+  background: var(--brand-yellow);
+  color: var(--brand-dark);
+  font-weight: 700;
+  box-shadow: 0 10px 26px #07162e2e;
+}
+
+.crm-request-ui .crm-fab:hover {
+  background: var(--brand-yellow-hover);
+}
+
+.crm-request-ui .crm-fab:focus-visible {
+  outline: 2px solid #966e05;
+  outline-offset: 2px;
+}
+
+html[data-ui-theme='glassy'] .crm-request-ui .crm-fab {
+  background: linear-gradient(160deg, #ffda52f0, #ffc400f0 55%, #f1ae00f0);
+  backdrop-filter: blur(12px) saturate(120%);
+}
+
+@media (width >= 48rem) {
+  .crm-request-ui .crm-fab {
+    display: none;
+  }
 }

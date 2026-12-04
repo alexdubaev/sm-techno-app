@@ -29,8 +29,29 @@ NOTICE = {
     "supply_requested": "новая заявка в снабжении",
     "supplier_message": "новое сообщение снабжения",
     "supply_answered": "готовый ответ снабжения",
+    "supply_claimed": "заявку взяли в работу",
+    "manager_message": "новое сообщение менеджера",
 }
+# Виды, которые получает снабжение (ссылка ведёт на /supply); остальные получает создатель заявки.
+SUPPLY_NOTICES = {"supply_requested", "manager_message"}
 PERSONAL_ROLES = {"admin", "manager", "supplier"}
+_OUTBOX = """CREATE TABLE IF NOT EXISTS {table} (
+        event_id INTEGER NOT NULL REFERENCES {events}(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL, settings_generation TEXT NOT NULL, link_generation TEXT NOT NULL,
+        next_attempt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'uncertain', 'sent', 'skipped', 'failed')),
+        PRIMARY KEY (event_id, user_id)
+    )"""
+_OUTBOX_INDEX = """CREATE INDEX IF NOT EXISTS request_telegram_pending_idx
+       ON request_telegram_outbox(state, next_attempt, event_id)"""
+# message_id допускает NULL: у события «взяли в работу» нет сообщения.
+_EVENTS = """CREATE TABLE {table} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request_id INTEGER NOT NULL REFERENCES customer_requests(id) ON DELETE CASCADE,
+        message_id INTEGER UNIQUE REFERENCES request_messages(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ({kinds})),
+        recipient_user_id INTEGER, created_at TEXT NOT NULL
+    )"""
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS request_telegram_settings (
         company_id TEXT PRIMARY KEY, generation TEXT NOT NULL
@@ -50,15 +71,8 @@ _SCHEMA = (
         bot_key TEXT PRIMARY KEY, holder TEXT NOT NULL, lease_until INTEGER NOT NULL,
         next_update INTEGER, update_at INTEGER
     )""",
-    """CREATE TABLE IF NOT EXISTS request_telegram_outbox (
-        event_id INTEGER NOT NULL REFERENCES request_notification_events(id) ON DELETE CASCADE,
-        user_id INTEGER NOT NULL, settings_generation TEXT NOT NULL, link_generation TEXT NOT NULL,
-        next_attempt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'uncertain', 'sent', 'skipped', 'failed')),
-        PRIMARY KEY (event_id, user_id)
-    )""",
-    """CREATE INDEX IF NOT EXISTS request_telegram_pending_idx
-       ON request_telegram_outbox(state, next_attempt, event_id)""",
+    _OUTBOX.format(table="request_telegram_outbox", events="request_notification_events"),
+    _OUTBOX_INDEX,
 )
 _TABLES = {
     "request_telegram_settings", "request_telegram_nonces", "request_telegram_links",
@@ -74,6 +88,55 @@ def migrate(conn):
 def migration_present(conn):
     rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     return _TABLES <= {row[0] for row in rows}
+
+
+def _table_exists(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (name,)).fetchone() is not None
+
+
+def notice_kinds_present(conn):
+    """Таблица событий принимает все виды NOTICE и события без сообщения."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='request_notification_events'",
+    ).fetchone()
+    if row is None:
+        return False
+    nullable = {column[1]: not column[3] for column in conn.execute("PRAGMA table_info(request_notification_events)")}
+    if not nullable.get("message_id") or any(f"'{kind}'" not in row[0] for kind in NOTICE):
+        return False
+    if not _table_exists(conn, "request_telegram_outbox"):
+        return True
+    targets = {key[2] for key in conn.execute("PRAGMA foreign_key_list(request_telegram_outbox)")}
+    return targets == {"request_notification_events"}
+
+
+def migrate_notice_kinds(conn):
+    """Аддитивно расширяет request_notification_events: новые виды и message_id без NOT NULL.
+
+    SQLite не меняет CHECK на месте, поэтому таблица пересобирается с теми же id.
+    Outbox ссылается на неё каскадом и пересобирается вместе с ней, чтобы DROP старой
+    таблицы не удалил очередь доставки. Внутри транзакции миграций, данные сохраняются.
+    """
+    if notice_kinds_present(conn) or not _table_exists(conn, "request_notification_events"):
+        return
+    kinds = ", ".join(f"'{kind}'" for kind in NOTICE)
+    columns = "id, request_id, message_id, kind, recipient_user_id, created_at"
+    conn.execute(_EVENTS.format(table="request_notification_events_next", kinds=kinds))
+    conn.execute(f"INSERT INTO request_notification_events_next({columns}) SELECT {columns} FROM request_notification_events")
+    outbox = _table_exists(conn, "request_telegram_outbox")
+    if outbox:
+        conn.execute(_OUTBOX.format(table="request_telegram_outbox_next", events="request_notification_events_next"))
+        fields = "event_id, user_id, settings_generation, link_generation, next_attempt, attempts, state"
+        conn.execute(f"INSERT INTO request_telegram_outbox_next({fields}) SELECT {fields} FROM request_telegram_outbox")
+        conn.execute("DROP TABLE request_telegram_outbox")
+    conn.execute("DROP TABLE request_notification_events")
+    # Переименование родителя переписывает REFERENCES в request_telegram_outbox_next.
+    conn.execute("ALTER TABLE request_notification_events_next RENAME TO request_notification_events")
+    if outbox:
+        conn.execute("ALTER TABLE request_telegram_outbox_next RENAME TO request_telegram_outbox")
+        conn.execute(_OUTBOX_INDEX)
+    if not notice_kinds_present(conn):
+        raise RuntimeError("Не удалось расширить таблицу уведомлений заявок.")
 
 
 @dataclass(frozen=True)
@@ -140,14 +203,17 @@ def _link(conn, company_id, user_id, bot_key):
     ).fetchone()
 
 
-def _eligible(conn, company_id, user_id, kind, creator_user_id):
+def _eligible(conn, company_id, user_id, kind, recipient_user_id):
     role = _role(conn, company_id, user_id)
     if kind == "supply_requested":
         return role == "supplier"
-    return user_id == creator_user_id and role in {"admin", "manager"}
+    if kind == "manager_message":
+        return user_id == recipient_user_id and role in {"admin", "supplier"}
+    return user_id == recipient_user_id and role in {"admin", "manager"}
 
 
 def queue_notification(conn, company_id, event_id, kind, creator_user_id, *, registry):
+    # creator_user_id — получатель события: создатель заявки или (для manager_message) исполнитель.
     """Snapshot permitted recipients inside the same transaction as the event."""
     config = load_config()
     if config is None or kind not in NOTICE:
@@ -406,7 +472,8 @@ class TelegramWorker:
             if operation is None:
                 return None
             event = conn.execute(
-                """SELECT n.kind, n.request_id, r.creator_user_id FROM request_notification_events n
+                """SELECT n.kind, n.request_id, r.creator_user_id, n.recipient_user_id, s.assignee_user_id
+                   FROM request_notification_events n
                    JOIN customer_requests r ON r.id = n.request_id
                    JOIN request_supply s ON s.request_id = r.id
                    WHERE n.id = ? AND r.archived_at IS NULL""", (operation["event_id"],),
@@ -417,13 +484,18 @@ class TelegramWorker:
         if event is None or event["kind"] not in NOTICE:
             return None
         user = operation["user_id"]
+        if event["kind"] == "manager_message":
+            # Исполнитель мог снять заявку с себя до доставки.
+            recipient = event["assignee_user_id"] if event["assignee_user_id"] == event["recipient_user_id"] else None
+        else:
+            recipient = event["creator_user_id"]
         with self.registry.db.transaction() as conn:
             conn.execute("BEGIN")
             settings = _settings(conn, company_id)
             link = _link(conn, company_id, user, self.config.bot_key)
             if (settings is not None and settings["generation"] == operation["settings_generation"]
                     and link is not None and link["generation"] == operation["link_generation"]
-                    and _eligible(conn, company_id, user, event["kind"], event["creator_user_id"])):
+                    and _eligible(conn, company_id, user, event["kind"], recipient)):
                 return link["chat_id"]
         return None
 
@@ -431,7 +503,7 @@ class TelegramWorker:
         chat_id = self._recipient(company_id, operation, event)
         state, delay = "skipped", 0
         if chat_id is not None:
-            path = "/supply" if event["kind"] == "supply_requested" else "/requests"
+            path = "/supply" if event["kind"] in SUPPLY_NOTICES else "/requests"
             query = urlencode({"request": event["request_id"], "companyId": company_id})
             summary = f"Заявка №{event['request_id']} · {NOTICE[event['kind']]}"
             try:

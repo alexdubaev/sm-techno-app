@@ -89,11 +89,12 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert api.post(f"{crm}/messages/read", headers=observer, json={"message_id": last_id}).status_code == 403
     assert api.post(f"{crm}/messages/read", headers=creator, json={"message_id": last_id}).status_code == 200
     assert api.get("/api/requests", headers=creator).json()["requests"][0]["unread_count"] == 0
-    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 4
+    # Коллега-менеджер не участвует в заявке: непрочитанных у него нет.
+    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 0
     with service.db.transaction() as conn:
         assert [row["kind"] for row in conn.execute(
             "SELECT kind FROM request_notification_events WHERE request_id = ? ORDER BY id", (request_id,),
-        )] == ["supply_requested", "supplier_message", "supply_answered"]
+        )] == ["supply_requested", "supply_claimed", "supplier_message", "manager_message", "supply_answered"]
     assert api.delete(crm, headers=admin, params={"confirm": True}).status_code == 200
     assert api.get(file_url, headers=creator).status_code == 404
 

@@ -241,6 +241,7 @@ def create_request_board_router(get_requests_context):
         repo: RequestBoard = Depends(board), archived: bool = False,
         stage_id: int | None = Query(default=None, gt=0),
         mine: bool = False, q: str = Query(default="", max_length=200),
+        client_id: int | None = Query(default=None, gt=0),
     ):
         from stock_sync_web.request_supply import add_supply_state
 
@@ -254,18 +255,28 @@ def create_request_board_router(get_requests_context):
             if stage_id is not None:
                 conditions.append("stage_id = ?")
                 params.append(stage_id)
+            if client_id is not None:
+                conditions.append("client_id = ?")
+                params.append(client_id)
             rows = conn.execute(
                 f"SELECT * FROM customer_requests WHERE {' AND '.join(conditions)} ORDER BY updated_at DESC, id DESC",
                 params,
             ).fetchall()
-            supply = add_supply_state(conn, rows, repo.actor_id)
+            supply = add_supply_state(conn, rows, repo.actor_id, repo.role)
             term = q.strip().casefold()
             return {
                 "requests": [
                     {
                         **repo.request_record(row),
+                        # Поля снабжения присутствуют всегда; None/0 — заявка не передана.
                         "due_at": None,
                         "first_unread_message_id": None,
+                        "supply_status": None,
+                        "assignee_name": None,
+                        "answered_at": None,
+                        "answer_unread": False,
+                        "unread_count": 0,
+                        "activity_at": row["updated_at"],
                         **supply.get(row["id"], {}),
                     } for row in rows
                     if not term or any(term in (row[key] or "").casefold()
@@ -362,6 +373,21 @@ def create_request_board_router(get_requests_context):
                     (now, payload.reason, now, request_id),
                 ).fetchone()
                 repo.add_event(conn, request_id, "archived", payload.reason)
+            return {"request": repo.request_record(row)}
+
+    @router.post("/{request_id}/restore")
+    def restore_request(request_id: int, repo: RequestBoard = Depends(board)):
+        repo.require_creator_role()
+        with repo.db.transaction(immediate=True) as conn:
+            row = repo.require_request(conn, request_id, write=True)
+            if row["archived_at"] is None:
+                raise HTTPException(409, "Заявка не в архиве.")
+            row = conn.execute(
+                """UPDATE customer_requests SET archived_at = NULL, archive_reason = NULL, updated_at = ?
+                   WHERE id = ? RETURNING *""",
+                (utc_now(), request_id),
+            ).fetchone()
+            repo.add_event(conn, request_id, "restored")
             return {"request": repo.request_record(row)}
 
     @router.delete("/{request_id}")

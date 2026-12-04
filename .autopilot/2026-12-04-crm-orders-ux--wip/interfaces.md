@@ -99,3 +99,15 @@ export function useRequestData<T>(path: string | null, revision: number, options
 - `next dev`/`build` переписывает `sm-techno-web/AGENTS.md` и `sm-techno-web/next-env.d.ts` — перед коммитом вернуть: `git checkout -- sm-techno-web/AGENTS.md sm-techno-web/next-env.d.ts`. Эти файлы не коммитить.
 - Ручной стенд с синтетическими заявками: `ux-audit.md` §1 и приложение A (скрипт поднимает backend на 18000 и засевает 13 заявок).
 - Коммиты: только свои пути; трейлер `--trailer "Requirements: R0x"`; без co-author.
+
+## Что построили таски
+
+### T01 (фундамент)
+- `GET /api/requests`: параметр `client_id`; в каждой записи всегда `supply_status|null`, `assignee_name`, `answered_at`, `answer_unread`, `unread_count`, `activity_at` (наивная UTC-строка, как `updated_at`; парсить `parseServerDate`).
+- `GET /api/supply`: + `assignee_user_id`, `contact_phone`, `stage_name`, `activity_at`.
+- `POST /api/supply/{id}/release` → `{supply}`; `POST /api/requests/{id}/supply/reopen {body, operation_key}` → `{supply}`; `PATCH /api/requests/{id}/supply/due {due_at|null}` → `{supply}`; `POST /api/requests/{id}/restore` → `{request}`. `{supply}` = SupplyState (`sent_at, due_at, assignee_name, claimed_at, answered_at`). Thread: + `can_release`, `can_reopen`, `can_change_due`. События: `released`, `reopened`, `due_changed` (body = новый срок или ""), `restored`. Уведомления `supply_claimed`, `manager_message`. Миграция `2026-12-04-request-notice-kinds-v1`.
+- `first_unread_message_id` может указывать на сообщение передачи (ссылка снабженца на него опирается); `unread_count` передачу не считает.
+- F1 `request-status.ts`: сигнатуры из B-раздела + `parseServerDate`, `RequestLike`, `SupplyLike`. `RequestStatusChip`, `DueBadge`; модификаторы `crm-badge--overdue|--progress|--waiting|--neutral|--muted`.
+- F3 `use-request-filters.ts`: `useRequestFilters`, `mineStorageKey`, `requestListQuery(filters)`, `matchesPreset(record, preset, now)`. Пресет `waiting` = pending + claimed. `activeCount` считает подборку, поиск и этап (без «Мои/Все»).
+- F4 `useRequestData(path, revision, {poll, keepPrevious})` — `path` полный (`/api/...`).
+- F2 `CrmSheet`, `CrmFab`. Токены `--crm-overdue`, `--crm-today`, `--crm-progress` (+ `-text`), `--crm-sheet-surface`.
