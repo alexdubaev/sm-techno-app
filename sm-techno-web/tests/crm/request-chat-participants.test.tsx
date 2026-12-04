@@ -1,9 +1,10 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { MobileSupplySummary } from '@/components/supply/mobile-request-chat';
 import type { ChatMessage, Thread } from '@/components/supply/supply-api';
 
-test('keeps a participant whose display name matches the assigned supplier', () => {
+test('keeps a participant whose display name matches the assigned supplier', async () => {
   const date = '2026-12-03T08:30:00Z';
   const sharedName = 'Алексей Иванов';
   const messages: ChatMessage[] = [
@@ -18,6 +19,9 @@ test('keeps a participant whose display name matches the assigned supplier', () 
   };
   render(<MobileSupplySummary thread={thread} messages={messages} creatorUserId={1}
     creatorName={sharedName} assigneeUserId={2} loading={false} />);
+  // Блок «Участники» свёрнут по умолчанию (аудит F08): раскрываем и проверяем состав.
+  expect(screen.getByText('Участник переписки')).not.toBeVisible();
+  await userEvent.click(screen.getByText('Участники'));
   expect(screen.getAllByText(sharedName)).toHaveLength(3);
   expect(screen.getByText('Участник переписки')).toBeVisible();
 });

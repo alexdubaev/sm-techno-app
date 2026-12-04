@@ -27,10 +27,16 @@ test('operator hands off without attachments, sends a photo and downloads the an
   await login(page, 'operator', 'operator-e2e-password');
   await expect(page.getByText('E2E Operator', { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await page.goto(`/requests?request=${id}&companyId=${companyId}`);
-  const handoff = page.getByRole('button', { name: 'Отправить в снабжение', exact: true });
-  await handoff.click();
-  await expect(page.getByLabel('Комментарий (необязательно)')).toHaveValue('');
-  await handoff.click();
+  // Одна основная кнопка по состоянию, на телефоне видна без прокрутки.
+  const primary = page.getByRole('group', { name: 'Основное действие' });
+  await expect(primary).toBeInViewport();
+  await primary.getByRole('button', { name: 'Отправить в снабжение', exact: true }).click();
+  const handoffSheet = page.getByRole('dialog', { name: 'Передача в снабжение' });
+  await expect(handoffSheet.getByLabel('Комментарий (необязательно)')).toHaveValue('');
+  await handoffSheet.getByRole('button', { name: 'Отправить в снабжение', exact: true }).click();
+  await expect(handoffSheet).toHaveCount(0);
+  // История карточки обновляется сразу после передачи, а не по опросу раз в 15 с.
+  await expect(page.getByText('Передана в снабжение', { exact: true })).toBeVisible({ timeout: 5_000 });
   if (mobile) await page.getByRole('link', { name: /^Чат/ }).click();
   const picker = mobile ? 'Снять фото' : 'Прикрепить файлы';
   await page.getByLabel(picker, { exact: true }).setInputFiles({
@@ -48,21 +54,26 @@ test('operator hands off without attachments, sends a photo and downloads the an
     await expect(buyer.getByRole('heading', { name: 'Снабжение', exact: true })).toBeVisible();
     await expect(buyer.getByRole('link', { name: 'Заявки', exact: true })).toHaveCount(0);
     await buyer.getByRole('link', { name: new RegExp(title) }).click();
-    await buyer.getByRole('button', { name: 'Взять в работу' }).click();
-    if (mobile) await buyer.getByRole('link', { name: /^Чат/ }).click();
-    await buyer.getByRole('button', { name: mobile ? 'Подготовить итоговый ответ' : 'Подготовить ответ' }).click();
-    await buyer.getByLabel('Прикрепить файлы', { exact: true }).setInputFiles({
+    // Снабженец: липкая «Взять в работу», затем «Отправить ответ» — ответ не прячется за вторичной кнопкой.
+    const buyerPrimary = buyer.getByRole('group', { name: 'Основное действие' });
+    await expect(buyerPrimary).toBeInViewport();
+    await buyerPrimary.getByRole('button', { name: 'Взять в работу' }).click();
+    await expect(buyerPrimary.getByRole('button', { name: 'Отправить ответ' })).toBeVisible();
+    await buyerPrimary.getByRole('button', { name: 'Отправить ответ' }).click();
+    const answerSheet = buyer.getByRole('dialog', { name: 'Ответ менеджеру' });
+    await answerSheet.getByLabel('Прикрепить файлы', { exact: true }).setInputFiles({
       name: 'answer.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n'),
     });
-    await buyer.getByLabel('Итоговый ответ', { exact: true }).fill('Ответ по маркировке');
-    await buyer.getByRole('button', { name: 'Отправить менеджеру' }).click();
-    await expect(buyer.getByText('Ответ по маркировке')).toBeVisible();
+    await answerSheet.getByLabel('Итоговый ответ', { exact: true }).fill('Ответ по маркировке');
+    await answerSheet.getByRole('button', { name: 'Отправить менеджеру' }).click();
+    await expect(answerSheet).toHaveCount(0);
+    await expect(buyer.getByRole('region', { name: 'Ответ снабжения' })).toContainText('Ответ по маркировке');
+    if (!mobile) await expect(buyer.getByRole('heading', { name: 'Переписка с менеджером', exact: true })).toBeVisible();
   } finally {
     await buyerContext.close();
   }
 
-  await page.goto(`/requests?companyId=${companyId}`);
-  await page.getByLabel('Подборка').selectOption('answers');
+  await page.goto(`/requests?preset=answers&companyId=${companyId}`);
   const answer = page.getByRole('link', { name: new RegExp(title) });
   await expect(answer.getByLabel('Непрочитанные · 1', { exact: true })).toBeVisible();
   await answer.click();
@@ -76,13 +87,17 @@ test('operator hands off without attachments, sends a photo and downloads the an
     expect(row).toBeDefined();
     return row!;
   }
+  // Ответ снабжения виден на «Карточке» (текст и файл); на телефоне основная кнопка — «Открыть ответ».
+  await expect(page.getByRole('region', { name: 'Ответ снабжения' })).toContainText('Ответ по маркировке');
   if (mobile) {
-    await expect(page.getByText('Ответ отправлен', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Основное действие' }).getByRole('link', { name: 'Открыть ответ' })).toBeInViewport();
     expect((await answerReadState()).unread_count).toBe(1);
     await page.getByRole('link', { name: 'Файлы', exact: true }).click();
   }
   const downloaded = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Скачать answer.pdf', exact: true }).click();
+  // Телефон — из вкладки «Файлы», десктоп — прямо из блока ответа на карточке.
+  const files = page.getByRole('region', { name: mobile ? 'Файлы заявки' : 'Ответ снабжения' });
+  await files.getByRole('button', { name: 'Скачать answer.pdf', exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe('answer.pdf');
   if (mobile) {
     const { unread_count, first_unread_message_id } = await answerReadState();

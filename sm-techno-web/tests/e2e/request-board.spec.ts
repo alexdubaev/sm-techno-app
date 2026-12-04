@@ -41,9 +41,10 @@ test('manager creates, moves and archives a request from the board', async ({ pa
     await expect(board.getByRole('link', { name: 'Карточка' })).toHaveCSS('color', 'rgb(255, 255, 255)');
     await page.screenshot({ path: testInfo.outputPath('mobile-request.png') });
   }
-  await board.getByRole('button', { name: 'Переместить' }).click();
-  await board.getByLabel('Новый этап').selectOption({ label: stageName });
-  await board.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+  await board.getByRole('button', { name: 'Действия с заявкой' }).click();
+  await page.getByRole('dialog', { name: 'Действия с заявкой' }).getByRole('button', { name: 'Переместить' }).click();
+  await page.getByRole('dialog', { name: 'Переместить заявку' }).getByRole('button', { name: stageName }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(board.getByText('Новые → ' + stageName, { exact: false })).toBeVisible();
   const moved = board.getByRole('link', { name: new RegExp(contactName) });
   if (mobile) {
@@ -68,10 +69,13 @@ test('manager creates, moves and archives a request from the board', async ({ pa
     await expect(moved).toBeVisible();
     await moved.click();
   }
-  await board.getByRole('button', { name: 'В архив', exact: true }).click();
-  await board.getByLabel('Причина архивации').fill('Обращение обработано');
-  await board.getByRole('button', { name: 'Подтвердить', exact: true }).click();
-  await expect(board.getByRole('button', { name: 'Переместить' })).toHaveCount(0);
+  await board.getByRole('button', { name: 'Действия с заявкой' }).click();
+  await page.getByRole('dialog', { name: 'Действия с заявкой' }).getByRole('button', { name: 'В архив', exact: true }).click();
+  const archive = page.getByRole('dialog', { name: 'Архивировать заявку' });
+  await archive.getByLabel('Причина архивации').fill('Обращение обработано');
+  await archive.getByRole('button', { name: 'В архив', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(board.getByText('В архиве', { exact: true }).first()).toBeVisible();
   await board.getByRole('link', { name: 'К доске заявок' }).click();
   if (mobile) {
     await board.getByRole('button', { name: /^Фильтры/ }).click();

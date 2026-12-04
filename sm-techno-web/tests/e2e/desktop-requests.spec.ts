@@ -117,13 +117,23 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByRole('status').filter({ hasText: 'перемещена в этап' })).toContainText(stageName);
   await page.reload();
   await expect(ownLink).toContainText(stageName);
-  await expect(card.getByRole('button', { name: 'Переместить' })).toBeVisible();
+  await board.getByRole('button', { name: 'Действия с заявкой' }).click();
+  const actions = page.getByRole('dialog', { name: 'Действия с заявкой' });
+  await expect(actions.getByRole('button', { name: 'Переместить' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actions).toHaveCount(0);
 
   await expect(foreignLink).toHaveAttribute('draggable', 'false');
   await foreignLink.dragTo(target);
   await foreignLink.click();
   await expect(board.getByRole('heading', { name: foreignTitle, exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Переместить' })).toHaveCount(0);
+  // Чужую заявку менеджер не перемещает: в меню действий нет «Переместить» (или меню нет вовсе).
+  const foreignMenu = board.getByRole('button', { name: 'Действия с заявкой' });
+  if (await foreignMenu.count()) {
+    await foreignMenu.click();
+    await expect(page.getByRole('dialog', { name: 'Действия с заявкой' }).getByRole('button', { name: 'Переместить' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
   const rejected = await request.patch(`/api/requests/${foreign.id}/stage`, {
     headers: operator, data: { stage_id: stage.id },
   });

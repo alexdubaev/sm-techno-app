@@ -248,6 +248,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
       : detail?.data ? <RequestDetail key={requestId} detail={detail.data} stages={columns} companyId={companyId}
         reload={reloadAll} reloadList={reloadList} onDeleted={() => { reloadAll(); router.replace(withCompanyContext(backPath, companyId)); }}
         backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
+        listed={items.find((item) => item.id === detail.data?.request.id)}
         unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} {...slots} />
       : <output>Загрузка заявки…</output>;
 
@@ -333,13 +334,21 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     </>}
     {startScreen}
     {requestId !== null && !archived && columns.length > 0 && <section aria-label="Этапы заявок" className="hidden flex-wrap gap-2 md:flex">
-      {columns.map((target) => <div key={target.id}
-        className={`crm-control min-h-11 px-3 py-2 text-sm font-medium ${dropStage === target.id ? 'crm-drop-active' : canDrop(target) ? 'crm-drop-ready' : ''}`}
-        onDragOver={(event) => overStage(event, target)}
-        onDragLeave={(event) => leaveStage(event, target)}
-        onDrop={(event) => dropOnStage(event, target)}>
-        <span>{target.name}</span> <span className="ml-1 text-[var(--text-secondary)]">{stageCounts.get(target.id) ?? 0}</span>
-      </div>)}
+      {columns.map((target) => {
+        // Таск 03: клик по этапу переносит открытую заявку; перетаскивание из списка работает как раньше.
+        const open = detail?.data?.request;
+        const current = open?.stage_id === target.id;
+        const movable = open !== undefined && !current && !moving && canMove(open);
+        return <button key={target.id} type="button" aria-pressed={current} aria-disabled={!movable || undefined}
+          title={movable ? `Перенести заявку в «${target.name}»` : undefined}
+          className={`crm-control min-h-11 px-3 py-2 text-sm font-medium aria-pressed:border-transparent! aria-pressed:[background:var(--crm-nav-background)]! aria-pressed:text-white ${movable ? '' : 'cursor-default'} ${dropStage === target.id ? 'crm-drop-active' : canDrop(target) ? 'crm-drop-ready' : ''}`}
+          onClick={() => { if (open && movable) void move(open, target); }}
+          onDragOver={(event) => overStage(event, target)}
+          onDragLeave={(event) => leaveStage(event, target)}
+          onDrop={(event) => dropOnStage(event, target)}>
+          <span>{target.name}</span> <span className="ml-1 opacity-75">{stageCounts.get(target.id) ?? 0}</span>
+        </button>;
+      })}
     </section>}
     {requestId !== null && <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(17rem,0.8fr)_minmax(0,2fr)]">
       <aside aria-label="Список заявок" className="hidden min-w-0 gap-2 md:sticky md:top-4 md:grid">

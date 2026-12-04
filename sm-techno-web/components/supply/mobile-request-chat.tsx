@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Image from 'next/image';
 import { Download, FileText, Image as ImageIcon, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { DueBadge } from '@/components/requests/request-status-chip';
+import { dueView } from '@/components/requests/request-status';
 import { fetchSupplyPhoto, supplyDate, supplyPhotoType, type ChatFile, type ChatMessage, type Thread } from './supply-api';
 
 const card = 'crm-panel p-3';
@@ -144,17 +146,15 @@ export function MobileSupplySummary({ thread, messages, creatorUserId, creatorNa
       participants.set(message.actor_user_id, message.actor_name);
     }
   }
+  // Статус снабжения показывает шапка заявки (чип из словаря), здесь — срок, передача и участники.
   return <div className="grid min-w-0 gap-2">
     <div className={`${card} grid gap-2`}>
       <h2 className="font-semibold">Снабжение</h2>
       {thread.supply ? <dl className="grid gap-2 text-sm">
-        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-          <dt className="text-[var(--text-secondary)]">Статус</dt>
-          <dd>{thread.supply.answered_at ? 'Ответ отправлен' : thread.supply.claimed_at ? 'В работе' : 'Ждёт принятия'}</dd>
-        </div>
-        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <dt className="text-[var(--text-secondary)]">Срок ответа</dt>
-          <dd>{thread.supply.due_at ? <time>{supplyDate(thread.supply.due_at)}</time> : 'Не указан'}</dd>
+          <dd>{thread.supply.answered_at ? 'Ответ отправлен'
+            : thread.supply.due_at ? <DueBadge view={dueView(thread.supply.due_at, false)} /> : 'Не указан'}</dd>
         </div>
         {handoff?.body.trim() && <div>
           <dt className="text-[var(--text-secondary)]">Описание передачи</dt>
@@ -162,8 +162,8 @@ export function MobileSupplySummary({ thread, messages, creatorUserId, creatorNa
         </div>}
       </dl> : <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
     </div>
-    {(creatorName || thread.supply) && <div className={`${card} grid gap-2`}>
-      <h2 className="font-semibold">Участники</h2>
+    {(creatorName || thread.supply) && <details className={`${card} grid gap-2`}>
+      <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Участники</summary>
       <dl className="grid gap-2 text-sm">
         {creatorName && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
           <dt className="text-[var(--text-secondary)]">Создатель заявки</dt><dd className="[overflow-wrap:anywhere]">{creatorName}</dd>
@@ -177,6 +177,21 @@ export function MobileSupplySummary({ thread, messages, creatorUserId, creatorNa
         </div>)}
       </dl>
       {loading && <output className="text-xs text-[var(--text-secondary)]">Загружаем историю передачи…</output>}
-    </div>}
+    </details>}
   </div>;
+}
+
+/** Итоговый ответ снабжения: исполнитель, время, текст, файлы; ниже — действия (например, сделка). */
+export function SupplyAnswerCard({ message, companyId, url, download, children }: Omit<AttachmentProps, 'file'> & {
+  message: ChatMessage; children?: ReactNode;
+}) {
+  return <section aria-label="Ответ снабжения" className={`${card} grid min-w-0 gap-2`}>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <h2 className="crm-badge crm-badge--ready w-fit rounded-md px-2 py-1 text-sm font-semibold">Ответ снабжения</h2>
+      <p className="text-xs text-[var(--text-secondary)]">{message.actor_name} · {supplyDate(message.created_at)}</p>
+    </div>
+    {message.body && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{message.body}</p>}
+    {message.files.map((file) => <MobileChatAttachment key={file.id} file={file} companyId={companyId} url={url} download={download} />)}
+    {children}
+  </section>;
 }

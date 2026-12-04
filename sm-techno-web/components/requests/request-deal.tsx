@@ -32,11 +32,33 @@ export function RequestDealDestination({ requestId, scope }: Pick<Props, 'reques
   const back = scope === 'supply' ? '/supply' : '/requests';
   return (
     <section className="crm-request-ui mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
-      <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
-        href={withCompanyContext(`${back}?request=${requestId}`, company.id)}>К заявке</Link>
+      <div className="flex flex-wrap gap-2">
+        <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
+          href={withCompanyContext(`${back}?request=${requestId}`, company.id)}>К заявке</Link>
+        {/* Снабжению карточки клиентов CRM недоступны: ссылка только у менеджера и администратора. */}
+        {scope === 'requests' && <ClientCardLink key={`${company.id}:${requestId}`} companyId={company.id} requestId={requestId}
+          legacy={company.isLegacy === true} />}
+      </div>
       <RequestDeal companyId={company.id} requestId={requestId} scope={scope} destination />
     </section>
   );
+}
+
+/** Ссылка в карточку клиента CRM. Карточку по ?client= открывает только SIRNICE, у СМ ТЕХНО — по ?documents=. */
+function ClientCardLink({ companyId, requestId, legacy }: { companyId: string; requestId: number; legacy: boolean }) {
+  const [clientId, setClientId] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void requestJsonWithInit<{ request: { client_id: number | null } }>(`/api/requests/${requestId}`, {
+      headers: { 'X-Company-Id': companyId }, signal: controller.signal,
+    }, 'Не удалось получить заявку.').then(({ request }) => {
+      if (!controller.signal.aborted) setClientId(request.client_id);
+    }, () => undefined);
+    return () => controller.abort();
+  }, [companyId, requestId]);
+  if (!clientId) return null;
+  return <Link className="app-action-button min-h-11 px-3"
+    href={withCompanyContext(`/crm?${legacy ? 'documents' : 'client'}=${clientId}`, companyId)}>Карточка клиента</Link>;
 }
 
 function DealPanel({ companyId, requestId, scope, clientId, archivedAt, reload, destination = false }: Props) {

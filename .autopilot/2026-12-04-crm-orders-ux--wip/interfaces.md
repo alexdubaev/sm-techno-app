@@ -134,3 +134,10 @@ export function useRequestData<T>(path: string | null, revision: number, options
 - `ClientRequestsPanel({clientId, canCreate})` — до 5 самых срочных заявок клиента, чип статуса и срок, пустое состояние с «Новая заявка».
 - `NewClientRequestLink` → `/requests?client=ID&new=1&from=client`. «Создать и передать» → `/requests?request=ID&handoff=1&…&from=client&client=ID` (или `from=crm`). Ссылка из блока: `/requests?request=ID&from=client&client=ID`.
 - Путь карточки клиента (`clientPath` в `request-board.tsx`): SIRNICE → `/crm?client=ID`; СМ ТЕХНО → `/crm?documents=ID` (у старой компании `client=` не читается, карточка открывается с раскрытым блоком документов).
+
+### T03 (карточка заявки и переписка)
+- `request-detail.tsx`: `requestStep(status, hasDeal): 0|1|2|3`, `managerPrimaryAction(input): {kind:'handoff'|'reply'|'answer'|'deal'; label} | null`, `RequestStepper({current})`; `RequestDetail` принимает `listed?: RequestRecord` (оркестратор передаёт запись из списка).
+- `request-chat.tsx`: `Composer({mode, companyId, url, sent, close?, compact?, fileOnly?, bare?})`, `DuePicker`, `duePresets(now)`, `dueError(value, now)`, `localInputValue`, `operationKey(prefix)` (reopen — префикс `reopen-`), `RequestActionBar({mobile, children})`, `RequestChatBridgeContext {report, reloadDetail}`.
+- `mobile-request-chat.tsx`: `SupplyAnswerCard`. `mobile-request-header.tsx`: проп `actions?`.
+- Подписи: группа «Основное действие»; меню менеджера «Действия с заявкой», снабженца «Действия по заявке»; диалоги «Переместить заявку», «Изменить срок ответа», «Запросить повторно», «Передача в снабжение», «Ответ менеджеру», «Архивировать заявку»; регион «Ответ снабжения»; список «Ход заявки». Ряд этапов над открытой заявкой — кнопки (клик = перенос).
+- Десктоп: основная кнопка в шапке рядом с «⋯»; телефон: липкая панель снизу. «Создать сделку» на телефоне видна дважды (основная кнопка и блок ответа).
