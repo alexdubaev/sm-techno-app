@@ -73,7 +73,7 @@ export function RequestStepper({ current }: { current: number }) {
       return <li key={label} aria-current={active ? 'step' : undefined} data-state={done ? 'done' : active ? 'current' : 'todo'}
         className={`grid min-w-0 justify-items-center gap-1 text-center text-xs font-semibold
           ${index <= current ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
-        <span aria-hidden className={`h-1.5 w-full rounded-full ${index <= current ? 'bg-[var(--brand-yellow,#f5c400)]' : 'bg-[var(--crm-inset,#e5e7eb)]'}`} />
+        <span aria-hidden className={`h-1.5 w-full rounded-full ${index <= current ? 'bg-[var(--brand-yellow)]' : 'bg-[var(--crm-track)]'}`} />
         <span className="flex max-w-full items-center gap-1 truncate">{done && <Check className="size-3.5 shrink-0" aria-hidden />}{label}</span>
       </li>;
     })}

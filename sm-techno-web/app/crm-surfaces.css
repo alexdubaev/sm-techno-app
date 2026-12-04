@@ -31,6 +31,10 @@ html:has(.crm-layout) {
   --crm-progress: #e0e7ffcc;
   --crm-progress-text: #27357a;
   --crm-sheet-surface: color-mix(in srgb, white 96%, transparent);
+  /* Метка просрочки: полоса карточки доски и точка у этапа. */
+  --crm-overdue-mark: #d33c3c;
+  /* Дорожка степпера «Ход заявки» — сплошной цвет, видимый на любой панели. */
+  --crm-track: color-mix(in srgb, var(--brand-dark) 14%, transparent);
 }
 
 html[data-ui-theme='glassy'] .crm-request-ui {
@@ -55,6 +59,11 @@ html[data-ui-theme='glassy'] .crm-request-ui {
 
 .crm-request-ui .crm-panel .crm-panel {
   background: var(--crm-inset);
+}
+
+/* Строки списков (карточка заявки в списке) — общий радиус 12 px, как у кнопок и вкладок. */
+.crm-request-ui .crm-panel.crm-card {
+  border-radius: var(--app-control-radius);
 }
 
 .crm-request-ui.crm-photo-dialog {
@@ -122,7 +131,16 @@ html[data-ui-theme='glassy'] .crm-request-ui {
 .crm-request-ui .crm-badge--due { --badge-bg: var(--crm-due); color: #68460a; border-color: color-mix(in srgb, var(--crm-today) 35%, transparent); }
 .crm-request-ui .crm-badge--overdue { --badge-bg: var(--crm-overdue); color: var(--crm-overdue-text); border-color: #f2a7a7; }
 .crm-request-ui .crm-badge--progress { --badge-bg: var(--crm-progress); color: var(--crm-progress-text); }
-.crm-request-ui .crm-badge--waiting { --badge-bg: var(--crm-due); color: #68460a; }
+/* «Ждёт снабжения» — светлый чип с янтарной точкой, чтобы не совпадать с заливкой «Осталось N ч». */
+.crm-request-ui .crm-badge--waiting { --badge-bg: var(--crm-control); color: #68460a; }
+.crm-request-ui .crm-badge--waiting::before {
+  content: '';
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 999px;
+  background: var(--crm-today);
+}
 .crm-request-ui .crm-badge--neutral { --badge-bg: var(--crm-control); color: var(--text-primary); }
 .crm-request-ui .crm-badge--muted { --badge-bg: var(--crm-inset); color: var(--text-secondary); }
 
@@ -221,11 +239,13 @@ html[data-ui-theme='glassy'] .crm-request-ui .app-action-button:not(.app-action-
   border-bottom: 1px solid var(--crm-edge);
 }
 
-.crm-request-ui .crm-sheet__title {
+/* Селектор усилен: общее правило заголовков диалогов (globals.css) делало заголовок шторки мельче подписей полей. */
+.crm-request-ui.crm-sheet .crm-sheet__title {
   flex: 1 1 auto;
   min-width: 0;
   font-size: 1.0625rem;
   font-weight: 700;
+  line-height: 1.3;
 }
 
 .crm-request-ui .crm-sheet__grip {

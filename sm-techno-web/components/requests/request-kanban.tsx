@@ -53,7 +53,7 @@ export function KanbanRequestCard({ request, href, now, onDragStart, onDragEnd }
       data-request-id={request.id}
       className={`crm-control crm-card relative grid min-w-0 gap-2 overflow-hidden py-3 pl-3.5 pr-2.5 text-sm
         before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r
-        ${due?.tone === 'overdue' ? 'before:bg-[#d33c3c]' : 'before:bg-[var(--brand-yellow)]'}
+        ${due?.tone === 'overdue' ? 'before:bg-[var(--crm-overdue-mark)]' : 'before:bg-[var(--brand-yellow)]'}
         ${onDragStart ? 'cursor-grab active:cursor-grabbing' : ''}`}>
       <span className="flex items-start justify-between gap-2">
         <strong className="min-w-0 text-[15px] leading-snug [overflow-wrap:anywhere]">№{request.id} · {title}</strong>

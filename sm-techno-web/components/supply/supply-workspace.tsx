@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { Phone } from 'lucide-react';
+import { Ellipsis, Phone, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
+import { CrmSheet } from '@/components/crm/crm-sheet';
 import { MobileRequestHeader, mobileRequestTab, requestMessageId, useMobileRequestViewport } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
 import { dueView, supplyStatus } from '@/components/requests/request-status';
@@ -116,10 +117,8 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
     className="crm-request-ui grid w-full min-w-0 content-start gap-4 pb-4">
     <div className={`crm-panel flex-wrap items-center justify-between gap-3 p-3 ${requestId ? 'hidden md:flex' : 'flex'}`}>
       <h1 id="supply-heading" className="text-2xl font-semibold">Снабжение</h1>
-      <button className="app-action-button app-action-button--secondary min-h-11 px-3"
-        type="button" onClick={reload}>Обновить список</button>
+      <SupplySettings onRefresh={reload} />
     </div>
-    {!requestId && <RequestTelegramSettings />}
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}
     <div className={requestId ? 'grid min-w-0 items-start gap-4 md:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]' : 'contents'}>
@@ -133,6 +132,26 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
           currentUserId={user?.id} backPath={backPath} backLabel={backLabel} query={params.toString()} reload={reload} />)}
     </div>
   </section>;
+}
+
+/** Редкие действия снабжения (обновление, Telegram) — в шторке, а не над очередью при каждом входе. */
+function SupplySettings({ onRefresh }: { onRefresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="crm-control grid size-11 shrink-0 place-items-center" aria-label="Настройки снабжения"
+      onClick={() => setOpen(true)}>
+      <Ellipsis size={20} aria-hidden="true" />
+    </button>
+    <CrmSheet open={open} onClose={() => setOpen(false)} title="Настройки снабжения">
+      <div className="grid gap-3">
+        <button type="button" className="app-action-button app-action-button--secondary min-h-11 justify-self-start gap-2 px-3"
+          onClick={() => { onRefresh(); setOpen(false); }}>
+          <RefreshCw size={17} aria-hidden="true" /> Обновить список
+        </button>
+        <RequestTelegramSettings />
+      </div>
+    </CrmSheet>
+  </>;
 }
 
 function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, backPath, backLabel, query, reload }: {
@@ -149,6 +168,8 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
     href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>;
   const title = selected?.title || selected?.client_name || selected?.contact_name;
   const phone = selected?.contact_phone?.trim();
+  // Контакт, совпадающий с клиентом, не повторяем (аудит F21).
+  const contact = selected?.contact_name && selected.contact_name !== selected.client_name ? selected.contact_name : '';
   const due = selected ? dueView(selected.due_at, selected.supply_status === 'answered') : null;
 
   if (unavailable) return <div className="crm-panel p-4">
@@ -161,7 +182,7 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
       backPath={backPath} backLabel={backLabel} tab={tab} query={query} unread={selected?.unread_count} />
     <div className="hidden min-w-0 gap-2 md:grid">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title || `Заявка №${requestId}`}</h2>
+        <h2 className="min-w-0 text-[1.3125rem]! font-bold! leading-tight! [overflow-wrap:anywhere]">{title || `Заявка №${requestId}`}</h2>
         {back}
       </div>
       {selected && <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
@@ -174,15 +195,15 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
         {selected && <dl className="crm-panel grid gap-2 p-3 text-sm sm:grid-cols-2">
           <div className="sm:col-span-2"><dt className="font-semibold">Что нужно</dt><dd className="[overflow-wrap:anywhere]">{selected.title || '—'}</dd></div>
           {selected.client_name && <div><dt className="font-semibold">Клиент</dt><dd className="[overflow-wrap:anywhere]">{selected.client_name}</dd></div>}
-          <div>
+          {(contact || phone) && <div>
             <dt className="font-semibold">Контакт</dt>
             <dd className="grid gap-1 [overflow-wrap:anywhere]">
-              <span>{selected.contact_name}</span>
+              {contact && <span>{contact}</span>}
               {phone && <a className="crm-control inline-flex min-h-11 w-fit items-center gap-2 px-3" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
                 <Phone size={16} aria-hidden="true" /> {phone}
               </a>}
             </dd>
-          </div>
+          </div>}
           {selected.stage_name && <div><dt className="font-semibold">Этап</dt><dd>{selected.stage_name}</dd></div>}
           <div><dt className="font-semibold">Менеджер</dt><dd className="[overflow-wrap:anywhere]">{selected.creator_name}</dd></div>
           {due && <div><dt className="font-semibold">Срок ответа</dt><dd><DueBadge view={due} /></dd></div>}

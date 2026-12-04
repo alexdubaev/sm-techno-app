@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { Search } from 'lucide-react';
+import { MessageCircle, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
 import { dueView, parseServerDate, sortSupplyQueue, supplyStatus } from '@/components/requests/request-status';
+import { requestUi } from '@/components/requests/request-api';
 import { withCompanyContext } from '@/lib/company-context';
 import { supplyDate, type SupplyCard } from './supply-api';
 
@@ -95,11 +96,12 @@ export function SupplyQueue({
         </button>;
       })}
     </div>
-    <label className="crm-control relative flex min-h-11 items-center gap-2 px-3">
-      <Search size={16} aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]" />
+    {/* Поле поиска оформлено как поиск заявок: само поле несёт стиль, иконка внутри. */}
+    <label className="relative block min-w-0">
+      <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
       <input type="search" aria-label="Поиск по очереди" placeholder="Тема, клиент или номер" value={search}
         onChange={(event) => setSearch(event.target.value)}
-        className="min-h-11 w-full min-w-0 bg-transparent text-base outline-none md:text-sm" />
+        className={`${requestUi.field} pl-9 text-base md:text-sm`} />
     </label>
     {notice && <output className="crm-panel block p-3 text-sm font-semibold">{notice}</output>}
     {rows.length === 0 && <div className="crm-panel grid justify-items-start gap-2 p-4 text-sm">
@@ -111,12 +113,14 @@ export function SupplyQueue({
       const answered = card.supply_status === 'answered';
       const wait = card.supply_status === 'pending' ? waitLabel(card.sent_at, now) : '';
       const subject = card.title || card.client_name || card.contact_name;
-      return <li key={card.id} className="crm-card flex items-stretch gap-2 p-0" aria-current={card.id === selectedId ? 'true' : undefined}>
-        <Link href={withCompanyContext(hrefFor(card.id), companyId)} className="grid min-w-0 flex-1 content-start gap-1.5 p-3 text-sm">
+      return <li key={card.id} className="crm-control crm-card flex min-w-0 items-stretch gap-2 p-0" aria-current={card.id === selectedId ? 'true' : undefined}>
+        <Link href={withCompanyContext(hrefFor(card.id), companyId)} className="grid min-w-0 flex-1 content-start gap-1.5 rounded-[inherit] p-3 text-sm">
           <span className="flex min-w-0 items-baseline justify-between gap-2">
             <strong className="min-w-0 [overflow-wrap:anywhere]">№{card.id} · {subject}</strong>
             {card.unread_count > 0 && <span aria-label={`Непрочитанные · ${card.unread_count}`}
-              className="crm-badge crm-badge--due shrink-0 rounded-full px-1.5 text-xs">{card.unread_count}</span>}
+              className="crm-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold">
+              <MessageCircle size={13} aria-hidden="true" /> {card.unread_count}
+            </span>}
           </span>
           <span className="text-[var(--text-secondary)] [overflow-wrap:anywhere]">
             {[card.client_name, card.creator_name, card.stage_name].filter(Boolean).join(' · ')}

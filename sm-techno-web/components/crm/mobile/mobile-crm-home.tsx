@@ -1,55 +1,77 @@
 'use client';
 
-import { ChevronRight, Clock, MessageCircle, MessageSquareCheck, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { AlarmClock, ChevronRight, Clock, MessageCircle, MessageSquareCheck, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
+import { CrmFab } from '@/components/crm/crm-fab';
 import type { RequestRecord } from '@/components/requests/request-board';
+import { dueView, sortByUrgency, urgencyRank } from '@/components/requests/request-status';
 import { readObservedRequest } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 
 type Listing = { requests: RequestRecord[]; can_create: boolean };
-type UpdateEvent = { kind: 'message' | 'answer'; request: RequestRecord; target: number | 'answer' | 'unread' };
-type DeadlineEvent = { kind: 'deadline'; request: RequestRecord; at: Date };
-type AttentionEvent = UpdateEvent | DeadlineEvent;
+type EventKind = 'overdue' | 'answer' | 'message' | 'soon';
+type AttentionEvent = { kind: EventKind; request: RequestRecord; unread: number; label: string };
+type FilterValue = 'all' | 'message' | 'answer' | 'deadline';
 
-const filters = [
+const filters: { value: FilterValue; label: string }[] = [
   { value: 'all', label: 'Все' },
   { value: 'message', label: 'Сообщения' },
   { value: 'answer', label: 'Ответы' },
   { value: 'deadline', label: 'Сроки' },
-] as const;
-const eventIcons = { message: MessageCircle, answer: MessageSquareCheck, deadline: Clock };
-const surface = 'crm-panel';
+];
+const filterOf: Record<EventKind, FilterValue> = { overdue: 'deadline', soon: 'deadline', answer: 'answer', message: 'message' };
+const eventIcons = { overdue: AlarmClock, soon: Clock, message: MessageCircle, answer: MessageSquareCheck };
+const eventBadges: Record<EventKind, string> = {
+  overdue: 'crm-badge--overdue', soon: 'crm-badge--due', answer: 'crm-badge--ready', message: '',
+};
+// Ранг срочности (request-status.ts) → событие строки. Ранг 4 внимания не требует.
+const kindOfRank: Partial<Record<number, EventKind>> = { 0: 'overdue', 1: 'answer', 2: 'message', 3: 'soon' };
 const control = 'app-action-button app-action-button--secondary';
 
-function parseDate(value: string) {
-  const date = new Date(/[zZ]$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`);
-  return Number.isNaN(date.valueOf()) ? null : date;
+function messagesLabel(count: number) {
+  if (count <= 1) return 'Новое сообщение';
+  const tail = count % 100;
+  const last = count % 10;
+  const word = tail >= 11 && tail <= 14 ? 'новых сообщений'
+    : last === 1 ? 'новое сообщение'
+      : last >= 2 && last <= 4 ? 'новых сообщения' : 'новых сообщений';
+  return `${count} ${word}`;
 }
 
-function getEvents(requests: RequestRecord[], companyId: string, userId: number, isObserver: boolean): AttentionEvent[] {
-  const updates: UpdateEvent[] = [];
-  const deadlines: DeadlineEvent[] = [];
-  for (const request of requests) {
-    const unread = isObserver
-      ? (request.personal_message_count ?? 0) - readObservedRequest(companyId, userId, request.id)
-      : request.unread_count ?? 0;
-    if (unread > 0) updates.push({
-      kind: 'message', request,
-      target: isObserver ? 'unread' : request.first_unread_message_id ?? 'unread',
-    });
-    if (request.supply_status === 'answered') {
-      updates.push({ kind: 'answer', request, target: 'answer' });
-    } else if (request.due_at) {
-      const dueAt = parseDate(request.due_at);
-      if (dueAt) deadlines.push({ kind: 'deadline', request, at: dueAt });
-    }
+/** Одна строка на заявку: её самое срочное событие, порядок из sortByUrgency. */
+function getEvents(requests: RequestRecord[], companyId: string, userId: number, isObserver: boolean, now: Date): AttentionEvent[] {
+  const counted = requests.map((request) => ({
+    ...request,
+    unread_count: isObserver
+      ? Math.max(0, (request.personal_message_count ?? 0) - readObservedRequest(companyId, userId, request.id))
+      : request.unread_count ?? 0,
+  }));
+  const events: AttentionEvent[] = [];
+  for (const request of sortByUrgency(counted, now)) {
+    const kind = kindOfRank[urgencyRank(request, now)];
+    if (!kind) continue;
+    const unread = request.unread_count;
+    const due = dueView(request.due_at, request.supply_status === 'answered', now);
+    const label = kind === 'answer' ? 'Ответ готов' : kind === 'message' ? messagesLabel(unread) : due?.label ?? '';
+    events.push({ kind, request, unread, label });
   }
-  deadlines.sort((a, b) => Number(a.at) - Number(b.at));
-  return [...updates, ...deadlines];
+  return events;
+}
+
+function eventHref(event: AttentionEvent, companyId: string, isObserver: boolean) {
+  const { kind, request } = event;
+  const deadline = kind === 'overdue' || kind === 'soon';
+  const params = new URLSearchParams({ request: String(request.id), tab: deadline ? 'card' : 'chat' });
+  if (kind === 'answer') params.set('message', 'answer');
+  if (kind === 'message') {
+    params.set('message', String(isObserver ? 'unread' : request.first_unread_message_id ?? 'unread'));
+  }
+  params.set('from', 'crm');
+  return withCompanyContext(`/requests?${params}`, companyId);
 }
 
 export function MobileCrmHome({ companyId }: { companyId: string }) {
@@ -59,11 +81,13 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
   const [refreshing, setRefreshing] = useState(true);
   const [revision, setRevision] = useState(0);
   const [showFilters, setShowFilters] = useState(false);
-  const [filter, setFilter] = useState<(typeof filters)[number]['value']>('all');
+  const [filter, setFilter] = useState<FilterValue>('all');
+  // Менеджер видит только свои заявки; admin и наблюдатель — все заявки компании.
+  const path = company?.role === 'manager' ? '/api/requests?mine=true' : '/api/requests';
 
   useEffect(() => {
     const controller = new AbortController();
-    void requestJsonWithInit<Listing>('/api/requests', {
+    void requestJsonWithInit<Listing>(path, {
       headers: { 'X-Company-Id': companyId }, signal: controller.signal,
     }, 'Не удалось загрузить события CRM.').then((result) => {
       if (!controller.signal.aborted) setListing(result);
@@ -73,17 +97,10 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
       if (!controller.signal.aborted) setRefreshing(false);
     });
     return () => controller.abort();
-  }, [companyId, revision]);
+  }, [companyId, path, revision]);
 
-  const events = getEvents(listing?.requests ?? [], companyId, user.id, isObserver)
-    .filter((entry) => filter === 'all' || entry.kind === filter);
-  const dateFormat = new Intl.DateTimeFormat('ru-RU', {
-    timeZone: company?.timezone ?? 'Europe/Moscow', dateStyle: 'short',
-  });
-  const timeFormat = new Intl.DateTimeFormat('ru-RU', {
-    timeZone: company?.timezone ?? 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
-  });
-  const today = dateFormat.format(new Date());
+  const events = getEvents(listing?.requests ?? [], companyId, user.id, isObserver, new Date())
+    .filter((entry) => filter === 'all' || filterOf[entry.kind] === filter);
   const createHref = withCompanyContext('/requests?new=1&from=crm', companyId);
   const canCreate = !isObserver && listing?.can_create;
 
@@ -93,17 +110,14 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
     setRevision((value) => value + 1);
   }
 
-  return <div className="crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full max-w-xl flex-col gap-3">
-    <header className={`${surface} grid gap-3 p-3`}>
+  return <div className={`crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full min-w-0 max-w-xl flex-col gap-3 ${canCreate ? 'pb-20' : ''}`}>
+    <section className="crm-panel min-w-0 flex-1 p-3" aria-labelledby="crm-attention-title" aria-busy={refreshing}>
       <div className="flex items-center justify-between gap-2">
-        <h1 className="px-1 text-[1.65rem] font-extrabold leading-tight">CRM</h1>
-        <div className="flex gap-2">
+        <h1 id="crm-attention-title" className="min-w-0 px-1 text-[1.38rem] font-extrabold leading-tight">Требуют внимания</h1>
+        <div className="flex shrink-0 gap-2">
           <button type="button" className={`${control} size-11 !px-0`} aria-label="Обновить события" disabled={refreshing} onClick={refresh}>
             <RefreshCw className="size-5" aria-hidden="true" />
           </button>
-          {canCreate && <Link href={createHref} className="app-action-button size-11 !px-0" aria-label="Новая заявка">
-            <Plus className="size-5" aria-hidden="true" />
-          </Link>}
           <button type="button" className={`${control} size-11 !px-0`} aria-label="Фильтры событий"
             aria-expanded={showFilters} aria-controls="crm-attention-filters"
             onClick={() => setShowFilters((value) => !value)}>
@@ -111,56 +125,43 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
           </button>
         </div>
       </div>
-    </header>
-
-    <section className={`${surface} flex-1 p-3`} aria-labelledby="crm-attention-title" aria-busy={refreshing}>
-      <h2 id="crm-attention-title" className="px-1 text-[1.38rem] font-extrabold leading-tight">Требуют внимания</h2>
       <div id="crm-attention-filters" hidden={!showFilters}>
         <fieldset className="crm-control mt-3 flex flex-wrap gap-1.5 p-2" aria-label="Тип события">
           {filters.map(({ value, label }) => <button key={value} type="button" aria-pressed={filter === value}
-            className={`${filter === value ? 'app-action-button' : control} !px-2.5 !text-xs`}
+            className={`${filter === value ? 'app-action-button' : control} !min-h-11 !px-3 !text-sm`}
             onClick={() => setFilter(value)}>{label}</button>)}
         </fieldset>
       </div>
       {error && <p role="alert" className="mt-3 px-1 text-sm">{error}</p>}
       {!listing && refreshing && <output className="mt-3 block px-1 text-sm">Загрузка событий…</output>}
-      {listing && !events.length && <output className="mt-3 block px-1 text-sm text-[var(--text-secondary)]">
+      {listing && !events.length && <output className="crm-control mt-3 block p-4 text-sm text-[var(--text-secondary)]">
         {filter === 'all' ? 'Нет событий, требующих внимания.' : 'Нет событий этого типа.'}
       </output>}
-      {!!events.length && <ul className="mt-3 grid gap-2">
+      {!!events.length && <ul className="mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
         {events.map((entry) => {
-          const { request, kind } = entry;
+          const { request, kind, unread, label } = entry;
           const Icon = eventIcons[kind];
-          const params = new URLSearchParams({ request: String(request.id), tab: kind === 'deadline' ? 'card' : 'chat' });
-          if (kind !== 'deadline') params.set('message', String(entry.target));
-          params.set('from', 'crm');
-          let label = kind === 'message' ? 'Новое сообщение' : 'Ответ готов';
-          if (kind === 'deadline') {
-            const date = dateFormat.format(entry.at);
-            const time = timeFormat.format(entry.at);
-            label = date === today ? `Ответить до ${time}` : `Ответить до ${date}, ${time}`;
-          }
-          return <li key={`${request.id}:${kind}`}>
-            <Link href={withCompanyContext(`/requests?${params}`, companyId)}
-              className="crm-control flex min-h-[4rem] items-center gap-2.5 p-2.5">
-              <span className={`crm-badge grid size-10 shrink-0 place-items-center rounded-[var(--app-control-radius)] ${kind === 'answer' ? 'crm-badge--ready' : kind === 'deadline' ? 'crm-badge--due' : ''}`}>
+          const subject = request.title || request.client_name || request.contact_name;
+          return <li key={request.id} className="min-w-0">
+            <Link href={eventHref(entry, companyId, isObserver)}
+              className="crm-control flex min-h-[4rem] min-w-0 items-center gap-2.5 p-2.5">
+              <span className={`crm-badge grid size-10 shrink-0 place-items-center rounded-[var(--app-control-radius)] ${eventBadges[kind]}`}>
                 <Icon className="size-5" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm leading-tight font-bold">{label}</span>
+                <span className="block truncate text-sm leading-tight font-bold">{label}</span>
                 <span className="block truncate text-[13px] text-[var(--text-secondary)]">
-                  № {request.id} · {request.title || request.client_name || request.contact_name}
+                  № {request.id}{subject ? ` · ${subject}` : ''}
                 </span>
               </span>
-              {kind === 'message' && <span className="size-2 shrink-0 rounded-full bg-[var(--brand-yellow)]" aria-hidden="true" />}
+              {kind !== 'message' && unread > 0 && <span className="crm-badge shrink-0 rounded-full px-2 text-xs font-bold"
+                aria-label={`Непрочитанных: ${unread}`}>{unread}</span>}
               <ChevronRight className="size-4 shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
             </Link>
           </li>;
         })}
       </ul>}
     </section>
-    {canCreate && <Link href={createHref} className="app-action-button !min-h-12 gap-2 !text-base">
-      <Plus className="size-5" aria-hidden="true" /> Создать заявку
-    </Link>}
+    {canCreate && <CrmFab href={createHref} label="Новая заявка" />}
   </div>;
 }

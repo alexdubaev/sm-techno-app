@@ -116,7 +116,7 @@ export function CreateRequestForm({ prefilled, onCreated, onClose }: {
       setBusy(false);
     }
   }
-  const footer = <div className="grid gap-2 sm:flex sm:flex-wrap sm:justify-end">
+  const footer = <div className="grid w-full gap-2 sm:flex sm:flex-wrap sm:justify-end">
     <button className={`${primary} w-full sm:w-auto`} type="submit" form={formId} disabled={busy || loadingContact}>Создать заявку</button>
     <button className={`${button} w-full sm:w-auto`} type="submit" form={formId} name="handoff" disabled={busy || loadingContact}>Создать и передать в снабжение</button>
     <button className={`${button} w-full sm:w-auto`} type="button" onClick={onClose}>Отмена</button>

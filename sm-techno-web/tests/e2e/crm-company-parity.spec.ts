@@ -42,7 +42,8 @@ async function installCrmFixture(page: Page, user: { id: number }) {
       can_create: true,
       requests: companyId === legacyId ? [
         { ...pending, unread_count: 1, first_unread_message_id: 17 },
-        { ...pending, id: 1038, title: 'Гидронасос', supply_status: 'answered' },
+        { ...pending, id: 1038, title: 'Гидронасос', supply_status: 'answered', answer_unread: true },
+        { ...pending, id: 1037, title: 'Прочитанный ответ', supply_status: 'answered', answer_unread: false },
         { ...pending, id: 1036, title: 'Коронки ковша', due_at: '2026-12-03T13:00:00Z' },
       ] : [],
     } });
@@ -150,10 +151,19 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await expect(attention.getByRole('link', { name: /Новое сообщение.*1042/ }))
     .toHaveAttribute('href', `/requests?request=1042&tab=chat&message=17&from=crm&companyId=${legacyId}`);
   await expect(attention.getByRole('link', { name: /Ответ готов.*1038/ })).toBeVisible();
-  await expect(attention.getByRole('link', { name: /Коронки ковша/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Создать заявку', exact: true }))
-    .toHaveAttribute('href', `/requests?new=1&from=crm&companyId=${legacyId}`);
+  await expect(attention.getByRole('link', { name: /Просрочено.*Коронки ковша/ })).toHaveAttribute('href', /tab=card/);
+  await expect(attention.getByRole('link', { name: /Прочитанный ответ/ })).toHaveCount(0);
+  await expect(attention.getByRole('link')).toHaveCount(3);
+  const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
+  await expect(fab).toHaveAttribute('href', `/requests?new=1&from=crm&companyId=${legacyId}`);
+  await expect(fab).toBeInViewport();
+  const overflow = await attention.getByRole('link').evaluateAll((links) => links.map((link) => {
+    const panel = link.closest('section')!.getBoundingClientRect();
+    return link.getBoundingClientRect().right - panel.right;
+  }));
+  for (const value of overflow) expect(value).toBeLessThanOrEqual(0);
   const sections = page.getByRole('navigation', { name: 'Разделы CRM' });
+  await expect(sections.getByRole('link', { name: 'Заявки', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(sections.getByRole('link', { name: 'Заявки', exact: true }))
     .toHaveAttribute('href', `/requests?companyId=${legacyId}`);
   await expect(sections.getByRole('link', { name: 'Снабжение', exact: true }))

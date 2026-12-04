@@ -75,7 +75,7 @@ export function StageTabs({ stages, selected, counts, overdue, onSelect }: {
           className="crm-control crm-tab flex min-h-11 shrink-0 items-center gap-2 px-3 text-sm font-semibold aria-pressed:border-transparent! aria-pressed:[background:var(--crm-nav-background)]! aria-pressed:text-white">
           {stage.name}
           <span className="tabular-nums opacity-80">{counts.get(stage.id) ?? 0}</span>
-          {late > 0 && <span className="size-2 rounded-full bg-[#d33c3c]" title={`Просрочено: ${late}`}>
+          {late > 0 && <span className="size-2 rounded-full bg-[var(--crm-overdue-mark)]" title={`Просрочено: ${late}`}>
             <span className="sr-only">, просрочено: {late}</span>
           </span>}
         </button>;

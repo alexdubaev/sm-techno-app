@@ -26,7 +26,8 @@ const presetOrder: RequestPreset[] = ['active', 'answers', 'waiting', 'not_sent'
 
 // Выбранный сегмент/чип. `!` нужен: оформление .crm-control (в стекле — градиент) лежит вне слоя utilities.
 const pressed = 'aria-pressed:border-transparent! aria-pressed:[background:var(--crm-nav-background)]! aria-pressed:text-white';
-const chip = `crm-control inline-flex min-h-9 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold ${pressed}`;
+// На телефоне цели касания 44 px, на десктопе строка чипов компактнее.
+const chip = `crm-control inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold ${pressed}`;
 const iconButton = 'crm-control relative grid size-11 shrink-0 place-items-center';
 
 export type RequestsToolbarProps = {
@@ -65,7 +66,7 @@ function PhoneToolbar(props: RequestsToolbarProps) {
     <h1 id="requests-heading" className="sr-only">Заявки</h1>
     <div className="flex min-w-0 items-center gap-1.5">
       {showMine && <MineToggle mine={filters.mine} onChange={(mine) => setFilters({ mine })} compact />}
-      <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} />
+      <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} placeholder="Поиск заявок" />
       <button type="button" className={iconButton} onClick={() => setOpen(true)}
         aria-label={activeCount ? `Фильтры: ${activeCount}` : 'Фильтры'}>
         <SlidersHorizontal size={19} aria-hidden="true" />
@@ -75,7 +76,7 @@ function PhoneToolbar(props: RequestsToolbarProps) {
       <SettingsMenu {...props} />
     </div>
     {chips.length > 0 && <fieldset className="flex min-w-0 flex-wrap gap-1.5" aria-label="Активные фильтры">
-      {chips.map(({ label, clear }) => <button key={label} type="button" className={`${chip} min-h-8`}
+      {chips.map(({ label, clear }) => <button key={label} type="button" className={chip}
         aria-label={`Убрать фильтр «${label}»`} onClick={() => setFilters(clear)}>
         {label} <X size={14} aria-hidden="true" />
       </button>)}
@@ -173,7 +174,9 @@ function PresetChips({ filters, setFilters, presetCounts }: RequestsToolbarProps
 }
 
 /** Поиск при вводе (300 мс) по всем этапам; Enter применяет сразу. */
-function SearchField({ value, onCommit, className = '' }: { value: string; onCommit: (q: string) => void; className?: string }) {
+function SearchField({ value, onCommit, className = '', placeholder = 'Тема, клиент, телефон' }: {
+  value: string; onCommit: (q: string) => void; className?: string; placeholder?: string;
+}) {
   const [draft, setDraft] = useState(value);
   const [synced, setSynced] = useState(value);
   const [committed, setCommitted] = useState<string | null>(null);
@@ -199,7 +202,7 @@ function SearchField({ value, onCommit, className = '' }: { value: string; onCom
     if (draft !== value) commit(draft);
   }}>
     <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
-    <input type="search" aria-label="Поиск заявок" placeholder="Тема, клиент, телефон" enterKeyHint="search"
+    <input type="search" aria-label="Поиск заявок" placeholder={placeholder} enterKeyHint="search"
       className={`${field} pl-9`} value={draft} maxLength={200} onChange={(event) => setDraft(event.target.value)} />
   </form>;
 }

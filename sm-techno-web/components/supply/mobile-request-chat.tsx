@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Image from 'next/image';
-import { Download, FileText, Image as ImageIcon, X } from 'lucide-react';
+import { ChevronDown, Download, FileText, Image as ImageIcon, X } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DueBadge } from '@/components/requests/request-status-chip';
 import { dueView } from '@/components/requests/request-status';
@@ -152,8 +152,9 @@ export function MobileSupplySummary({ thread, messages, creatorUserId, creatorNa
       <h2 className="font-semibold">Снабжение</h2>
       {thread.supply ? <dl className="grid gap-2 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <dt className="text-[var(--text-secondary)]">Срок ответа</dt>
-          <dd>{thread.supply.answered_at ? 'Ответ отправлен'
+          {/* После ответа срок не показывается (словарь): вместо него время ответа. */}
+          <dt className="text-[var(--text-secondary)]">{thread.supply.answered_at ? 'Ответ' : 'Срок ответа'}</dt>
+          <dd>{thread.supply.answered_at ? supplyDate(thread.supply.answered_at)
             : thread.supply.due_at ? <DueBadge view={dueView(thread.supply.due_at, false)} /> : 'Не указан'}</dd>
         </div>
         {handoff?.body.trim() && <div>
@@ -162,8 +163,12 @@ export function MobileSupplySummary({ thread, messages, creatorUserId, creatorNa
         </div>}
       </dl> : <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
     </div>
-    {(creatorName || thread.supply) && <details className={`${card} grid gap-2`}>
-      <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Участники</summary>
+    {(creatorName || thread.supply) && <details className={`${card} group grid gap-2`}>
+      {/* Свёрнутый блок: шеврон показывает, что он раскрывается (иначе выглядит пустой панелью). */}
+      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 font-semibold">
+        Участники
+        <ChevronDown className="size-4 shrink-0 text-[var(--text-secondary)] transition-transform group-open:rotate-180" aria-hidden="true" />
+      </summary>
       <dl className="grid gap-2 text-sm">
         {creatorName && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
           <dt className="text-[var(--text-secondary)]">Создатель заявки</dt><dd className="[overflow-wrap:anywhere]">{creatorName}</dd>
