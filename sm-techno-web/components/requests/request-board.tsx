@@ -160,7 +160,8 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
   })();
   const boardPath = filterQuery ? `/requests?${filterQuery}` : '/requests';
   const requestHref = (id: number) => withCompanyContext(`/requests?request=${id}${filterQuery ? `&${filterQuery}` : ''}`, companyId);
-  const clientPath = fromClient ? `/crm?client=${clientId}` : null;
+  // Карточку клиента по ?client= открывает только SIRNICE; у СМ ТЕХНО карточка открывается по ?documents=.
+  const clientPath = fromClient ? `/crm?${company?.isLegacy === true ? 'documents' : 'client'}=${clientId}` : null;
   const backPath = clientPath ?? (fromCrm ? '/crm' : boardPath);
   const backLabel = clientPath ? 'К карточке клиента' : fromCrm ? 'К ближайшим событиям' : 'К доске заявок';
   const tab = mobileRequestTab(params.get('tab'));
@@ -238,7 +239,6 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
   function startCreate() {
     setCreate(true);
     if (requestId !== null) router.replace(withCompanyContext(boardPath, companyId), { scroll: false });
-    else if (mobile) window.scrollTo({ top: 0 });
   }
 
   // Карточку убираем при ошибке, даже если прежние данные есть: так видна потеря доступа.
@@ -317,10 +317,14 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
       {/* С клиентом форма ждёт его данных, иначе подстановка клиента теряется (?client=ID&new=1). */}
       {canCreate && (clientId ? Boolean(client?.data || client?.error) : showCreate) &&
         <CreateRequestForm key={clientId ?? 'new'} prefilled={client?.data?.clients[0] ?? null}
-          onCreated={(record) => {
+          onCreated={(record, { handoff }) => {
             reloadAll();
             setCreate(false);
-            router.replace(withCompanyContext(clientPath ?? `/requests?request=${record.id}${filterQuery ? `&${filterQuery}` : ''}${fromCrm ? '&from=crm' : ''}`, companyId));
+            // «Создать и передать» открывает заявку с формой передачи (handoff=1 читает карточка), возврат сохраняется.
+            const origin = fromClient ? `&from=client&client=${clientId}` : fromCrm ? '&from=crm' : '';
+            const filters = filterQuery ? `&${filterQuery}` : '';
+            router.replace(withCompanyContext(handoff || !clientPath
+              ? `/requests?request=${record.id}${handoff ? '&handoff=1' : ''}${filters}${origin}` : clientPath, companyId));
           }}
           onClose={() => {
             setCreate(false);

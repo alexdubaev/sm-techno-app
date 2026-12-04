@@ -33,8 +33,9 @@ test('manager creates, moves and archives a request from the board', async ({ pa
   const board = page.getByRole('main');
   await expect(board.getByRole('heading', { name: 'Заявки', exact: true })).toHaveCount(1);
   await board.getByRole('button', { name: 'Новая заявка' }).click();
-  await board.getByLabel('Имя контакта').fill(contactName);
-  await board.getByRole('button', { name: 'Создать заявку' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Новая заявка' });
+  await sheet.getByLabel('Имя контакта').fill(contactName);
+  await sheet.getByRole('button', { name: 'Создать заявку' }).click();
   await expect(board.getByRole('heading', { name: contactName })).toBeVisible();
   if (mobile) {
     await expect(board.getByRole('link', { name: 'Карточка' })).toHaveCSS('color', 'rgb(255, 255, 255)');

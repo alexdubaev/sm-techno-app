@@ -128,3 +128,9 @@ export function useRequestData<T>(path: string | null, revision: number, options
 - `app-shell` мобильная шапка получает `data-collapsed` на `/crm`, `/requests`, `/supply`.
 - Возврат `from=client` → `/crm?client=ID`. В коде карточку по `client=` открывает только SIRNICE; у СМ ТЕХНО — через `documents=`. Таск 04 подтверждает точный путь.
 - Связь тасков 03 и 04: «Создать и передать в снабжение» (04) ведёт на `/requests?request=ID&handoff=1`; деталь (03) при `handoff=1` открывает форму передачи.
+
+### T04 (создание и карточка клиента)
+- `CreateRequestForm({prefilled, onCreated(record, {handoff: boolean}), onClose})` внутри `CrmSheet`; кнопки «Создать заявку» и «Создать и передать в снабжение». `ClientPicker({value, onChange})` — поиск по вводу, Enter ищет.
+- `ClientRequestsPanel({clientId, canCreate})` — до 5 самых срочных заявок клиента, чип статуса и срок, пустое состояние с «Новая заявка».
+- `NewClientRequestLink` → `/requests?client=ID&new=1&from=client`. «Создать и передать» → `/requests?request=ID&handoff=1&…&from=client&client=ID` (или `from=crm`). Ссылка из блока: `/requests?request=ID&from=client&client=ID`.
+- Путь карточки клиента (`clientPath` в `request-board.tsx`): SIRNICE → `/crm?client=ID`; СМ ТЕХНО → `/crm?documents=ID` (у старой компании `client=` не читается, карточка открывается с раскрытым блоком документов).

@@ -64,15 +64,14 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(navigation.getByRole('link', { name: 'Снабжение' })).toHaveCount(0);
 
   await board.getByRole('button', { name: 'Новая заявка' }).click();
-  const form = board.locator('form').filter({ has: page.getByRole('heading', { name: 'Новая заявка' }) });
-  await form.getByLabel('Тема').fill(ownTitle);
+  const form = page.getByRole('dialog', { name: 'Новая заявка' });
+  await form.getByLabel('Что нужно').fill(ownTitle);
   async function chooseClient(name: string) {
     await form.getByLabel('Клиент CRM').fill(name);
-    await form.getByRole('button', { name: 'Найти клиента' }).click();
     await form.getByRole('button', { name: new RegExp(name) }).click();
   }
   await form.getByLabel('Клиент CRM').fill(hiddenClient);
-  await form.getByRole('button', { name: 'Найти клиента' }).click();
+  await form.getByLabel('Клиент CRM').press('Enter');
   await expect(form.getByText('Клиенты не найдены.')).toBeVisible();
   await chooseClient(firstClient);
   await expect(form.getByLabel('Имя контакта')).toHaveValue(firstContact);
