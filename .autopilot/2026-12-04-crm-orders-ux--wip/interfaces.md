@@ -111,3 +111,9 @@ export function useRequestData<T>(path: string | null, revision: number, options
 - F3 `use-request-filters.ts`: `useRequestFilters`, `mineStorageKey`, `requestListQuery(filters)`, `matchesPreset(record, preset, now)`. Пресет `waiting` = pending + claimed. `activeCount` считает подборку, поиск и этап (без «Мои/Все»).
 - F4 `useRequestData(path, revision, {poll, keepPrevious})` — `path` полный (`/api/...`).
 - F2 `CrmSheet`, `CrmFab`. Токены `--crm-overdue`, `--crm-today`, `--crm-progress` (+ `-text`), `--crm-sheet-surface`.
+
+### T05 (очередь снабжения)
+- `SupplyQueue({items, tab, onTab, currentUserId, selectedId, companyId, hrefFor, claimingId, notice, onClaim})`; `QueueTab = 'free'|'mine'|'all'|'answered'`; `queueTab(value)`, `tabOfCard(card, userId)`, `waitLabel(sentAt, now)`.
+- URL `/supply`: `queue=free|mine|all|answered` — вкладка очереди; `tab` по-прежнему за «Карточка/Чат/Файлы». Без `queue` при открытой заявке вкладка выбирается по её статусу.
+- Десктоп: очередь слева (17–22rem), заявка справа; карточка и чат в две колонки только от 2xl. `RequestTelegramSettings` показывается только на списке.
+- Шапка открытой заявки (что нужно, клиент, контакт `tel:`, этап, срок, менеджер, чип) — в `supply-workspace.tsx`; липкая основная кнопка и заголовок чата — таск 03 в `request-chat.tsx`.

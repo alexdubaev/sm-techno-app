@@ -1,23 +1,20 @@
 'use client';
 
 import Link from 'next/link';
+import { Phone } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { MobileRequestHeader, mobileRequestTab, requestMessageId, useMobileRequestViewport } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
+import { dueView, supplyStatus } from '@/components/requests/request-status';
+import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
 import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
 import { ApiRequestError } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import { RequestChat } from './request-chat';
-import { supplyDate, supplyLabels, supplyRequest, type SupplyCard } from './supply-api';
-
-type Status = SupplyCard['supply_status'];
-const queue: { id: Status; label: string }[] = [
-  { id: 'pending', label: 'Новые' },
-  { id: 'claimed', label: 'В работе' },
-  { id: 'answered', label: 'Ответы отправлены' },
-];
+import { supplyRequest, type SupplyCard } from './supply-api';
+import { queueTab, SupplyQueue, tabOfCard, type QueueTab } from './supply-queue';
 
 export function SupplyWorkspace({ requestId }: { requestId?: number }) {
   const { company } = useAuth();
@@ -29,16 +26,22 @@ export function SupplyWorkspace({ requestId }: { requestId?: number }) {
 }
 
 function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: number }) {
-  const { company } = useAuth();
+  const { company, user } = useAuth();
   const params = useSearchParams();
   const fromCrm = company?.role === 'admin' && params.get('from') === 'crm';
-  const backPath = fromCrm ? '/crm' : '/supply';
-  const backLabel = fromCrm ? 'К ближайшим событиям' : 'К списку';
   const [items, setItems] = useState<SupplyCard[]>();
   const [error, setError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [pickedTab, setPickedTab] = useState<QueueTab | null>(() => queueTab(params.get('queue')));
+  const [claimingId, setClaimingId] = useState<number | null>(null);
+  const [notice, setNotice] = useState('');
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const selected = items?.find((item) => item.id === requestId);
+  // Вкладка из ссылки, иначе та, где лежит открытая заявка, иначе «Свободные».
+  const tab = pickedTab ?? (selected ? tabOfCard(selected, user?.id) : 'free');
+  const backPath = fromCrm ? '/crm' : `/supply?queue=${tab}`;
+  const backLabel = fromCrm ? 'К ближайшим событиям' : 'К списку';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -68,7 +71,46 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
     return () => { controller.abort(); window.clearInterval(interval); };
   }, [companyId, revision]);
 
-  const selected = items?.find((item) => item.id === requestId);
+  function selectTab(next: QueueTab) {
+    setPickedTab(next);
+    setNotice('');
+    const url = new URL(window.location.href);
+    url.searchParams.set('queue', next);
+    window.history.replaceState(window.history.state, '', url);
+  }
+
+  async function claim(card: SupplyCard) {
+    setClaimingId(card.id);
+    setNotice('');
+    try {
+      await supplyRequest(companyId, `/api/supply/${card.id}/claim`, { method: 'POST' });
+      setNotice(`Заявка №${card.id} взята в работу. Она во вкладке «Мои».`);
+    } catch (issue) {
+      const fallback = issue instanceof Error ? issue.message : 'Не удалось взять заявку.';
+      if (issue instanceof ApiRequestError && issue.status === 409) {
+        // Список мог устареть: берём свежий и называем, кто взял заявку.
+        try {
+          const fresh = await supplyRequest<{ requests: SupplyCard[] }>(companyId, '/api/supply');
+          setItems(fresh.requests);
+          const who = fresh.requests.find((item) => item.id === card.id)?.assignee_name;
+          setNotice(who ? `Заявку уже взял ${who}` : fallback);
+        } catch {
+          setNotice(fallback);
+        }
+      } else {
+        setNotice(fallback);
+      }
+    } finally {
+      setClaimingId(null);
+      reload();
+    }
+  }
+
+  function hrefFor(id: number) {
+    const next = new URLSearchParams({ request: String(id), queue: tab });
+    if (fromCrm) next.set('from', 'crm');
+    return `/supply?${next}`;
+  }
 
   return <section aria-labelledby={requestId ? undefined : 'supply-heading'} data-mobile-request-detail={requestId ? '' : undefined}
     className="crm-request-ui grid w-full min-w-0 content-start gap-4 pb-4">
@@ -77,36 +119,25 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
       <button className="app-action-button app-action-button--secondary min-h-11 px-3"
         type="button" onClick={reload}>Обновить список</button>
     </div>
-    <div className={requestId ? 'hidden md:block' : 'contents'}><RequestTelegramSettings /></div>
+    {!requestId && <RequestTelegramSettings />}
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
     {!items && !error && <output>Загружаем заявки…</output>}
-    {requestId && (accessDenied ? <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
-      href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>
-      : <SupplyRequestDetail key={requestId} companyId={companyId} requestId={requestId} selected={selected}
-        backPath={backPath} backLabel={backLabel} query={params.toString()} reload={reload} />)}
-    {!requestId && items && <div className="grid min-w-0 items-start gap-4 lg:grid-cols-3">
-      {queue.map(({ id, label }) => {
-        const group = items.filter((item) => item.supply_status === id);
-        return <section key={id} className="crm-panel grid min-w-0 gap-3 p-3">
-          <h2 className="font-semibold">{label} <span className="text-sm font-normal text-[var(--text-secondary)]">· {group.length}</span></h2>
-          {group.length === 0 && <p className="text-sm text-[var(--text-secondary)]">Заявок нет</p>}
-          <ul className="grid gap-2">{group.map((item) => <li key={item.id}>
-            <Link href={withCompanyContext(`/supply?request=${item.id}`, companyId)}
-              className="crm-control grid gap-2 p-3 text-sm">
-              <strong className="[overflow-wrap:anywhere]">№{item.id} · {item.title || item.client_name || item.contact_name}</strong>
-              <span className="text-[var(--text-secondary)] [overflow-wrap:anywhere]">{item.creator_name}{item.assignee_name && ` · ${item.assignee_name}`}</span>
-              {item.due_at && <span className="crm-badge crm-badge--due w-fit rounded-md px-2 py-1">Ответить до <time dateTime={item.due_at}>{supplyDate(item.due_at)}</time></span>}
-              {item.unread_count > 0 && <span className="crm-badge w-fit rounded-md px-2 py-1">Непрочитанные · {item.unread_count}</span>}
-            </Link>
-          </li>)}</ul>
-        </section>;
-      })}
-    </div>}
+    <div className={requestId ? 'grid min-w-0 items-start gap-4 md:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]' : 'contents'}>
+      {items && <div className={requestId ? 'hidden min-w-0 md:block' : 'contents'}>
+        <SupplyQueue items={items} tab={tab} onTab={selectTab} currentUserId={user?.id} selectedId={requestId}
+          companyId={companyId} hrefFor={hrefFor} claimingId={claimingId} notice={notice} onClaim={(card) => void claim(card)} />
+      </div>}
+      {requestId && (accessDenied ? <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
+        href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>
+        : <SupplyRequestDetail key={requestId} companyId={companyId} requestId={requestId} selected={selected}
+          currentUserId={user?.id} backPath={backPath} backLabel={backLabel} query={params.toString()} reload={reload} />)}
+    </div>
   </section>;
 }
 
-function SupplyRequestDetail({ companyId, requestId, selected, backPath, backLabel, query, reload }: {
-  companyId: string; requestId: number; selected?: SupplyCard; backPath: string; backLabel: string; query: string; reload: () => void;
+function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, backPath, backLabel, query, reload }: {
+  companyId: string; requestId: number; selected?: SupplyCard; currentUserId?: number;
+  backPath: string; backLabel: string; query: string; reload: () => void;
 }) {
   const mobile = useMobileRequestViewport();
   const params = new URLSearchParams(query);
@@ -116,6 +147,9 @@ function SupplyRequestDetail({ companyId, requestId, selected, backPath, backLab
   const onAccessLost = useCallback(() => setUnavailable(true), []);
   const back = <Link className="app-action-button app-action-button--secondary min-h-11 px-3"
     href={withCompanyContext(backPath, companyId)}>{backLabel}</Link>;
+  const title = selected?.title || selected?.client_name || selected?.contact_name;
+  const phone = selected?.contact_phone?.trim();
+  const due = selected ? dueView(selected.due_at, selected.supply_status === 'answered') : null;
 
   if (unavailable) return <div className="crm-panel p-4">
     <p role="alert">Заявка недоступна.</p>
@@ -123,19 +157,35 @@ function SupplyRequestDetail({ companyId, requestId, selected, backPath, backLab
   </div>;
   return <article className="crm-panel crm-desktop-panel grid min-w-0 gap-3 md:p-4">
     <MobileRequestHeader companyId={companyId} route="/supply" requestId={requestId}
-      title={selected?.title || selected?.client_name || selected?.contact_name || 'Заявка'}
-      client={selected?.client_name || selected?.contact_name} backPath={backPath} backLabel={backLabel}
-      tab={tab} query={query} unread={selected?.unread_count} />
-    <div className="hidden flex-wrap items-baseline justify-between gap-2 md:flex">
-      <h2 className="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected?.title || selected?.client_name || selected?.contact_name || `Заявка №${requestId}`}</h2>
-      {back}
+      title={title || 'Заявка'} client={selected?.client_name || selected?.contact_name} phone={phone}
+      backPath={backPath} backLabel={backLabel} tab={tab} query={query} unread={selected?.unread_count} />
+    <div className="hidden min-w-0 gap-2 md:grid">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{title || `Заявка №${requestId}`}</h2>
+        {back}
+      </div>
+      {selected && <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
+        <span>Заявка №{requestId}</span>
+        <RequestStatusChip view={supplyStatus(selected, currentUserId)} />
+      </p>}
     </div>
-    {selected && <p className="hidden text-sm md:block text-[var(--text-secondary)]">Заявка №{requestId} · {selected.creator_name} · {supplyLabels[selected.supply_status]}</p>}
-    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+    <div className="grid min-w-0 items-start gap-4 2xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
       <section aria-label="Карточка заявки" className={`min-w-0 gap-3 ${tab === 'card' ? 'grid' : 'hidden md:grid'}`}>
-        {selected && <dl className="crm-panel grid gap-2 p-3 text-sm">
-          <div><dt className="font-semibold">Контакт</dt><dd className="[overflow-wrap:anywhere]">{selected.contact_name}</dd></div>
+        {selected && <dl className="crm-panel grid gap-2 p-3 text-sm sm:grid-cols-2">
+          <div className="sm:col-span-2"><dt className="font-semibold">Что нужно</dt><dd className="[overflow-wrap:anywhere]">{selected.title || '—'}</dd></div>
           {selected.client_name && <div><dt className="font-semibold">Клиент</dt><dd className="[overflow-wrap:anywhere]">{selected.client_name}</dd></div>}
+          <div>
+            <dt className="font-semibold">Контакт</dt>
+            <dd className="grid gap-1 [overflow-wrap:anywhere]">
+              <span>{selected.contact_name}</span>
+              {phone && <a className="crm-control inline-flex min-h-11 w-fit items-center gap-2 px-3" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
+                <Phone size={16} aria-hidden="true" /> {phone}
+              </a>}
+            </dd>
+          </div>
+          {selected.stage_name && <div><dt className="font-semibold">Этап</dt><dd>{selected.stage_name}</dd></div>}
+          <div><dt className="font-semibold">Менеджер</dt><dd className="[overflow-wrap:anywhere]">{selected.creator_name}</dd></div>
+          {due && <div><dt className="font-semibold">Срок ответа</dt><dd><DueBadge view={due} /></dd></div>}
         </dl>}
         {mobile === false && <div ref={setSummaryTarget} />}
         <RequestDeal companyId={companyId} requestId={requestId} scope="supply" />
