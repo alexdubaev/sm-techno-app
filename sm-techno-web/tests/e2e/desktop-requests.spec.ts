@@ -127,13 +127,9 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await foreignLink.dragTo(target);
   await foreignLink.click();
   await expect(board.getByRole('heading', { name: foreignTitle, exact: true })).toBeVisible();
-  // Чужую заявку менеджер не перемещает: в меню действий нет «Переместить» (или меню нет вовсе).
+  // Чужую заявку менеджер не перемещает и не меняет: меню действий у неё нет.
   const foreignMenu = board.getByRole('button', { name: 'Действия с заявкой' });
-  if (await foreignMenu.count()) {
-    await foreignMenu.click();
-    await expect(page.getByRole('dialog', { name: 'Действия с заявкой' }).getByRole('button', { name: 'Переместить' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-  }
+  await expect(foreignMenu).toHaveCount(0);
   const rejected = await request.patch(`/api/requests/${foreign.id}/stage`, {
     headers: operator, data: { stage_id: stage.id },
   });

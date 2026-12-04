@@ -7,8 +7,8 @@ import { createPortal } from 'react-dom';
 import { Camera, MoreHorizontal, Paperclip, Send } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { CrmSheet } from '@/components/crm/crm-sheet';
-import { DueBadge } from '@/components/requests/request-status-chip';
-import { dueView } from '@/components/requests/request-status';
+import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
+import { dueView, managerStatus, supplyStatus } from '@/components/requests/request-status';
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import {
@@ -670,6 +670,12 @@ function RequestConversation({
   </>;
 
   const assigneeUserId = scope === 'supply' && thread?.can_chat ? supplierUserId : undefined;
+  // Подпись статуса — только из словаря request-status.ts (менеджер и снабжение видят свои формулировки).
+  const supplyKey = thread?.supply ? thread.supply.answered_at ? 'answered' : thread.supply.assignee_name ? 'claimed' : 'pending' : null;
+  const statusView = thread?.supply && supplyKey ? scope === 'supply'
+    ? supplyStatus({ supply_status: supplyKey, assignee_name: thread.supply.assignee_name, assignee_user_id: assigneeUserId }, supplierUserId)
+    : managerStatus({ supply_status: supplyKey, assignee_name: thread.supply.assignee_name, answer_unread: false })
+    : null;
   const summary = thread && <>
     <MobileSupplySummary thread={thread} messages={messages} creatorUserId={creatorUserId}
       creatorName={creatorName} assigneeUserId={assigneeUserId} loading={loadingHistory} />
@@ -761,9 +767,9 @@ function RequestConversation({
     {!thread && !error && <output className="text-sm">Загружаем переписку…</output>}
     {thread && !thread.supply && !summaryTarget && <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
     {thread?.supply && !summaryTarget && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[var(--text-secondary)]">
+      {statusView && <RequestStatusChip view={statusView} />}
       <DueBadge view={dueView(thread.supply.due_at, !!thread.supply.answered_at)} />
-      {thread.supply.assignee_name && <span>Исполнитель: {thread.supply.assignee_name}</span>}
-      {thread.supply.answered_at && <span>Ответ отправлен</span>}
+      {thread.supply.answered_at && thread.supply.assignee_name && <span>Исполнитель: {thread.supply.assignee_name}</span>}
     </div>}
     {thread && targetMissing && <output className="text-sm text-[var(--text-secondary)]">Сообщение не найдено.</output>}
     {thread?.supply && !!visibleMessages.length && <div ref={desktopMessages}

@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { CrmFab } from '@/components/crm/crm-fab';
 import type { RequestRecord } from '@/components/requests/request-board';
-import { dueView, sortByUrgency, urgencyRank } from '@/components/requests/request-status';
+import { dueView, managerStatus, sortByUrgency, urgencyRank } from '@/components/requests/request-status';
 import { readObservedRequest } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
@@ -56,7 +56,7 @@ function getEvents(requests: RequestRecord[], companyId: string, userId: number,
     if (!kind) continue;
     const unread = request.unread_count;
     const due = dueView(request.due_at, request.supply_status === 'answered', now);
-    const label = kind === 'answer' ? 'Ответ готов' : kind === 'message' ? messagesLabel(unread) : due?.label ?? '';
+    const label = kind === 'answer' ? managerStatus(request).label : kind === 'message' ? messagesLabel(unread) : due?.label ?? '';
     events.push({ kind, request, unread, label });
   }
   return events;

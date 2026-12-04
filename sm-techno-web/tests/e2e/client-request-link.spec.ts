@@ -56,7 +56,8 @@ test('создание заявки из карточки клиента воз�
   await sheet.getByRole('button', { name: 'Создать заявку', exact: true }).click();
   await expect(page).toHaveURL(onCard);
 
-  if (mobile) await page.getByRole('tab', { name: 'Обзор' }).click();
+  // Возврат открывает карточку сразу на вкладке с блоком «Заявки», без ручного перехода на «Обзор».
+  if (mobile) await expect(page.getByRole('tab', { name: 'Обзор' })).toHaveAttribute('aria-selected', 'true');
   const block = page.getByRole('region', { name: /^Заявки/ });
   const entry = block.getByRole('link', { name: new RegExp(title) });
   await expect(entry).toBeVisible();
@@ -68,4 +69,5 @@ test('создание заявки из карточки клиента воз�
     && url.searchParams.get('from') === 'client' && url.searchParams.get('client') === String(clientId));
   await page.getByRole('link', { name: /К карточке клиента/ }).first().click();
   await expect(page).toHaveURL(onCard);
+  await expect(page.getByRole('region', { name: /^Заявки/ }).getByRole('link', { name: new RegExp(title) })).toBeVisible();
 });

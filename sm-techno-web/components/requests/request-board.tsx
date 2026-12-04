@@ -160,8 +160,11 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
   })();
   const boardPath = filterQuery ? `/requests?${filterQuery}` : '/requests';
   const requestHref = (id: number) => withCompanyContext(`/requests?request=${id}${filterQuery ? `&${filterQuery}` : ''}`, companyId);
-  // Карточку клиента по ?client= открывает только SIRNICE; у СМ ТЕХНО карточка открывается по ?documents=.
-  const clientPath = fromClient ? `/crm?${company?.isLegacy === true ? 'documents' : 'client'}=${clientId}` : null;
+  // Карточку клиента по ?client= открывает только SIRNICE; у СМ ТЕХНО карточка открывается по ?documents=,
+  // а section=overview открывает её на вкладке с блоком «Заявки», а не на «Документах».
+  const clientPath = fromClient
+    ? company?.isLegacy === true ? `/crm?documents=${clientId}&section=overview` : `/crm?client=${clientId}`
+    : null;
   const backPath = clientPath ?? (fromCrm ? '/crm' : boardPath);
   const backLabel = clientPath ? 'К карточке клиента' : fromCrm ? 'К ближайшим событиям' : 'К доске заявок';
   const tab = mobileRequestTab(params.get('tab'));

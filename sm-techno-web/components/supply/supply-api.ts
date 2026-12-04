@@ -61,12 +61,6 @@ export type Thread = {
 /** Ответ действий снабжения: release, supply/reopen, supply/due. */
 export type SupplyStateResponse = { supply: SupplyState };
 
-export const supplyLabels = {
-  pending: 'Ждёт принятия',
-  claimed: 'В работе',
-  answered: 'Ответ отправлен',
-};
-
 export function supplyRequest<T>(companyId: string, url: string, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   headers.set('X-Company-Id', companyId);
