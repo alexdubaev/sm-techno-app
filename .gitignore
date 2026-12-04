@@ -42,3 +42,7 @@ $out
 
 # Task-local Linux verification environment and archived source
 /.autopilot/linux-check-env/
+
+# Autopilot: тяжёлые скриншоты аудита и проверки держим локально
+.autopilot/*/audit/
+.autopilot/*/screens/
