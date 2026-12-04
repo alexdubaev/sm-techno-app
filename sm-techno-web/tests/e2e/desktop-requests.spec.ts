@@ -106,6 +106,9 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByText(handoffText, { exact: true }).last()).toBeInViewport();
   await page.screenshot({ path: info.outputPath('desktop-request.png') });
 
+  // У менеджера по умолчанию «Мои»; заявку коллеги показывает «Все», выбор живёт в URL.
+  await board.getByRole('button', { name: 'Все', exact: true }).click();
+  await expect(page).toHaveURL(/mine=0/);
   const listing = board.getByRole('complementary', { name: 'Список заявок' });
   const ownLink = listing.getByRole('link', { name: new RegExp(ownTitle) });
   const foreignLink = listing.getByRole('link', { name: new RegExp(foreignTitle) });
@@ -155,8 +158,8 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByRole('heading', { name: 'Переписка со снабжением', exact: true })).toBeVisible();
   await board.getByRole('link', { name: 'К доске заявок', exact: true }).click();
   await expect(destination.getByRole('link', { name: new RegExp(ownTitle) })).toBeVisible();
-  await board.getByLabel('Поиск заявок', { exact: true }).fill(ownTitle);
-  await board.getByRole('button', { name: 'Найти', exact: true }).click();
+  await board.getByRole('searchbox', { name: 'Поиск заявок', exact: true }).fill(ownTitle);
+  await expect(page).toHaveURL(/q=/);
   await expect(kanban.getByRole('link', { name: new RegExp(foreignTitle) })).toHaveCount(0);
   await expect(destination.getByLabel('Заявок: 1', { exact: true })).toBeVisible();
 });

@@ -7,6 +7,31 @@ import { RequestBoard } from '@/components/requests/request-board';
 import { SupplyWorkspace } from '@/components/supply/supply-workspace';
 import { server } from '../auth/server';
 
+// Навигация с настоящим URL: фильтры заявок живут в адресе.
+const nav = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const go = (url: string) => {
+    window.history.replaceState(null, '', url);
+    listeners.forEach((listener) => listener());
+  };
+  return { listeners, go };
+});
+vi.mock('next/navigation', async () => {
+  const { useMemo, useSyncExternalStore } = await import('react');
+  const subscribe = (callback: () => void) => {
+    nav.listeners.add(callback);
+    return () => { nav.listeners.delete(callback); };
+  };
+  return {
+    usePathname: () => useSyncExternalStore(subscribe, () => window.location.pathname),
+    useSearchParams: () => {
+      const search = useSyncExternalStore(subscribe, () => window.location.search);
+      return useMemo(() => new URLSearchParams(search), [search]);
+    },
+    useRouter: () => ({ push: nav.go, replace: nav.go }),
+  };
+});
+
 const auth = vi.hoisted(() => ({ role: 'manager' }));
 vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({ companyId: 'company', company: { id: 'company', role: auth.role }, user: { id: 2 } }),
@@ -55,14 +80,14 @@ it('keeps an open request when filtering, then removes the selected card and cha
   const cardTime = detail.querySelector('time')?.textContent;
   expect(cardTime).toBeTruthy();
   expect(screen.getAllByText(cardTime!).filter((element) => element.tagName === 'TIME')).toHaveLength(2);
-  await user.type(screen.getAllByLabelText('Поиск заявок')[0], 'другая заявка');
-  await user.click(screen.getAllByRole('button', { name: 'Найти' })[0]);
+  await user.type(screen.getByRole('searchbox', { name: 'Поиск заявок' }), 'другая заявка{Enter}');
   await waitFor(() => expect(filtered).toBe(true));
   expect(detail).toBeInTheDocument();
   expect(screen.getByText('Чат выбранной заявки')).toBeInTheDocument();
 
   denied = true;
-  await user.click(screen.getByRole('button', { name: 'Обновить' }));
+  await user.click(screen.getByRole('button', { name: 'Настройки заявок' }));
+  await user.click(await screen.findByRole('button', { name: 'Обновить' }));
   expect(await screen.findByText('Доступ к заявке прекращён.')).toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Карточка заявки' })).not.toBeInTheDocument();
   expect(screen.queryByText('Чат выбранной заявки')).not.toBeInTheDocument();

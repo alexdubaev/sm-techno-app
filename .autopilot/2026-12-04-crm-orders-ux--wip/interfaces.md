@@ -117,3 +117,14 @@ export function useRequestData<T>(path: string | null, revision: number, options
 - URL `/supply`: `queue=free|mine|all|answered` — вкладка очереди; `tab` по-прежнему за «Карточка/Чат/Файлы». Без `queue` при открытой заявке вкладка выбирается по её статусу.
 - Десктоп: очередь слева (17–22rem), заявка справа; карточка и чат в две колонки только от 2xl. `RequestTelegramSettings` показывается только на списке.
 - Шапка открытой заявки (что нужно, клиент, контакт `tel:`, этап, срок, менеджер, чип) — в `supply-workspace.tsx`; липкая основная кнопка и заголовок чата — таск 03 в `request-chat.tsx`.
+
+### T02 (стартовый экран заявок)
+- Из `request-board.tsx` экспортируются `RequestRecord` (+ `supply_status|null`, `assignee_name`, `answered_at`, `answer_unread`, `activity_at`, `unread_count`, `last_message_id`), `Stage`, `Client`, `Detail`, `Listing`, `BoardProps`, `RequestSlotProps`. Новые поля API брать отсюда.
+- `request-api.ts`: `requestsApi<T>(path, method, body?, signal?, companyId?)`, `requestErrorMessage(e)`, `requestUi` (строки классов). Импортировать отсюда, не из `request-board.tsx` (иначе цикл).
+- `request-detail.tsx`: `RequestDetail(props + reloadList)` — слот чата получает только `reloadList`, слот сделки и действия карточки — `reloadAll`. После отправки сообщения история в карточке обновится только по опросу (15 с) — таск 03 может перезагружать деталь после отправки.
+- `request-create-sheet.tsx`: `CreateRequestForm`, `ClientPicker` (код перенесён без изменения поведения). `request-list.tsx`: `RequestListItem`, `RequestList`, `RequestsEmpty`, `StageTabs`, `requestsCountLabel`, `isOverdue`. `requests-toolbar.tsx`: `RequestsToolbar`, `StageSettings`, `presetLabels`.
+- `KanbanRequestCard` требует `now: Date`; колонка принимает `overdue: number`.
+- Подписи (для e2e): кнопка настроек aria-label «Настройки заявок»; «Фильтры» / «Фильтры: N»; группы «Чьи заявки», «Вид», «Подборки»; searchbox «Поиск заявок». Селекта «Подборка» больше нет — подборки через URL `preset=` или чипы.
+- `app-shell` мобильная шапка получает `data-collapsed` на `/crm`, `/requests`, `/supply`.
+- Возврат `from=client` → `/crm?client=ID`. В коде карточку по `client=` открывает только SIRNICE; у СМ ТЕХНО — через `documents=`. Таск 04 подтверждает точный путь.
+- Связь тасков 03 и 04: «Создать и передать в снабжение» (04) ведёт на `/requests?request=ID&handoff=1`; деталь (03) при `handoff=1` открывает форму передачи.
