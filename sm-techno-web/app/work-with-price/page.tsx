@@ -876,6 +876,26 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
     );
   }, []);
 
+  const handleAddRequestPick = (item: StockItem) => {
+    const warehouseId = item.rowWarehouseId ?? null;
+    const price = getWarehousePrice(item, warehouseId);
+    addRequestPick({
+      key: pickKey(item.id, warehouseId),
+      source: "price",
+      itemId: item.id,
+      warehouseId,
+      warehouseName: warehouseId === null ? "" : item.rowWarehouseName || "",
+      article: item.sku,
+      name: item.name,
+      brand: item.categoryName || item.groupName || "",
+      qty: 1,
+      priceVat: price > 0 ? price : null,
+      stockQty: warehouseId === null ? null : item.rowQuantity,
+    });
+    setMessage(`Позиция «${item.name}» добавлена в выбранные позиции для заявки.`);
+    setActiveRowMenu(null);
+  };
+
   const handleOpenStockAction = async (item: StockItem, mode: StockActionMode, keepSelectedTarget = false) => {
     if (isBusy || isStockActionBusy) return;
     if (!keepSelectedTarget && !handleSelectItem(item)) return;
@@ -1237,6 +1257,21 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                               <div className="app-table-item-name max-w-full line-clamp-3 [overflow-wrap:anywhere] font-medium" title={item.name || "-"}>
                                 {item.name}
                               </div>
+                              {/* Телефон: меню «…» в конце широкой таблицы закрывается прокруткой, поэтому «В заявку» — отдельной кнопкой. */}
+                              {canPick && (
+                                <button
+                                  type="button"
+                                  data-app-action="secondary"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleAddRequestPick(item);
+                                  }}
+                                  className="mt-1 inline-flex h-7 items-center rounded-[9px] border border-[var(--border-color)] bg-white px-2 text-[10px] font-semibold text-[var(--brand-dark)] transition hover:border-[var(--brand-yellow)] md:hidden"
+                                  aria-label={`В заявку: ${item.name}`}
+                                >
+                                  В заявку
+                                </button>
+                              )}
                             </td>
                             <td className="border-t border-[var(--border-color)] px-3 py-1.5 text-[10px] text-[var(--text-secondary)]">
                               <button
@@ -1368,26 +1403,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                   {canPick && (
                     <ActionMenuButton
                       label="В заявку"
-                      onClick={() => {
-                        const item = activeRowMenuItem;
-                        const warehouseId = item.rowWarehouseId ?? null;
-                        const price = getWarehousePrice(item, warehouseId);
-                        addRequestPick({
-                          key: pickKey(item.id, warehouseId),
-                          source: "price",
-                          itemId: item.id,
-                          warehouseId,
-                          warehouseName: warehouseId === null ? "" : item.rowWarehouseName || "",
-                          article: item.sku,
-                          name: item.name,
-                          brand: item.categoryName || item.groupName || "",
-                          qty: 1,
-                          priceVat: price > 0 ? price : null,
-                          stockQty: warehouseId === null ? null : item.rowQuantity,
-                        });
-                        setMessage(`Позиция «${item.name}» добавлена в выбранные позиции для заявки.`);
-                        setActiveRowMenu(null);
-                      }}
+                      onClick={() => handleAddRequestPick(activeRowMenuItem)}
                     />
                   )}
                   <ActionMenuButton
