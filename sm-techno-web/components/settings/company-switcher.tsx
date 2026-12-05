@@ -4,12 +4,12 @@ import Link from 'next/link';
 import { useAuth } from '@/components/auth-provider';
 import { withCompanyContext } from '@/lib/company-context';
 
-export function CompanySwitcher() {
+export function CompanySwitcher({ className = "" }: { className?: string } = {}) {
   const { company, companies, isAdmin, isObserver, isOwner, selectCompany } = useAuth();
   if (!company) return null;
 
   return (
-    <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2">
+    <div className={`flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2 ${className}`}>
       <label className="grid min-w-0 gap-1 text-sm font-medium text-[var(--text-primary)]">
         Компания
         <select

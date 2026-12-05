@@ -112,3 +112,58 @@ test('operator hands off without attachments, sends a photo and downloads the an
     await expect(page).toHaveURL((url) => url.pathname === '/crm' && url.searchParams.get('companyId') === companyId);
   }
 });
+
+// Regression: a supplier can answer with a price alone from the answer sheet.
+test('supplier sends a price to the manager without an attachment', async ({ browser, page, request }, info) => {
+  test.setTimeout(60_000);
+  const title = `Цена без файла ${info.project.name}`;
+  const session = await request.post('/api/auth/login', {
+    data: { username: 'operator', password: 'operator-e2e-password' },
+  });
+  expect(session.ok()).toBe(true);
+  const managerSession = await session.json();
+  const { token } = managerSession;
+  const headers = { Authorization: `Bearer ${token}`, 'X-Company-Id': companyId };
+  const created = await request.post('/api/requests', {
+    headers,
+    data: { title, contact_name: 'Тестовый контакт', contact_phone: '555-0101', operation_key: `price-${info.project.name}` },
+  });
+  expect(created.ok()).toBe(true);
+  const { request: { id } } = await created.json();
+  const handedOff = await request.post(`/api/requests/${id}/handoff`, {
+    headers, form: { operation_key: `handoff-price-${id}`, body: '' },
+  });
+  expect(handedOff.ok()).toBe(true);
+
+  await login(page, 'supplier', 'supplier-e2e-password');
+  await page.getByRole('link', { name: new RegExp(title) }).click();
+  const primary = page.getByRole('group', { name: 'Основное действие' });
+  await primary.getByRole('button', { name: 'Взять в работу' }).click();
+  await primary.getByRole('button', { name: 'Отправить ответ' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Ответ менеджеру' });
+  await sheet.getByLabel('Итоговый ответ', { exact: true }).fill('100₽');
+  // The isolated dev server overlay can cover this bottom-sheet button on mobile.
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+
+  const sent = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `/api/supply/${id}/answer`
+      && response.request().method() === 'POST');
+  const submit = sheet.getByRole('button', { name: 'Отправить менеджеру' });
+  if (info.project.use.hasTouch) await submit.tap();
+  else await submit.click();
+  const response = await sent;
+  expect(response.ok(), await response.text()).toBe(true);
+  await expect(sheet).toHaveCount(0);
+
+  const manager = await browser.newContext(info.project.use);
+  try {
+    const managerPage = await manager.newPage();
+    await managerPage.addInitScript((session) => {
+      localStorage.setItem('sm-techno-auth-session', JSON.stringify(session));
+    }, managerSession);
+    await managerPage.goto(`/requests?request=${id}&companyId=${companyId}`);
+    await expect(managerPage.getByRole('region', { name: 'Ответ снабжения' })).toContainText('100₽');
+  } finally {
+    await manager.close();
+  }
+});
