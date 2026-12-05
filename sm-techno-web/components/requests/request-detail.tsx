@@ -15,11 +15,13 @@ import {
 } from '@/components/supply/request-chat';
 import { supplyDate } from '@/components/supply/supply-api';
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
-import { withCompanyContext } from '@/lib/company-context';
+import { withCompanyContext, withCompanyNavigation } from '@/lib/company-context';
 import { MobileRequestHeader, mobileRequestPanel, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
 import type { BoardProps, Client, Detail, RequestRecord, Stage } from './request-board';
 import { ClientPicker } from './request-create-sheet';
+import { RequestLinesPanel } from './request-lines';
+import { RequestOffersPanel } from './request-offers';
 import { dueView, managerStatus, parseServerDate, type SupplyKey } from './request-status';
 import { DueBadge, RequestStatusChip } from './request-status-chip';
 
@@ -34,6 +36,8 @@ const labels: Record<string, string> = {
   answered: 'Получен ответ снабжения', deal_created: 'Создана сделка',
   released: 'Снабжение сняло заявку с себя', reopened: 'Запрошен повторный ответ', due_changed: 'Изменён срок ответа',
   restored: 'Возвращена из архива',
+  lines_added: 'Добавлены позиции', line_changed: 'Изменена позиция', line_removed: 'Удалена позиция',
+  offer_created: 'Создано КП', offer_sent: 'КП отмечено отправленным',
 };
 
 const steps = ['Создана', 'Снабжение', 'Ответ', 'Сделка'] as const;
@@ -48,15 +52,26 @@ export function requestStep(status: SupplyKey, hasDeal: boolean): 0 | 1 | 2 | 3 
 export type ManagerActionInput = {
   status: SupplyKey; archived: boolean; canWrite: boolean; canHandoff: boolean; canChat: boolean;
   clientLinked: boolean; hasDeal: boolean; unread: number; answerUnread: boolean;
+  /** Позиции и КП заявки. Не заданы (старый ответ API) — «Создать КП» не предлагается. */
+  lineCount?: number; linesNeedSupply?: number; offerCount?: number;
 };
-export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal'; label: string };
+export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal' | 'offer'; label: string };
 
-/** Единственная основная кнопка: «Отправить в снабжение» / «Ответить снабжению (N)» / «Открыть ответ» / «Создать сделку». */
+/**
+ * Единственная основная кнопка: «Создать КП» / «Отправить в снабжение» / «Ответить снабжению (N)» / «Открыть ответ» / «Создать сделку».
+ * «Создать КП»: после ответа снабжения и до передачи, если все позиции с ценой; для заявки с клиентом и без КП.
+ */
 export function managerPrimaryAction(input: ManagerActionInput): ManagerAction | null {
   if (input.archived) return null;
-  if (input.status === 'none') return input.canHandoff ? { kind: 'handoff', label: 'Отправить в снабжение' } : null;
+  const offer: ManagerAction | null = input.canWrite && input.clientLinked && input.offerCount === 0
+    ? { kind: 'offer', label: 'Создать КП' } : null;
+  if (input.status === 'none') {
+    if (offer && (input.lineCount ?? 0) > 0 && (input.linesNeedSupply ?? 0) === 0) return offer;
+    return input.canHandoff ? { kind: 'handoff', label: 'Отправить в снабжение' } : null;
+  }
   if (input.status === 'answered') {
     if (input.answerUnread) return { kind: 'answer', label: 'Открыть ответ' };
+    if (offer) return offer;
     if (!input.hasDeal && input.canWrite && input.clientLinked) return { kind: 'deal', label: 'Создать сделку' };
     // Сделка уже есть или без клиента невозможна: остаётся ответить на новые сообщения снабжения.
     if (!(input.unread > 0 && input.canChat)) return null;
@@ -107,7 +122,13 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const [unavailable, setUnavailable] = useState(false);
   const onAccessLost = useCallback(() => setUnavailable(true), []);
   const [threadState, setThreadState] = useState<RequestThreadState>();
-  const bridge = useMemo<RequestChatBridge>(() => ({ report: setThreadState, reloadDetail: reload }), [reload]);
+  const lineCount = request.line_count ?? listed?.line_count;
+  const linesNeedSupply = request.lines_need_supply ?? listed?.lines_need_supply;
+  const offerCount = request.offer_count ?? listed?.offer_count;
+  const bridge = useMemo<RequestChatBridge>(() => ({
+    report: setThreadState, reloadDetail: reload,
+    lines: lineCount ? { total: lineCount, needSupply: linesNeedSupply ?? 0 } : undefined,
+  }), [reload, lineCount, linesNeedSupply]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [client, setClient] = useState<Client | null>(null);
   const [due, setDue] = useState<DueChoice>(noDue);
@@ -128,7 +149,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const answerUnread = status === 'answered' && (listed ? Boolean(listed.answer_unread) : unreadCount > 0);
   const action = managerPrimaryAction({
     status, archived, canWrite: request.can_write, canHandoff: thread?.can_handoff ?? false, canChat: thread?.can_chat ?? false,
-    clientLinked: request.client_id !== null, hasDeal, unread: unreadCount, answerUnread,
+    clientLinked: request.client_id !== null, hasDeal, unread: unreadCount, answerUnread, lineCount, linesNeedSupply, offerCount,
   });
   const statusView = managerStatus({
     supply_status: status, assignee_name: thread?.supply?.assignee_name ?? listed?.assignee_name, answer_unread: answerUnread,
@@ -274,7 +295,9 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   // К первому непрочитанному — только когда непрочитанные есть, иначе чат открывается внизу.
   const firstUnread = unreadCount > 0 ? listed?.first_unread_message_id : null;
   const grow = mobile ? 'flex-1 justify-center' : 'justify-center';
-  const primaryButton = action && (action.kind === 'reply' || action.kind === 'answer'
+  const primaryButton = action && (action.kind === 'offer'
+    ? <Link className={`${primary} ${grow}`} href={withCompanyNavigation(`/commercial-offers/new?request=${request.id}`, companyId)}>{action.label}</Link>
+    : action.kind === 'reply' || action.kind === 'answer'
     ? <Link className={`${primary} ${grow}`} replace scroll={false}
       href={chatHref(action.kind === 'answer' ? 'answer' : firstUnread ? String(firstUnread) : undefined)}>{action.label}</Link>
     : <button className={`${primary} ${grow}`} type="button" disabled={busy}
@@ -324,6 +347,10 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
         <div><dt className="font-semibold">Дата заявки</dt><dd><time dateTime={request.created_at}>{supplyDate(request.created_at)}</time></dd></div>
         {request.archive_reason && <div><dt className="font-semibold">Причина архивации</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request.archive_reason}</dd></div>}
       </dl>
+      <RequestLinesPanel requestId={request.id} companyId={companyId} canEdit={request.can_write && !archived}
+        viewerRole={role} refreshKey={request.updated_at} onChanged={reload} />
+      {role !== 'supplier' && <RequestOffersPanel requestId={request.id} companyId={companyId} refreshKey={request.updated_at}
+        onBindClient={menu.client ? () => openSheet('client') : undefined} />}
       {mobile === false && <div ref={setSummaryTarget} />}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {!answer && deal}

@@ -8,6 +8,7 @@ import { useAuth } from '@/components/auth-provider';
 import { CrmSheet } from '@/components/crm/crm-sheet';
 import { MobileRequestHeader, mobileRequestTab, requestMessageId, useMobileRequestViewport } from '@/components/requests/mobile-request-header';
 import { RequestDeal } from '@/components/requests/request-deal';
+import { RequestLinesPanel } from '@/components/requests/request-lines';
 import { dueView, supplyStatus } from '@/components/requests/request-status';
 import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
 import { RequestTelegramSettings } from '@/components/settings/telegram/request-telegram-settings';
@@ -161,6 +162,7 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
   backPath: string; backLabel: string; query: string; reload: () => void;
 }) {
   const mobile = useMobileRequestViewport();
+  const { company } = useAuth();
   const params = new URLSearchParams(query);
   const tab = mobileRequestTab(params.get('tab'));
   const [summaryTarget, setSummaryTarget] = useState<HTMLDivElement | null>(null);
@@ -210,6 +212,8 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
           <div><dt className="font-semibold">Менеджер</dt><dd className="[overflow-wrap:anywhere]">{selected.creator_name}</dd></div>
           {due && <div><dt className="font-semibold">Срок ответа</dt><dd><DueBadge view={due} /></dd></div>}
         </dl>}
+        {/* Снабженец видит только позиции, у которых нужна цена или условия, без продажных цен. */}
+        <RequestLinesPanel requestId={requestId} companyId={companyId} canEdit={false} viewerRole={company?.role} />
         {mobile === false && <div ref={setSummaryTarget} />}
         <RequestDeal companyId={companyId} requestId={requestId} scope="supply" />
       </section>

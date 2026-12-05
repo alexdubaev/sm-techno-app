@@ -18,6 +18,7 @@ import { useUiTheme } from '@/hooks/use-ui-theme';
 
 import { AppShell } from '@/components/app-shell';
 import { useAuth } from '@/components/auth-provider';
+import { RequestPicksButton, useRequestPickActions } from '@/components/requests/request-picks-sheet';
 import { StockValuationEntry } from '@/components/stock/stock-valuation-entry';
 import {
   ResizableTableHeader,
@@ -32,12 +33,11 @@ import {
   fetchSystemSettings,
   fetchWarehouses,
 } from '@/lib/api';
+import { pickKey } from '@/lib/request-picks';
 import {
   clearStockDraftLinesFromStorage,
-  loadCommercialOfferDraftLinesFromStorage,
   loadStockDraftLinesFromStorage,
   loadStockPageStateFromStorage,
-  saveCommercialOfferDraftLinesToStorage,
   saveDraftLinesToStorage,
   saveStockDraftLinesToStorage,
   saveStockPageStateToStorage,
@@ -51,7 +51,6 @@ import {
 } from '@/lib/stock-mobile';
 import type {
   AppMeta,
-  CommercialOfferDraftLine,
   DraftLine,
   StockItem,
   StockSortOrder,
@@ -128,6 +127,7 @@ const CLIENT_PRICE_EXPORT_ERROR =
 
 export function StockPage() {
   const { isAdmin, isObserver } = useAuth();
+  const { canPick: canPickForRequest, add: addRequestPick } = useRequestPickActions();
   const warehouseSelectId = useId();
   const router = useRouter();
   const glassy = useUiTheme() === 'glassy';
@@ -638,6 +638,11 @@ export function StockPage() {
   const selectedQuantityWithinStock =
     selectedQuantityIsValid &&
     selectedQuantityParsed <= selectedAvailableQuantity;
+  // «В заявку»: остаток не ограничивает выбор (панель предупредит), у каталога без складов склад не нужен.
+  const canAddSelectedToRequest =
+    Boolean(selectedItem) &&
+    selectedQuantityIsValid &&
+    (Boolean(selectedWarehouseBalance) || selectedWarehouseOptions.length === 0);
   const canAddSelectedItem =
     Boolean(selectedItem) &&
     Boolean(selectedWarehouseBalance) &&
@@ -806,45 +811,28 @@ export function StockPage() {
     });
   };
 
-  const addSelectedItemToCommercialOfferDraft = () => {
-    if (!selectedItem || !selectedWarehouseBalance || !canAddSelectedItem) {
+  const addSelectedItemToRequestPicks = () => {
+    if (!selectedItem || !canPickForRequest || !canAddSelectedToRequest) {
       return;
     }
 
-    const safeQuantity = clampQuantity(
-      selectedQuantityParsed,
-      selectedWarehouseBalance.quantity,
-    );
-    if (safeQuantity <= 0) {
-      return;
-    }
-
-    const lineId = buildDraftLineKey(
-      selectedItem.id,
-      selectedWarehouseBalance.warehouseId,
-    );
-    const nextLine: CommercialOfferDraftLine = {
-      lineId,
+    const warehouse = selectedWarehouseBalance;
+    addRequestPick({
+      key: pickKey(selectedItem.id, warehouse?.warehouseId ?? null),
+      source: warehouse ? 'stock' : 'catalog',
       itemId: selectedItem.id,
+      warehouseId: warehouse?.warehouseId ?? null,
+      warehouseName: warehouse?.warehouseName ?? '',
       article: selectedItem.sku,
       name: selectedItem.name,
       brand: selectedItem.categoryName || selectedItem.groupName || '',
-      qty: safeQuantity,
-      priceVat: selectedItem.price,
-      deliveryTime: '',
-      note: '',
-      warehouseId: selectedWarehouseBalance.warehouseId,
-      warehouseName: selectedWarehouseBalance.warehouseName,
-    };
-    const savedLines = loadCommercialOfferDraftLinesFromStorage() ?? [];
-    const nextLines = savedLines.some((line) => line.lineId === lineId)
-      ? savedLines.map((line) => (line.lineId === lineId ? nextLine : line))
-      : [...savedLines, nextLine];
-
-    saveCommercialOfferDraftLinesToStorage(nextLines);
+      qty: selectedQuantityParsed,
+      priceVat: warehouse?.price ?? selectedItem.price,
+      stockQty: warehouse ? warehouse.quantity : null,
+    });
     setError(null);
     setCommercialOfferNotice(
-      `Позиция "${selectedItem.name}" добавлена в черновик КП.`,
+      `Позиция "${selectedItem.name}" добавлена в выбранные позиции для заявки.`,
     );
   };
 
@@ -1145,6 +1133,11 @@ export function StockPage() {
           </div>
         </header>
 
+        {!isObserver && (
+          <div className="flex justify-end">
+            <RequestPicksButton />
+          </div>
+        )}
         {!isObserver && <StockValuationEntry />}
 
         <div className="stock-mobile md:hidden">
@@ -1620,18 +1613,18 @@ export function StockPage() {
                       Добавить в счет
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={
-                        !canAddSelectedItem || !selectedWarehouseBalance
-                      }
-                      onClick={addSelectedItemToCommercialOfferDraft}
-                      data-app-action="secondary"
-                      className="app-action-button app-action-button--md mt-1.5 w-full"
-                    >
-                      <DocumentIcon className="h-3.5 w-3.5 stroke-[2]" />
-                      Добавить в КП
-                    </button>
+                    {canPickForRequest && (
+                      <button
+                        type="button"
+                        disabled={!canAddSelectedToRequest}
+                        onClick={addSelectedItemToRequestPicks}
+                        data-app-action="secondary"
+                        className="app-action-button app-action-button--md mt-1.5 w-full"
+                      >
+                        <DocumentIcon className="h-3.5 w-3.5 stroke-[2]" />
+                        В заявку
+                      </button>
+                    )}
 
                     <div className="mt-1.5 grid grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-1.5">
                       <button

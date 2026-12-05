@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 
 import { LEGACY_COMPANY_ID } from "@/lib/company-context";
 import { useAuth } from "@/components/auth-provider";
+import { RequestPicksButton, useRequestPickActions } from "@/components/requests/request-picks-sheet";
+import { pickKey } from "@/lib/request-picks";
 import { AppShell } from "@/components/app-shell";
 import { WarehouseClientPriceToggle } from "@/components/stock/warehouse-client-price-toggle";
 import {
@@ -120,6 +122,7 @@ export default function WorkWithPricePage() {
 }
 
 function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: boolean; isAdmin: boolean }) {
+  const { canPick, add: addRequestPick } = useRequestPickActions();
   const [items, setItems] = useState<StockItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -1012,6 +1015,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
             </p>
           </div>
 
+          {canPick && <RequestPicksButton />}
           <div className="inline-flex min-h-[32px] w-full items-center gap-2 rounded-[12px] border border-[var(--border-color)] bg-white px-2.5 py-1.5 shadow-[0_10px_24px_rgba(7,22,46,0.06)] sm:w-auto sm:min-w-[220px]">
             <span className="h-2 w-2 rounded-full bg-[var(--stock-ok)]" />
             <div className="min-w-0 flex-1 text-[10px] font-semibold text-[var(--text-primary)]">
@@ -1361,6 +1365,31 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                       setActiveRowMenu(null);
                     }}
                   />
+                  {canPick && (
+                    <ActionMenuButton
+                      label="В заявку"
+                      onClick={() => {
+                        const item = activeRowMenuItem;
+                        const warehouseId = item.rowWarehouseId ?? null;
+                        const price = getWarehousePrice(item, warehouseId);
+                        addRequestPick({
+                          key: pickKey(item.id, warehouseId),
+                          source: "price",
+                          itemId: item.id,
+                          warehouseId,
+                          warehouseName: warehouseId === null ? "" : item.rowWarehouseName || "",
+                          article: item.sku,
+                          name: item.name,
+                          brand: item.categoryName || item.groupName || "",
+                          qty: 1,
+                          priceVat: price > 0 ? price : null,
+                          stockQty: warehouseId === null ? null : item.rowQuantity,
+                        });
+                        setMessage(`Позиция «${item.name}» добавлена в выбранные позиции для заявки.`);
+                        setActiveRowMenu(null);
+                      }}
+                    />
+                  )}
                   <ActionMenuButton
                     label="Добавить остаток"
                     onClick={() => void handleOpenStockAction(activeRowMenuItem, "add")}
