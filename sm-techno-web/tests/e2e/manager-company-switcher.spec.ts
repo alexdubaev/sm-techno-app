@@ -36,5 +36,6 @@ test('mobile sales keeps the company controls aligned above the cabinet', async 
   expect(headerBox.y - settingsBox.y - settingsBox.height).toBeGreaterThanOrEqual(11.5);
   await expect(settings).toHaveCSS('padding-left', '12px');
   await expect(settings).toHaveAttribute('href', /^\/settings\/companies/);
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
   await page.screenshot({ path: info.outputPath('mobile-company-switcher.png') });
 });

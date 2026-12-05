@@ -142,6 +142,8 @@ test('supplier sends a price to the manager without an attachment', async ({ bro
   await primary.getByRole('button', { name: 'Отправить ответ' }).click();
   const sheet = page.getByRole('dialog', { name: 'Ответ менеджеру' });
   await sheet.getByLabel('Итоговый ответ', { exact: true }).fill('100₽');
+  // The isolated dev server overlay can cover this bottom-sheet button on mobile.
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
 
   const sent = page.waitForResponse((response) =>
     new URL(response.url()).pathname === `/api/supply/${id}/answer`
