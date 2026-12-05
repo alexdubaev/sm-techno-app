@@ -269,3 +269,113 @@ def test_notice_kinds_migration_keeps_events_and_delivery_queue(tmp_path):
         assert conn.execute("SELECT MAX(id) FROM request_notification_events").fetchone()[0] == 6
         assert conn.execute("SELECT COUNT(*) FROM web_schema_migrations WHERE version = ?",
                             ("2026-12-04-request-notice-kinds-v1",)).fetchone()[0] == 1
+
+
+def test_reopen_checks_the_specific_answer_seen_by_the_manager(auth_api, monkeypatch):
+    api, _, _, people = _team(auth_api, monkeypatch)
+    _, admin = people["admin"]
+    _, creator = people["creator"]
+    _, supplier = people["supplier"]
+    request_id = api.post("/api/requests", headers=creator, json={
+        "contact_name": "Example", "operation_key": "reopen-precondition",
+    }).json()["request"]["id"]
+    crm = f"/api/requests/{request_id}"
+    supply = f"/api/supply/{request_id}"
+    reopen = f"{crm}/supply/reopen"
+
+    assert _send(api, f"{crm}/handoff", creator, "hand").status_code == 200
+    assert api.post(f"{supply}/claim", headers=supplier).status_code == 200
+    first = _send(api, f"{supply}/answer", supplier, "answer-one", body="Первый ответ").json()["message_id"]
+    assert api.post(reopen, headers=admin, json={"body": "Уточните", "operation_key": "admin-reopen"}).status_code == 200
+    second = _send(api, f"{supply}/answer", supplier, "answer-two", body="Второй ответ").json()["message_id"]
+
+    clarification = {"body": "Уточнение менеджера", "operation_key": "manager-reopen", "expected_answer_id": first}
+    stale = api.post(reopen, headers=creator, json=clarification)
+    assert stale.status_code == 409, stale.text
+    latest = api.get(f"{crm}/messages", headers=creator).json()
+    assert latest["can_reopen"] is True
+    assert latest["last_answer_id"] == second
+    assert latest["messages"][-1]["body"] == "Второй ответ"
+
+    # An ordinary chat message with the same key cannot satisfy the guarded reopen.
+    assert _send(api, f"{crm}/messages", creator, clarification["operation_key"], body="Обычный чат").status_code == 200
+    clarification["expected_answer_id"] = second
+    reopened = api.post(reopen, headers=creator, json=clarification)
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["supply"]["answered_at"] is None
+    assert api.get(f"{crm}/messages", headers=creator).json()["last_answer_id"] == second
+
+    third = _send(api, f"{supply}/answer", supplier, "answer-three", body="Третий ответ").json()["message_id"]
+    retried = api.post(reopen, headers=creator, json=clarification)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["supply"]["answered_at"] is not None
+    assert api.post(reopen, headers=creator, json={**clarification, "body": "Дополнение"}).status_code == 409
+    final = api.get(f"{crm}/messages", headers=creator).json()
+    assert final["last_answer_id"] == third
+    assert sum(message["body"] == clarification["body"] for message in final["messages"]) == 1
+
+
+def test_release_rejects_an_assignment_replaced_since_the_card_was_opened(auth_api, monkeypatch):
+    api, _, _, people = _team(auth_api, monkeypatch)
+    _, admin = people["admin"]
+    _, creator = people["creator"]
+    _, supplier = people["supplier"]
+    _, other = people["other"]
+    request_id = api.post("/api/requests", headers=creator, json={
+        "contact_name": "Example", "operation_key": "release-precondition",
+    }).json()["request"]["id"]
+    crm = f"/api/requests/{request_id}"
+    supply = f"/api/supply/{request_id}"
+
+    assert _send(api, f"{crm}/handoff", creator, "hand").status_code == 200
+    assert api.post(f"{supply}/claim", headers=supplier).status_code == 200
+    first_claim = api.get(crm, headers=admin).json()["events"][-1]["id"]
+    previous = api.get(f"{supply}/messages", headers=admin).json()
+    assert api.post(f"{supply}/release", headers=supplier).status_code == 200
+    assert api.post(f"{supply}/claim", headers=other).status_code == 200
+
+    stale = api.post(f"{supply}/release", headers=admin, json={"expected_claim_event_id": first_claim})
+    assert stale.status_code == 409, stale.text
+    assert previous["claim_event_id"] == first_claim
+    latest = api.get(f"{supply}/messages", headers=admin).json()
+    assert latest["supply"]["assignee_name"] == "other"
+    assert latest["claim_event_id"] != first_claim
+    current = {"expected_claim_event_id": latest["claim_event_id"]}
+    assert api.post(f"{supply}/release", headers=supplier, json=current).status_code == 403
+    released = api.post(f"{supply}/release", headers=admin, json=current)
+    assert released.status_code == 200, released.text
+    assert released.json()["supply"]["assignee_name"] is None
+
+    assert api.post(f"{supply}/claim", headers=supplier).status_code == 200
+    stale = api.post(f"{supply}/release", headers=supplier, json={"expected_claim_event_id": first_claim})
+    assert stale.status_code == 409
+    assert api.get(f"{supply}/messages", headers=supplier).json()["supply"]["assignee_name"] == "supplier"
+
+
+def test_queue_reads_one_snapshot_when_a_request_is_deleted(auth_api, monkeypatch):
+    from stock_sync_web import request_supply
+
+    api, service, _, people = _team(auth_api, monkeypatch)
+    _, creator = people["creator"]
+    _, supplier = people["supplier"]
+    request_id = api.post("/api/requests", headers=creator, json={
+        "contact_name": "Example", "operation_key": "queue-snapshot",
+    }).json()["request"]["id"]
+    assert _send(api, f"/api/requests/{request_id}/handoff", creator, "hand").status_code == 200
+    with service.db.transaction() as conn:
+        assert conn.execute("PRAGMA journal_mode = WAL").fetchone()[0] == "wal"
+
+    load_supply_state = request_supply.add_supply_state
+
+    def delete_before_loading_state(conn, rows, actor_id, role):
+        if rows:
+            with service.db.transaction(immediate=True) as concurrent:
+                concurrent.execute("DELETE FROM customer_requests WHERE id = ?", (request_id,))
+        return load_supply_state(conn, rows, actor_id, role)
+
+    monkeypatch.setattr(request_supply, "add_supply_state", delete_before_loading_state)
+    before_delete = api.get("/api/supply", headers=supplier)
+    assert before_delete.status_code == 200, before_delete.text
+    assert [row["id"] for row in before_delete.json()["requests"]] == [request_id]
+    assert before_delete.json()["requests"][0]["supply_status"] == "pending"
+    assert api.get("/api/supply", headers=supplier).json()["requests"] == []

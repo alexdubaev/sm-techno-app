@@ -55,6 +55,8 @@ export type Thread = {
   can_release?: boolean;
   can_reopen?: boolean;
   can_change_due?: boolean;
+  last_answer_id?: number | null;
+  claim_event_id?: number | null;
   personal_message_count: number | null;
 };
 
@@ -65,6 +67,13 @@ export function supplyRequest<T>(companyId: string, url: string, init?: RequestI
   const headers = new Headers(init?.headers);
   headers.set('X-Company-Id', companyId);
   return requestJsonWithInit<T>(url, { ...init, headers }, 'Не удалось получить данные снабжения.', { timeoutMs: 60_000 });
+}
+
+export function lookupRequestOperation(
+  companyId: string, url: string, kind: ChatMessage['kind'], key: string, signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ kind, operation_key: key });
+  return supplyRequest<{ message_id: number | null }>(companyId, `${url}/messages/operation?${query}`, { signal });
 }
 
 export function supplyDate(value: string) {

@@ -110,3 +110,38 @@ def test_request_link_uses_company_client_permissions_and_document_name(auth_api
     assert visible["request"]["client_name"] == "Карточка для документов"
     assert visible["events"][-1]["body"] == "Карточка для документов"
     assert api.get(f'{base}/{created["id"]}', headers=manager).json()["request"]["client_id"] is None
+
+
+def test_competing_stage_moves_check_the_original_stage_atomically(auth_api):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    api = auth_api.client
+    admin = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    auth_api.service.create_user(
+        username="manager", password="synthetic-password", role="user", full_name="Manager",
+    )
+    creator = auth_api.bearer(auth_api.login("manager", "synthetic-password"))
+    initial = api.post("/api/requests", headers=creator, json={
+        "contact_name": "Example", "operation_key": "move-precondition",
+    }).json()["request"]
+    first = api.post("/api/requests/stages", headers=admin, json={"name": "Уточнение"}).json()["stage"]["id"]
+    second = api.post("/api/requests/stages", headers=admin, json={"name": "Завершение"}).json()["stage"]["id"]
+    request_url = f'/api/requests/{initial["id"]}'
+    starts = Barrier(2)
+
+    def move(headers, target):
+        starts.wait(timeout=5)
+        return api.patch(f"{request_url}/stage", headers=headers, json={
+            "stage_id": target, "expected_stage_id": initial["stage_id"],
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        manager_move = pool.submit(move, creator, first)
+        admin_move = pool.submit(move, admin, second)
+        attempts = [manager_move.result(), admin_move.result()]
+    assert sorted(result.status_code for result in attempts) == [200, 409]
+    winner = next(result.json()["request"]["stage_id"] for result in attempts if result.status_code == 200)
+    latest = api.get(request_url, headers=creator).json()
+    assert latest["request"]["stage_id"] == winner
+    assert [event["kind"] for event in latest["events"]] == ["created", "stage_changed"]

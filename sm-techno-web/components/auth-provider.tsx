@@ -22,6 +22,8 @@ import {
   logoutAppUser,
 } from '@/lib/api';
 import { bootstrapAuthSession } from '@/lib/auth-session';
+import { clearPendingRequestCreations } from '@/components/requests/request-create-attempt';
+import { clearRequestDrafts } from '@/components/supply/request-drafts';
 import {
   COMPANY_SWITCH_REQUEST,
   companyHome,
@@ -59,6 +61,19 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+function storedToken(value: string | null) {
+  try {
+    return value ? (JSON.parse(value) as Partial<StoredAuthSession> | null)?.token : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function clearCrmSessionData() {
+  clearRequestDrafts();
+  clearPendingRequestCreations();
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -99,6 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionRevisionRef.current += 1;
     invalidateApiCache();
     clearCurrentUserSessionData();
+    clearCrmSessionData();
     clearAuthSessionFromStorage();
     setActiveCompanyId(null);
     setAccess(null);
@@ -163,6 +179,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       invalidateApiCache();
       const savedSession = loadAuthSessionFromStorage();
 
+      if (!savedSession || storedToken(event.oldValue) !== savedSession.token) clearCrmSessionData();
       if (!savedSession) {
         clearCurrentUserSessionData();
         setActiveCompanyId(null);
@@ -263,6 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         completedCurrentLogin = true;
         sessionRevisionRef.current += 1;
+        clearCrmSessionData();
         saveAuthSessionToStorage(nextSession);
         setSession(nextSession);
         setIsBooting(true);

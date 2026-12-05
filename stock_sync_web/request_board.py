@@ -69,6 +69,7 @@ class StageName(BoardInput):
 
 class StageMove(BoardInput):
     stage_id: int = Field(gt=0)
+    expected_stage_id: int | None = Field(default=None, gt=0)
 
 
 class ArchiveRequest(BoardInput):
@@ -331,6 +332,8 @@ def create_request_board_router(get_requests_context):
         with repo.db.transaction(immediate=True) as conn:
             row = repo.require_request(conn, request_id, write=True)
             _require_active(row)
+            if payload.expected_stage_id is not None and row["stage_id"] != payload.expected_stage_id:
+                raise HTTPException(409, "Этап заявки уже изменился.")
             target = conn.execute("SELECT name FROM request_stages WHERE id = ?", (payload.stage_id,)).fetchone()
             if target is None:
                 raise HTTPException(404, "Этап не найден.")

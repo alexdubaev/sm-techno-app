@@ -3,13 +3,17 @@
 // Создание заявки: шторка снизу на телефоне и боковая панель на десктопе (CrmSheet), список под ней не двигается.
 // Клиент ищется по вводу (задержка 300 мс); Enter в поиске только ищет и не отправляет форму.
 // Для создания достаточно клиента или имени контакта: «Что нужно» необязательно.
-import { type ChangeEvent, type KeyboardEvent, SubmitEvent, useEffect, useId, useRef, useState } from 'react';
+import { type ChangeEvent, type KeyboardEvent, type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { CrmSheet } from '@/components/crm/crm-sheet';
 import { fetchCrmContacts } from '@/lib/api';
 import type { CrmContact } from '@/lib/types';
-import { requestErrorMessage, requestsApi, requestUi } from './request-api';
+import { requestErrorMessage, requestUi } from './request-api';
 import type { Client, RequestRecord } from './request-board';
+import {
+  forgetPendingRequestCreation, getPendingRequestCreation, rememberPendingRequestCreation,
+  requestCreationWasRejected, sendPendingRequestCreation, type PendingRequestCreation,
+} from './request-create-attempt';
 import { useRequestData } from './use-request-data';
 
 const { field, button, primary } = requestUi;
@@ -60,28 +64,45 @@ export function ClientPicker({ value, onChange }: { value: Client | null; onChan
 
 export type CreatedOptions = { handoff: boolean };
 
-export function CreateRequestForm({ prefilled, onCreated, onClose }: {
+type CreateRequestProps = {
   prefilled: Client | null; onCreated: (record: RequestRecord, options: CreatedOptions) => void; onClose: () => void;
+};
+
+export function CreateRequestForm(props: CreateRequestProps) {
+  const { companyId, user } = useAuth();
+  const scope = JSON.stringify([companyId, user?.id, props.prefilled?.id]);
+  return <RequestCreation key={scope} {...props} scope={scope} companyId={companyId ?? undefined} actorId={user?.id} />;
+}
+
+function RequestCreation({ prefilled, onCreated, onClose, scope, companyId, actorId }: CreateRequestProps & {
+  scope: string; companyId?: string; actorId?: number;
 }) {
-  const { user } = useAuth();
   const formId = useId();
-  const [client, setClient] = useState(prefilled);
-  const [contact, setContact] = useState<string>();
-  const [phone, setPhone] = useState<string>();
+  const [pending, setPending] = useState(() => getPendingRequestCreation(scope));
+  const [client, setClient] = useState(pending ? pending.client : prefilled);
+  const [contact, setContact] = useState(pending?.payload.contact_name || undefined);
+  const [phone, setPhone] = useState(pending?.payload.contact_phone);
+  const [title, setTitle] = useState(pending?.payload.title ?? '');
   const [contactLookup, setContactLookup] = useState<{ clientId: number; primary?: CrmContact }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const operationKey = useRef<string>(null);
+  const mounted = useRef(false);
+  const sending = useRef(false);
   const clientId = client?.id;
   const primaryContact = contactLookup?.clientId === clientId ? contactLookup?.primary : undefined;
   const loadingContact = clientId !== undefined && contactLookup?.clientId !== clientId;
   const contactName = contact ?? (primaryContact?.name || client?.contact_person || client?.name || '');
   const contactPhone = phone ?? (primaryContact?.phone || client?.phone || '');
 
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   useEffect(() => {
     if (clientId === undefined) return;
     let active = true;
-    void fetchCrmContacts(clientId, user?.id).then(
+    void fetchCrmContacts(clientId, actorId).then(
       (contacts) => {
         if (active) setContactLookup({ clientId, primary: contacts.find((item) => item.isPrimary) });
       },
@@ -90,57 +111,88 @@ export function CreateRequestForm({ prefilled, onCreated, onClose }: {
       },
     );
     return () => { active = false; };
-  }, [clientId, user?.id]);
+  }, [clientId, actorId]);
 
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || loadingContact) return;
-    const rawTitle = new FormData(event.currentTarget).get('title');
+    if (sending.current || pending || loadingContact) return;
     const submitter = (event.nativeEvent as { submitter?: HTMLElement | null }).submitter;
     const handoff = submitter instanceof HTMLButtonElement && submitter.name === 'handoff';
-    operationKey.current ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    setBusy(true);
-    setError('');
-    try {
-      const result = await requestsApi<{ request: RequestRecord }>('', 'POST', {
+    const attempt = getPendingRequestCreation(scope) ?? rememberPendingRequestCreation(scope, {
+      client,
+      handoff,
+      payload: {
         client_id: client?.id ?? null,
         contact_name: contact ?? (primaryContact?.name || ''),
         contact_phone: phone ?? (primaryContact?.phone || undefined),
-        title: typeof rawTitle === 'string' ? rawTitle.trim() : '',
-        operation_key: operationKey.current,
-      });
-      onCreated(result.request, { handoff });
+        title: title.trim(),
+        operation_key: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      },
+    });
+    void send(attempt);
+  }
+
+  async function send(attempt: PendingRequestCreation) {
+    if (sending.current || getPendingRequestCreation(scope) !== attempt) return;
+    sending.current = true;
+    setPending(attempt);
+    setBusy(true);
+    setError('');
+    try {
+      const request = await sendPendingRequestCreation(attempt, companyId);
+      if (mounted.current && forgetPendingRequestCreation(scope, attempt)) {
+        setPending(undefined);
+        onCreated(request, { handoff: attempt.handoff });
+      }
     } catch (error) {
-      setError(requestErrorMessage(error));
+      if (mounted.current && getPendingRequestCreation(scope) === attempt) {
+        setError(requestErrorMessage(error));
+        if (requestCreationWasRejected(error)) {
+          forgetPendingRequestCreation(scope, attempt);
+          setPending(undefined);
+        }
+      }
     } finally {
-      setBusy(false);
+      sending.current = false;
+      if (mounted.current) setBusy(false);
     }
   }
+  function close() {
+    if (!sending.current) onClose();
+  }
+
   const footer = <div className="grid w-full gap-2 sm:flex sm:flex-wrap sm:justify-end">
-    <button className={`${primary} w-full sm:w-auto`} type="submit" form={formId} disabled={busy || loadingContact}>Создать заявку</button>
-    <button className={`${button} w-full sm:w-auto`} type="submit" form={formId} name="handoff" disabled={busy || loadingContact}>Создать и передать в снабжение</button>
-    <button className={`${button} w-full sm:w-auto`} type="button" onClick={onClose}>Отмена</button>
+    {pending ? <button className={`${primary} w-full sm:w-auto`} type="button" disabled={busy} onClick={() => void send(pending)}>
+      {busy ? 'Сохраняем заявку…' : 'Повторить отправку'}
+    </button> : <>
+      <button className={`${primary} w-full sm:w-auto`} type="submit" form={formId} disabled={loadingContact}>Создать заявку</button>
+      <button className={`${button} w-full sm:w-auto`} type="submit" form={formId} name="handoff" disabled={loadingContact}>Создать и передать в снабжение</button>
+    </>}
+    <button className={`${button} w-full sm:w-auto`} type="button" disabled={busy} onClick={close}>Отмена</button>
   </div>;
-  return <CrmSheet open onClose={onClose} title="Новая заявка" footer={footer}>
-    <form id={formId} className="grid gap-3" onSubmit={(event) => void submit(event)}>
-      <ClientPicker value={client} onChange={(selected) => {
-        setClient(selected);
-        setContact(undefined);
-        setPhone(undefined);
-        setContactLookup(undefined);
-      }} />
-      <label className="grid gap-1 text-sm font-medium">Имя контакта
-        <input className={field} value={contactName} onChange={(event) => setContact(event.target.value)} required={!client} maxLength={160} />
-      </label>
-      <label className="grid gap-1 text-sm font-medium">Телефон
-        <input className={field} type="tel" value={contactPhone} onChange={(event) => setPhone(event.target.value)} maxLength={60} />
-      </label>
-      <label className="grid gap-1 text-sm font-medium">Что нужно (необязательно)
-        <textarea className={field} name="title" rows={3} maxLength={200} />
-      </label>
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {/* Кнопка по умолчанию для Enter в полях формы: это обычное «Создать заявку», не передача. */}
-      <button type="submit" hidden aria-hidden="true" tabIndex={-1} disabled={busy || loadingContact} />
+  return <CrmSheet open onClose={close} closeDisabled={busy} title="Новая заявка" footer={footer}>
+    <form id={formId} onSubmit={submit}>
+      <fieldset className="grid min-w-0 gap-3" disabled={Boolean(pending)}>
+        <ClientPicker value={client} onChange={(selected) => {
+          setClient(selected);
+          setContact(undefined);
+          setPhone(undefined);
+          setContactLookup(undefined);
+        }} />
+        <label className="grid gap-1 text-sm font-medium">Имя контакта
+          <input className={field} value={contactName} onChange={(event) => setContact(event.target.value)} required={!client} maxLength={160} />
+        </label>
+        <label className="grid gap-1 text-sm font-medium">Телефон
+          <input className={field} type="tel" value={contactPhone} onChange={(event) => setPhone(event.target.value)} maxLength={60} />
+        </label>
+        <label className="grid gap-1 text-sm font-medium">Что нужно (необязательно)
+          <textarea className={field} name="title" rows={3} maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
+        </label>
+        {/* Кнопка по умолчанию для Enter в полях формы: это обычное «Создать заявку», не передача. */}
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} disabled={loadingContact} />
+      </fieldset>
+      {pending && !busy && <p className="mt-3 text-sm">Повторите отправку, чтобы получить результат предыдущей попытки.</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
     </form>
   </CrmSheet>;
 }

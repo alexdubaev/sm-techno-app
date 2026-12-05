@@ -454,15 +454,13 @@ class TelegramWorker:
                 (company, user, self.config.bot_key, chat_id, _identifier()),
             )
 
-    @staticmethod
-    def _claim_delivery(db):
+    def _claim_delivery(self, company_id, db):
         with db.transaction() as conn:
             if conn.execute(
                 "SELECT 1 FROM request_telegram_outbox WHERE state = 'pending' AND next_attempt <= ? LIMIT 1", (_now(),),
             ).fetchone() is None:
                 return None
         with db.transaction(immediate=True) as conn:
-            # Commit the attempt first. After interruption its outcome stays uncertain and is never resent.
             operation = conn.execute(
                 """UPDATE request_telegram_outbox SET state = 'uncertain', attempts = attempts + 1
                    WHERE (event_id, user_id) = (SELECT event_id, user_id FROM request_telegram_outbox
@@ -478,9 +476,21 @@ class TelegramWorker:
                    JOIN request_supply s ON s.request_id = r.id
                    WHERE n.id = ? AND r.archived_at IS NULL""", (operation["event_id"],),
             ).fetchone()
-            return operation, event
+            # A local preparation failure rolls back the claim. Commit 'uncertain'
+            # only once the recipient and message are ready for a network attempt.
+            chat_id = self._recipient(company_id, conn, operation, event)
+            if chat_id is None:
+                conn.execute(
+                    "UPDATE request_telegram_outbox SET state = 'skipped' WHERE event_id = ? AND user_id = ?",
+                    (operation["event_id"], operation["user_id"]),
+                )
+                return operation, chat_id, ""
+            path = "/supply" if event["kind"] in SUPPLY_NOTICES else "/requests"
+            query = urlencode({"request": event["request_id"], "companyId": company_id})
+            summary = f"Заявка №{event['request_id']} · {NOTICE[event['kind']]}"
+            return operation, chat_id, f"{summary}\n{self.config.site_origin}{path}?{query}"
 
-    def _recipient(self, company_id, operation, event):
+    def _recipient(self, company_id, company_conn, operation, event):
         if event is None or event["kind"] not in NOTICE:
             return None
         user = operation["user_id"]
@@ -489,8 +499,10 @@ class TelegramWorker:
             recipient = event["assignee_user_id"] if event["assignee_user_id"] == event["recipient_user_id"] else None
         else:
             recipient = event["creator_user_id"]
-        with self.registry.db.transaction() as conn:
-            conn.execute("BEGIN")
+        platform = nullcontext(company_conn) if company_id == LEGACY_COMPANY_ID else self.registry.db.transaction()
+        with platform as conn:
+            if conn is not company_conn:
+                conn.execute("BEGIN")
             settings = _settings(conn, company_id)
             link = _link(conn, company_id, user, self.config.bot_key)
             if (settings is not None and settings["generation"] == operation["settings_generation"]
@@ -499,24 +511,20 @@ class TelegramWorker:
                 return link["chat_id"]
         return None
 
-    def _deliver(self, company_id, db, operation, event):
-        chat_id = self._recipient(company_id, operation, event)
-        state, delay = "skipped", 0
-        if chat_id is not None:
-            path = "/supply" if event["kind"] in SUPPLY_NOTICES else "/requests"
-            query = urlencode({"request": event["request_id"], "companyId": company_id})
-            summary = f"Заявка №{event['request_id']} · {NOTICE[event['kind']]}"
-            try:
-                self.transport.send(chat_id, f"{summary}\n{self.config.site_origin}{path}?{query}")
-                state = "sent"
-            except TransportError as exc:
-                if exc.retry_after is None:
-                    state = "failed" if exc.rejected else "uncertain"
-                elif operation["attempts"] < MAX_ATTEMPTS and exc.retry_after <= 900:
-                    state = "pending"
-                    delay = max(exc.retry_after, 2 ** operation["attempts"])
-                else:
-                    state = "failed"
+    def _deliver(self, db, operation, chat_id, text):
+        if chat_id is None:
+            return
+        state, delay = "sent", 0
+        try:
+            self.transport.send(chat_id, text)
+        except TransportError as exc:
+            if exc.retry_after is None:
+                state = "failed" if exc.rejected else "uncertain"
+            elif operation["attempts"] < MAX_ATTEMPTS and exc.retry_after <= 900:
+                state = "pending"
+                delay = max(exc.retry_after, 2 ** operation["attempts"])
+            else:
+                state = "failed"
         with db.transaction(immediate=True) as conn:
             conn.execute(
                 """UPDATE request_telegram_outbox SET state = ?, next_attempt = ?
@@ -538,10 +546,10 @@ class TelegramWorker:
                 for _ in range(10):
                     if self._claim_lease() is None:
                         return False
-                    delivery = self._claim_delivery(db)
+                    delivery = self._claim_delivery(company_id, db)
                     if delivery is None:
                         break
-                    self._deliver(company_id, db, *delivery)
+                    self._deliver(db, *delivery)
             except Exception:
                 LOGGER.warning("Request Telegram delivery cycle failed")
         return True

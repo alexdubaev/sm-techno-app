@@ -14,7 +14,7 @@ import {
   type DueChoice, type RequestChatBridge, type RequestThreadState,
 } from '@/components/supply/request-chat';
 import { supplyDate } from '@/components/supply/supply-api';
-import { downloadApiFile } from '@/lib/api';
+import { ApiRequestError, downloadApiFile } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import { MobileRequestHeader, mobileRequestPanel, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
@@ -93,10 +93,10 @@ function supplyKeyOf(thread: RequestThreadState['thread']): SupplyKey {
   return supply.claimed_at || supply.assignee_name ? 'claimed' : 'pending';
 }
 
-export function RequestDetail({ detail, listed, stages, companyId, reload, reloadList, onDeleted, renderChat, renderDeal, backPath, backLabel, query, tab, messageId, unread, move, moving }: {
+export function RequestDetail({ detail, listed, stages, companyId, reload, reloadList, onDeleted, renderChat, renderDeal, backPath, backLabel, query, tab, messageId, unread, move, moving, moveError }: {
   backPath: string; backLabel: string; query: string; tab: MobileRequestTab; messageId?: RequestMessageId; unread?: number;
   detail: Detail; stages: Stage[]; companyId: string; reload: () => void; reloadList: () => void; onDeleted: () => void;
-  move: (request: RequestRecord, stage: Stage) => Promise<boolean>; moving: boolean;
+  move: (request: RequestRecord, stage: Stage) => Promise<boolean>; moving: boolean; moveError: string;
   /** Запись заявки из списка: статус снабжения, непрочитанный ответ, первое непрочитанное сообщение. */
   listed?: RequestRecord;
 } & Pick<BoardProps, 'renderChat' | 'renderDeal'>) {
@@ -112,7 +112,9 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const [client, setClient] = useState<Client | null>(null);
   const [due, setDue] = useState<DueChoice>(noDue);
   const [reopenText, setReopenText] = useState('');
-  const reopenKey = useRef<string>(null);
+  const [reopenAnswerId, setReopenAnswerId] = useState<number | null>(null);
+  const [reopenConflict, setReopenConflict] = useState(false);
+  const reopenAttempt = useRef<{ answerId: number; body: string; key: string }>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sheetError, setSheetError] = useState('');
@@ -133,12 +135,16 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   });
   const dueBadge = dueView(thread ? thread.supply?.due_at : listed?.due_at, status === 'answered');
   const answer = status === 'answered' ? threadState?.answer : undefined;
+  const latestAnswerId = thread?.last_answer_id ?? null;
+  const reopenNeedsReview = reopenConflict || latestAnswerId !== reopenAnswerId;
+  const replacementAnswer = reopenNeedsReview && thread?.can_reopen && answer &&
+    answer.id === latestAnswerId && answer.id !== reopenAnswerId ? answer : undefined;
   const role = company?.role;
   const menu = {
     move: request.can_write && !archived && stages.length > 1,
     client: request.can_write && !archived && !request.client_id,
     due: Boolean(thread?.can_change_due),
-    reopen: Boolean(thread?.can_reopen),
+    reopen: Boolean(thread?.can_reopen) && latestAnswerId !== null,
     archive: request.can_write && !archived,
     restore: archived && (role === 'admin' || (role === 'manager' && request.creator_user_id === user?.id)),
     delete: request.can_delete,
@@ -166,6 +172,9 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
     if (next === 'due') {
       const current = parseServerDate(thread?.supply?.due_at);
       setDue(current ? { preset: 'custom', value: localInputValue(current) } : noDue);
+    } else if (next === 'reopen') {
+      setReopenAnswerId(latestAnswerId);
+      setReopenConflict(false);
     }
     setSheet(next);
   }
@@ -184,6 +193,10 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
       after();
     } catch (issue) {
       setSheetError(requestErrorMessage(issue));
+      if (sheet === 'reopen' && issue instanceof ApiRequestError && issue.status === 409) {
+        setReopenConflict(true);
+        afterSupply();
+      }
     } finally {
       setBusy(false);
     }
@@ -201,15 +214,18 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
     void run(() => requestsApi(`/${request.id}/supply/due`, 'PATCH', { due_at: due.value ? new Date(due.value).toISOString() : null }), afterSupply);
   }
   function sendReopen() {
+    if (reopenAnswerId === null || reopenNeedsReview) return;
     const body = reopenText.trim();
     if (!body) {
       setSheetError('Напишите, что уточнить в ответе.');
       return;
     }
-    // Своё пространство ключей: у сообщений чата operation_key без префикса, повтор не совпадёт с ними.
-    reopenKey.current ??= operationKey('reopen-');
-    void run(() => requestsApi(`/${request.id}/supply/reopen`, 'POST', { body, operation_key: reopenKey.current }), () => {
-      reopenKey.current = null;
+    if (reopenAttempt.current?.answerId !== reopenAnswerId || reopenAttempt.current.body !== body) {
+      reopenAttempt.current = { answerId: reopenAnswerId, body, key: operationKey('reopen-') };
+    }
+    const payload = { body, operation_key: reopenAttempt.current.key, expected_answer_id: reopenAnswerId };
+    void run(() => requestsApi(`/${request.id}/supply/reopen`, 'POST', payload, undefined, companyId), () => {
+      reopenAttempt.current = null;
       setReopenText('');
       afterSupply();
     });
@@ -351,6 +367,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
             </button>;
           })}
           {moving && <output className="text-sm">Сохраняем этап…</output>}
+          {moveError && <p className="text-sm text-red-600" role="alert">{moveError}</p>}
         </div>}
         {sheet === 'client' && <>
           <ClientPicker value={client} onChange={setClient} />
@@ -365,11 +382,19 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
           <p className="text-sm text-[var(--text-secondary)]">
             Заявка вернётся {thread?.supply?.assignee_name ? `исполнителю ${thread.supply.assignee_name}` : 'в снабжение'}, комментарий появится в переписке.
           </p>
+          {replacementAnswer && <>
+            <SupplyAnswerCard message={replacementAnswer} companyId={companyId} url={`/api/requests/${request.id}`} download={download} />
+            <button type="button" className={button} disabled={busy} onClick={() => {
+              setReopenAnswerId(replacementAnswer.id);
+              setReopenConflict(false);
+              setSheetError('');
+            }}>Уточнить новый ответ</button>
+          </>}
           <label className="grid gap-1 text-sm font-medium">Что уточнить
             <textarea className={field} rows={4} maxLength={4000} value={reopenText} disabled={busy}
               onChange={(event) => setReopenText(event.target.value)} />
           </label>
-          <button className={primary} type="button" disabled={busy} onClick={sendReopen}>Запросить повторно</button>
+          <button className={primary} type="button" disabled={busy || reopenNeedsReview} onClick={sendReopen}>Запросить повторно</button>
         </>}
         {sheet === 'archive' && <form className="grid gap-3" onSubmit={(event) => {
           event.preventDefault();

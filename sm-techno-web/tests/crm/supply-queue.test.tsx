@@ -1,10 +1,21 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { SupplyWorkspace } from '@/components/supply/supply-workspace';
 import { server } from '../auth/server';
+
+vi.mock('next/navigation', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (listener: () => void) => {
+    window.addEventListener('popstate', listener);
+    return () => window.removeEventListener('popstate', listener);
+  };
+  return {
+    useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+  };
+});
 
 vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({ companyId: 'company', company: { id: 'company', role: 'supplier' }, user: { id: 2 } }),
@@ -43,6 +54,12 @@ const queue = [
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const replace = window.history.replaceState.bind(window.history);
+  // Next.js обновляет useSearchParams после вызова публичного History API.
+  vi.spyOn(window.history, 'replaceState').mockImplementation((state, unused, url) => {
+    replace(state, unused, url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -151,6 +168,23 @@ it('shows contact phone link, stage, due and manager in the open request header'
   expect(within(detail).getByText('Менеджер Анна')).toBeInTheDocument();
   expect(within(detail).getByText(/Просрочено на 5 ч/)).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'Свободные · 1' })).toBeInTheDocument();
+});
+
+it('keeps the selected queue and the back link aligned with URL and browser history', async () => {
+  window.history.replaceState(null, '', '/supply?request=2&queue=free');
+  window.history.pushState(null, '', '/supply?request=2&queue=mine');
+  serveQueue();
+  render(<SupplyWorkspace requestId={2} />);
+  expect(await screen.findByRole('tab', { name: 'Мои · 1' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getAllByRole('link', { name: 'К списку' })[0]).toHaveAttribute('href', expect.stringContaining('queue=mine'));
+
+  act(() => window.history.back());
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'Свободные · 2' })).toHaveAttribute('aria-selected', 'true'));
+  expect(screen.getAllByRole('link', { name: 'К списку' })[0]).toHaveAttribute('href', expect.stringContaining('queue=free'));
+
+  act(() => window.history.forward());
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'Мои · 1' })).toHaveAttribute('aria-selected', 'true'));
+  expect(screen.getAllByRole('link', { name: 'К списку' })[0]).toHaveAttribute('href', expect.stringContaining('queue=mine'));
 });
 
 it('keeps the queue and the open request on a transient poll failure, clears them when access is lost', async () => {
