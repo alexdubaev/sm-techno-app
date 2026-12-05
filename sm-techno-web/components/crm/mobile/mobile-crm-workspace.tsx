@@ -28,7 +28,6 @@ import {
 import { countCrmOwnershipFilters, getCrmClientLocation } from '@/components/crm/crm-client-list-controls';
 import { MobileCrmSearch } from '@/components/crm/mobile/mobile-crm-search';
 import { MobileCrmCardStack, MobileCrmListLayout, mobileCrmViewportClass } from '@/components/crm/mobile/mobile-crm-list-layout';
-import { MobileCrmTabs } from '@/components/crm/mobile/mobile-crm-tabs';
 import {
   MobileClientDetail,
   MobilePrimaryArchiveDetail,
@@ -57,6 +56,7 @@ export type MobileCrmWorkspaceProps = {
   usesAllocation?: boolean;
   primaryLabel?: string;
   pipelineCompanyId?: string;
+  attentionHref?: string;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
   onShowMore?: () => void;
@@ -134,6 +134,7 @@ type DragState = { clientId: number; insertionIndex: number };
 
 export function MobileCrmWorkspace({
   pipelineCompanyId,
+  attentionHref,
   activeTab,
   usesAllocation = false,
   primaryLabel,
@@ -405,64 +406,57 @@ export function MobileCrmWorkspace({
       ) : (
         <MobileCrmListLayout
           header={
-          <MobileCrmHeader
-            usesAllocation={usesAllocation}
-            activeTab={activeTab}
-            archiveMode={isPrimaryArchiveView}
-            canEditWorkspace={canEditWorkspace && !isPrimaryArchiveView}
-            isAdmin={isAdmin}
-            readOnly={readOnly}
-            isExporting={isExporting}
-            isRefreshing={isRefreshing}
-            ownerId={ownerId}
-            ownerName={ownerName}
-            owners={owners}
-            activeControlCount={activeControlCount}
-            onOpenFilters={() => setIsFiltering(true)}
-            reorderActionLabel={reorderActionLabel}
-            reorderMode={reorderMode && !isPrimaryArchiveView}
-            reorderUnavailableReason={reorderUnavailableReason}
-            syncFilter={syncFilter}
-            syncStatusText={syncStatusText}
-            tabs={tabs}
-            onAddClient={onAddClient}
-            onCreateTab={onCreateTab}
-            onDeleteTab={onDeleteTab}
-            onExport={onExport}
-            onImport={() => setIsImporting(true)}
-            onAllocationAction={onAllocationAction}
-            allocationReady={allocationReady}
-            allocationActionTrigger={allocationActionTrigger}
-            onOwnerChange={onOwnerChange}
-            onRefresh={onRefresh}
-            onRenameTab={onRenameTab}
-            onSyncFilterChange={onSyncFilterChange}
-            onToggleReorder={toggleReorder}
-          />
-          }
-          controls={<>
-          <MobileCrmTabs
-            primaryLabel={primaryLabel ?? (usesAllocation ? "Мои клиенты" : undefined)}
-            activeTab={activeTab}
-            disabled={reorderMode}
-            tabs={tabs}
-            onTabChange={onTabChange}
-          />
-
-          {(isAdmin || readOnly) && activeTab === 'primary' ? (
-            <MobilePrimaryArchiveSwitch
-              activeCount={primaryArchive?.activeCount ?? totalClientCount}
-              archivedCount={primaryArchive?.archivedCount ?? 0}
-              mode={primaryArchiveMode}
-              disabled={isPrimaryArchiveLoading}
-              onChange={(mode) => {
-                setRequestedReorderMode(false);
-                setDrag(null);
-                onPrimaryArchiveModeChange(mode);
-              }}
+            <MobileCrmHeader
+              attentionHref={attentionHref}
+              primaryLabel={primaryLabel ?? (usesAllocation ? 'Мои клиенты' : 'Клиенты 1С')}
+              usesAllocation={usesAllocation}
+              activeTab={activeTab}
+              archive={isAdmin || readOnly ? {
+                activeCount: primaryArchive?.activeCount ?? totalClientCount,
+                archivedCount: primaryArchive?.archivedCount ?? 0,
+                isArchive: isPrimaryArchiveView,
+                loading: isPrimaryArchiveLoading,
+                onChange: (mode) => {
+                  setRequestedReorderMode(false);
+                  setDrag(null);
+                  onPrimaryArchiveModeChange?.(mode);
+                },
+              } : undefined}
+              searchControl={!isPrimaryArchiveView ? (
+                <MobileCrmSearch search={search} onSearchChange={onSearchChange} disabled={reorderMode} />
+              ) : null}
+              canEditWorkspace={canEditWorkspace}
+              isAdmin={isAdmin}
+              readOnly={readOnly}
+              isExporting={isExporting}
+              isRefreshing={isRefreshing}
+              ownerId={ownerId}
+              ownerName={ownerName}
+              owners={owners}
+              activeControlCount={activeControlCount}
+              onOpenFilters={() => setIsFiltering(true)}
+              reorderActionLabel={reorderActionLabel}
+              reorderMode={reorderMode}
+              reorderUnavailableReason={reorderUnavailableReason}
+              syncFilter={syncFilter}
+              syncStatusText={syncStatusText}
+              tabs={tabs}
+              onTabChange={onTabChange}
+              onAddClient={onAddClient}
+              onCreateTab={onCreateTab}
+              onDeleteTab={onDeleteTab}
+              onExport={onExport}
+              onImport={() => setIsImporting(true)}
+              onAllocationAction={onAllocationAction}
+              allocationReady={allocationReady}
+              allocationActionTrigger={allocationActionTrigger}
+              onOwnerChange={onOwnerChange}
+              onRefresh={onRefresh}
+              onRenameTab={onRenameTab}
+              onSyncFilterChange={onSyncFilterChange}
+              onToggleReorder={toggleReorder}
             />
-          ) : null}
-          </>}
+          }
         >
 
           {isRefreshing && !isPrimaryArchiveView ? (
@@ -504,7 +498,7 @@ export function MobileCrmWorkspace({
           ) : null}
 
           {isPrimaryArchiveView ? (
-            <>
+            <div className="mt-3">
               {primaryArchiveError ? (
                 <p
                   role="alert"
@@ -519,15 +513,13 @@ export function MobileCrmWorkspace({
                 isLoading={isPrimaryArchiveLoading}
                 onOpenClient={onOpenArchivedClient}
               />
-            </>
+            </div>
           ) : (
             <>
               <MobileReminderSummary
                 reminders={importantReminders}
                 onOpenReminder={onOpenReminder}
               />
-
-              <MobileCrmSearch search={search} onSearchChange={onSearchChange} disabled={reorderMode} />
 
               {reorderMode ? (
             <p
@@ -634,46 +626,6 @@ export function MobileCrmWorkspace({
         />
       ) : null}
     </div>
-  );
-}
-
-function MobilePrimaryArchiveSwitch({
-  activeCount,
-  archivedCount,
-  mode,
-  disabled,
-  onChange,
-}: {
-  activeCount: number;
-  archivedCount: number;
-  mode: 'active' | 'archive';
-  disabled: boolean;
-  onChange: (mode: 'active' | 'archive') => void;
-}) {
-  return (
-    <fieldset
-      className="app-segmented mb-3"
-    >
-      <legend className="sr-only">Режим основной CRM</legend>
-      <button
-        type="button"
-        aria-pressed={mode === 'active'}
-        disabled={disabled}
-        onClick={() => onChange('active')}
-        className="app-crm-tab app-segmented__item disabled:opacity-60"
-      >
-        Активные {activeCount}
-      </button>
-      <button
-        type="button"
-        aria-pressed={mode === 'archive'}
-        disabled={disabled}
-        onClick={() => onChange('archive')}
-        className="app-crm-tab app-segmented__item disabled:opacity-60"
-      >
-        Архив {archivedCount}
-      </button>
-    </fieldset>
   );
 }
 

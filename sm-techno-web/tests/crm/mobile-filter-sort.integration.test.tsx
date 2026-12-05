@@ -129,6 +129,11 @@ function cardNames() {
     .queryAllByRole('article')
     .map((card) => within(card).getByRole('heading').textContent);
 }
+async function selectList(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(mobile().getByRole('combobox', { name: 'Список клиентов' }));
+  const list = within(await screen.findByRole('listbox'));
+  await user.click(list.getByRole('option', { name }));
+}
 async function openSheet(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
     mobile().getByRole('button', { name: /Фильтры и сортировка/ }),
@@ -275,7 +280,7 @@ describe('shared desktop and mobile CRM list controls', () => {
   test('contact state crosses layouts, draft reset restores raw clients and reset preserves search and tab', async () => {
     const user = userEvent.setup();
     await ready();
-    await user.click(mobile().getByRole('button', { name: 'В работе' }));
+    await selectList(user, 'В работе');
     await waitFor(() =>
       expect(
         document.querySelector('[data-mobile-crm-workspace]'),
@@ -311,10 +316,7 @@ describe('shared desktop and mobile CRM list controls', () => {
     );
     await waitFor(() => expect(cardNames()).toEqual(['Вега', 'Альфа', 'Бета']));
     expect(mobile().getByRole('searchbox')).toHaveValue('а');
-    expect(mobile().getByRole('button', { name: 'В работе' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    expect(mobile().getByRole('combobox', { name: 'Список клиентов' })).toHaveTextContent('В работе');
     expect(
       mobile().getByRole('button', { name: 'Фильтры и сортировка' }),
     ).toBeInTheDocument();
@@ -327,7 +329,7 @@ describe('shared desktop and mobile CRM list controls', () => {
   test('every mobile sort choice applies to a personal tab and survives switching back to primary', async () => {
     const user = userEvent.setup();
     await ready();
-    await user.click(mobile().getByRole('button', { name: 'В работе' }));
+    await selectList(user, 'В работе');
     await waitFor(() =>
       expect(
         document.querySelector('[data-mobile-crm-workspace]'),
@@ -360,7 +362,7 @@ describe('shared desktop and mobile CRM list controls', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
     );
-    await user.click(mobile().getByRole('button', { name: 'Клиенты 1С' }));
+    await selectList(user, 'Клиенты 1С');
     await waitFor(() => expect(cardNames()).toEqual(['Альфа', 'Вега', 'Бета']));
     expect(screen.getByLabelText('Сортировка')).toHaveValue('busy_first');
     expect(api.reorderPrimaryCrmClients).not.toHaveBeenCalled();

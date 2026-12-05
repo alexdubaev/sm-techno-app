@@ -154,7 +154,7 @@ beforeEach(() => {
 });
 
 describe('mobile primary client archive', () => {
-  it('shows the system archive switch and metadata cards only to an admin', async () => {
+  it('shows the archive in the CRM list selector for an admin', async () => {
     const onModeChange = vi.fn();
     const onOpenArchivedClient = vi.fn();
     const view = render(
@@ -167,8 +167,13 @@ describe('mobile primary client archive', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Активные 1' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'Архив 1' })).toHaveAttribute('aria-pressed', 'true');
+    const user = userEvent.setup();
+    const selector = screen.getByRole('combobox', { name: 'Список клиентов' });
+    expect(selector).toHaveTextContent('Клиенты 1С · Архив');
+    await user.click(selector);
+    expect(screen.getByRole('option', { name: 'Архив 1' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('option', { name: /Активные 1/ }));
+    expect(onModeChange).toHaveBeenCalledWith('active');
     const card = screen.getByRole('article', { name: 'ООО «Север»' });
     expect(card).toHaveTextContent('ИНН 7800123456');
     expect(card).toHaveTextContent('Санкт-Петербург');
@@ -179,7 +184,41 @@ describe('mobile primary client archive', () => {
     expect(onOpenArchivedClient).toHaveBeenCalledWith(archivedClient);
 
     view.rerender(<MobileCrmWorkspace {...mobileProps({ isAdmin: false })} />);
-    expect(screen.queryByRole('button', { name: /Архив \d+/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Список клиентов' }));
+    expect(screen.queryByRole('option', { name: /Архив/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      role: 'менеджер СМ ТЕХНО', usesAllocation: false, readOnly: false, canAdd: true,
+      primaryLabel: 'Клиенты 1С', refresh: 'Обновить CRM из 1С',
+    },
+    {
+      role: 'менеджер SIRNICE', usesAllocation: true, readOnly: false, canAdd: false,
+      primaryLabel: 'Мои клиенты', refresh: 'Обновить CRM',
+    },
+    {
+      role: 'наблюдатель SIRNICE', usesAllocation: true, readOnly: true, canAdd: false,
+      primaryLabel: 'Общая база', refresh: 'Обновить CRM',
+    },
+  ])('сохраняет доступные действия для роли $role', async ({ usesAllocation, readOnly, canAdd, primaryLabel, refresh }) => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn();
+    render(<MobileCrmWorkspace {...mobileProps({
+      usesAllocation, primaryLabel, readOnly, canEditWorkspace: !readOnly, isAdmin: false, onRefresh,
+    })} />);
+
+    const selector = screen.getByRole('combobox', { name: 'Список клиентов' });
+    expect(selector).toHaveTextContent(primaryLabel);
+    await user.click(selector);
+    expect(screen.queryAllByRole('option', { name: /Архив/ })).toHaveLength(readOnly ? 1 : 0);
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('searchbox', { name: 'Поиск клиента' })).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: 'Добавить клиента' })).toHaveLength(canAdd ? 1 : 0);
+    await user.click(screen.getByLabelText('Ещё действия CRM'));
+    await user.click(screen.getByRole('button', { name: refresh }));
+    expect(onRefresh).toHaveBeenCalledOnce();
   });
 
   it('renders archive detail as read-only and restores only after confirmation', async () => {

@@ -1059,6 +1059,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       <div className="md:hidden">
         <MobileCrmWorkspace
           pipelineCompanyId={pipelineCompanyId}
+          attentionHref={company ? withCompanyContext("/crm", company.id) : undefined}
           activeTab={activeTab}
           usesAllocation={usesAllocation}
           primaryLabel={primaryLabel}

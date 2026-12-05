@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ArrowLeft,
   Download,
   MoreHorizontal,
   Pencil,
@@ -9,9 +10,11 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useRef, type ReactNode, type RefObject } from 'react';
 
 import type { CrmAllocationAction } from '@/components/crm/crm-allocation-actions';
+import { MobileCrmListSelector, type MobileCrmArchiveOptions } from '@/components/crm/mobile/mobile-crm-list-selector';
 import type { AppUser, CrmTab } from '@/lib/types';
 
 export type MobileSyncFilter =
@@ -28,7 +31,11 @@ type ActiveTab = 'primary' | number;
 
 type MobileCrmHeaderProps = {
   activeTab: ActiveTab;
-  archiveMode: boolean;
+  archive?: MobileCrmArchiveOptions;
+  attentionHref?: string;
+  primaryLabel: string;
+  searchControl: ReactNode;
+  onTabChange: (tab: ActiveTab) => void;
   usesAllocation?: boolean;
   canEditWorkspace: boolean;
   isAdmin: boolean;
@@ -63,7 +70,11 @@ type MobileCrmHeaderProps = {
 
 export function MobileCrmHeader({
   activeTab,
-  archiveMode,
+  archive,
+  attentionHref,
+  primaryLabel,
+  searchControl,
+  onTabChange,
   usesAllocation = false,
   canEditWorkspace,
   isAdmin,
@@ -96,18 +107,62 @@ export function MobileCrmHeader({
   onToggleReorder,
 }: MobileCrmHeaderProps) {
   const menuRef = useRef<HTMLDetailsElement>(null);
-  const openAllocationAction = (action: CrmAllocationAction) => {
+  const archiveMode = archive?.isArchive ?? false;
+  const canEditList = canEditWorkspace && !archiveMode;
+  const closeActions = () => {
     if (menuRef.current) menuRef.current.open = false;
+  };
+  const openAllocationAction = (action: CrmAllocationAction) => {
+    closeActions();
     onAllocationAction?.(action);
   };
   return (
-    <MobileCrmListHeader
-      title={archiveMode ? 'CRM · Архив' : canEditWorkspace ? 'CRM' : `CRM: ${ownerName}`}
-      statusText={syncStatusText}
-      activeControlCount={activeControlCount}
-      onOpenFilters={archiveMode ? undefined : onOpenFilters}
-      filtersDisabled={reorderMode}
-    >
+    <header className="app-surface sticky top-0 z-30 flex flex-col gap-1.5 rounded-2xl border border-[var(--border-color)] bg-white/95 p-1.5 shadow-[0_8px_24px_rgba(7,22,46,0.05)] backdrop-blur">
+      <h1 className="sr-only">
+        {archiveMode ? 'CRM · Архив' : canEditWorkspace ? 'CRM' : `CRM: ${ownerName}`}
+      </h1>
+      <div className="flex items-center gap-1">
+        {attentionHref ? (
+          <Link
+            href={attentionHref}
+            data-app-action="secondary"
+            aria-label="Требуют внимания"
+            className={toolbarIconClass}
+          >
+            <ArrowLeft aria-hidden="true" className="size-5" />
+          </Link>
+        ) : null}
+        <MobileCrmListSelector
+          activeTab={activeTab}
+          primaryLabel={primaryLabel}
+          ownerName={canEditWorkspace ? undefined : ownerName}
+          tabs={tabs}
+          archive={archive}
+          reorderMode={reorderMode}
+          onTabChange={onTabChange}
+          onOpen={closeActions}
+        />
+        {!archiveMode ? (
+          <button
+            data-app-action="secondary"
+            type="button"
+            onClick={() => {
+              closeActions();
+              onOpenFilters();
+            }}
+            disabled={reorderMode}
+            aria-label={activeControlCount ? `Фильтры и сортировка: ${activeControlCount}` : 'Фильтры и сортировка'}
+            aria-haspopup="dialog"
+            className={`relative ${toolbarIconClass}`}
+          >
+            <SlidersHorizontal aria-hidden="true" className="size-5" />
+            {activeControlCount > 0 ? (
+              <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid min-h-4 min-w-4 place-items-center rounded-full bg-[var(--brand-yellow)] px-0.5 text-[10px] font-bold text-[var(--brand-dark)]">
+                {activeControlCount}
+              </span>
+            ) : null}
+          </button>
+        ) : null}
         {reorderMode ? (
           <button
             type="button"
@@ -118,20 +173,34 @@ export function MobileCrmHeader({
           </button>
         ) : (
           <>
-            {!archiveMode ? (
-              <MobileCrmRefresh usesAllocation={usesAllocation || readOnly} isRefreshing={isRefreshing} onRefresh={onRefresh} />
-            ) : null}
-            {canEditWorkspace && (!usesAllocation || isAdmin) ? (
+            {canEditList && (!usesAllocation || isAdmin) ? (
               <button data-app-action="primary"
                 type="button"
-                onClick={onAddClient}
+                onClick={() => {
+                  closeActions();
+                  onAddClient();
+                }}
                 aria-label="Добавить клиента"
-                className="app-icon-button size-11 rounded-[12px] bg-[var(--brand-yellow)] text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#FFD447] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
+                className="app-icon-button size-11 shrink-0 rounded-[12px] bg-[var(--brand-yellow)] text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#FFD447] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
               >
                 <Plus aria-hidden="true" className="size-5" strokeWidth={2.5} />
               </button>
             ) : null}
             <MobileCrmActionsMenu menuRef={menuRef} triggerRef={allocationActionTrigger}>
+                {!archiveMode ? (
+                  <div className="mb-3 grid gap-1">
+                    <MobileCrmRefresh
+                      usesAllocation={usesAllocation || readOnly}
+                      isRefreshing={isRefreshing}
+                      onRefresh={() => {
+                        closeActions();
+                        allocationActionTrigger?.current?.focus();
+                        onRefresh();
+                      }}
+                    />
+                    {syncStatusText ? <p className="px-2 text-xs text-[var(--text-secondary)]">{syncStatusText}</p> : null}
+                  </div>
+                ) : null}
                 {isAdmin || readOnly ? (
                   <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>CRM сотрудника</span>
@@ -178,7 +247,7 @@ export function MobileCrmHeader({
                       <option value="sync_error">С ошибкой</option>
                     </select>
                   </label> : null}
-                  {canEditWorkspace ? (
+                  {canEditList ? (
                     <div>
                       <button
                         type="button"
@@ -226,7 +295,7 @@ export function MobileCrmHeader({
                   </div>
                 ) : null}
 
-                {canEditWorkspace && !usesAllocation ? (
+                {canEditList && !usesAllocation ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
                     <MobileCrmMenuAction onClick={onImport}>
                       Загрузить клиентов
@@ -239,7 +308,7 @@ export function MobileCrmHeader({
                   </div>
                 ) : null}
 
-                {canEditWorkspace ? (
+                {canEditList ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
@@ -293,82 +362,29 @@ export function MobileCrmHeader({
             </MobileCrmActionsMenu>
           </>
         )}
-    </MobileCrmListHeader>
-  );
-}
-
-export function MobileCrmListHeader({
-  title,
-  statusText,
-  children,
-  activeControlCount,
-  onOpenFilters,
-  filtersDisabled,
-  filterTrigger,
-}: {
-  title: string;
-  statusText?: string | null;
-  children: ReactNode;
-  activeControlCount: number;
-  onOpenFilters?: () => void;
-  filtersDisabled?: boolean;
-  filterTrigger?: RefObject<HTMLButtonElement | null>;
-}) {
-  return (
-    <header className="app-surface app-crm-list-header sticky top-0 z-30 -mx-3 border-b border-[var(--border-color)] bg-white/95 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] shadow-[0_8px_24px_rgba(7,22,46,0.05)] backdrop-blur">
-      <div className="flex min-h-11 items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[20px] font-bold tracking-[-0.035em] text-[var(--text-primary)]">{title}</h1>
-          {statusText ? (
-            <p className="truncate text-[10px] text-[var(--text-secondary)]">{statusText}</p>
-          ) : null}
-        </div>
-        {children}
       </div>
-      {onOpenFilters ? (
-        <button data-app-action="secondary"
-          type="button"
-          ref={filterTrigger}
-          onClick={onOpenFilters}
-          disabled={filtersDisabled}
-          aria-label={
-            activeControlCount
-              ? `Фильтры и сортировка: ${activeControlCount}`
-              : 'Фильтры и сортировка'
-          }
-          aria-haspopup="dialog"
-          className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[#F7F9FC] px-3 text-[12px] font-semibold outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-50"
-        >
-          <SlidersHorizontal aria-hidden="true" className="size-4" />
-          Фильтры и сортировка
-          {activeControlCount > 0 ? (
-            <span
-              aria-hidden="true"
-              className="flex size-6 items-center justify-center rounded-full bg-[var(--brand-yellow)] text-[var(--brand-dark)]"
-            >
-              {activeControlCount}
-            </span>
-          ) : null}
-        </button>
-      ) : null}
+      {searchControl}
     </header>
   );
 }
 
-export function MobileCrmRefresh({ isRefreshing, usesAllocation, onRefresh }: {
+const toolbarIconClass =
+  "app-icon-button size-11 shrink-0 rounded-xl border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-50";
+
+function MobileCrmRefresh({ isRefreshing, usesAllocation, onRefresh }: {
   isRefreshing: boolean;
   usesAllocation: boolean;
   onRefresh: () => void;
 }) {
   return (
-    <button data-app-action="secondary"
+    <button
       type="button"
       onClick={onRefresh}
       disabled={isRefreshing}
-      aria-label={isRefreshing ? 'CRM обновляется' : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'}
-      className="app-icon-button size-11 rounded-[12px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 transition-colors hover:bg-[#F6F8FB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
+      className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border-color)] bg-white px-3 text-left text-[13px] font-semibold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
     >
-      <RefreshCw aria-hidden="true" className={`size-5 ${isRefreshing ? 'animate-spin' : ''}`} />
+      <RefreshCw aria-hidden="true" className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+      {isRefreshing ? 'CRM обновляется' : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'}
     </button>
   );
 }
