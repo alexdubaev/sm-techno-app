@@ -25,6 +25,15 @@
   - Для заявок и снабжения можно менять backend, API и схему: «Q3 можно трогать и изменять все что потребуется».
 - Слово «Подборка» уже занято (подборки-фильтры `/requests`). Для корзины — «Выбранные позиции», для строк заявки — «Позиции».
 
+## Команды проверки
+
+- Python: `D:/codex/sm-techno-app/.venv/Scripts/python.exe` (в worktree своего `.venv` нет), запуск из корня worktree.
+- Backend, один файл: `D:/codex/sm-techno-app/.venv/Scripts/python.exe -m pytest tests/auth/test_request_lines.py -q --strict-markers`.
+- Backend, проверка таска: `... -m pytest tests/auth -q --strict-markers` и `... -m pytest tests/test_commercial_offers.py tests/stock_valuation -q --strict-markers`. Полный `pytest tests` на Windows даёт 2 известных сбоя окружения (`os.geteuid`, фильтр `tarfile`) — не считаются.
+- Frontend (из `sm-techno-web`; если нет `node_modules` — `npm ci` один раз): один файл `npx vitest run --config vitest.auth.config.ts tests/crm/<файл>`; таск — `npx vitest run --config vitest.auth.config.ts tests/crm tests/settings`, `npm run lint:ci`, `npx tsc --noEmit --incremental false`; таск 04 и 05 — ещё `npm run build` (после — `git checkout -- sm-techno-web/AGENTS.md sm-techno-web/next-env.d.ts`).
+- E2E (PowerShell, из `sm-techno-web`, порты 18000/13000 свободны): `$env:SM_TECHNO_TEST_PYTHON='D:\codex\sm-techno-app\.venv\Scripts\python.exe'; npm run test:auth:e2e -- --project=chromium-390 --project=chromium-1600 tests/e2e/<spec>`.
+- Коммиты делает оркестратор, не исполнитель.
+
 ## Границы, решённые в спецификации
 
 Роль менеджера в backend — `user`. JSON `/api/requests*` и `/api/supply*` — snake_case; JSON `/api/commercial-offers*` — camelCase (как сейчас).
@@ -121,7 +130,7 @@ class RequestLines:
 - `manual`: `sale_price_vat=NULL`, `price_source='none'`, `needs_supply` по умолчанию `True`.
 
 Права: чтение — `RequestBoard.require_request` (видимость как у заявки; supplier — только если `request_was_sent`); запись — то же право, что запись в заявку (`_can_write`: создатель или admin), заявка не в архиве (409 «Заявка в архиве.»), observer → 403. Лимиты: ≤100 строк за вызов, ≤300 на заявку → 422 «Слишком много позиций в заявке». Ключ: `[A-Za-z0-9_-]{8,128}`; повтор с тем же ключом и тем же хэшем тела → тот же ответ; другой хэш → 409 «Эта отправка уже добавила другие позиции.»
-События `request_events`: `lines_added` («Добавлены позиции: N»), `line_changed` («Позиция «…» изменена»), `line_removed` («Позиция «…» удалена»); `customer_requests.updated_at` обновляется.
+События `request_events`: `lines_added` (тело «N»), `line_changed`/`line_removed` (тело ««название»»; см. «F1 (готов)»); `customer_requests.updated_at` обновляется.
 
 ### B2. API позиций и заявок (`stock_sync_api.py` / роутер заявок)
 
@@ -156,9 +165,9 @@ type RequestLine = {
 
 - `POST /api/commercial-offers/from-draft` — тело дополнительно `requestId?: int`, `operationKey?: str` (обяз., если есть `requestId`; формат как выше).
   - Идемпотентность: под `storage_operation_lock` сначала поиск `commercial_offer_operations(actor, key)`; найдено и хэш тела совпадает → вернуть существующее КП (200, тот же JSON); хэш другой → 409 «Эта отправка уже сохранила другое КП.»; иначе создать КП и вставить операцию **в той же транзакции**, что и `create_commercial_offer`.
-  - С `requestId`: заявка ищется в БД выбранной компании (нет/не видна → 404); писать в неё может actor (иначе 403); не в архиве (409 «Заявка в архиве.»); `client_id` есть (409 «Привяжите клиента к заявке.»); `clientSource == 'local' && clientId == request.client_id` (иначе 409 «Клиент КП должен совпадать с клиентом заявки.»). В той же транзакции: `request_offers`, событие заявки `offer_created` («Создано КП {number}»), `customer_requests.updated_at`; если у заявки есть `request_deals` и у сделки `offer_id IS NULL` и клиент совпадает → `crm_deals.offer_id = offer.id` + `crm_deal_activity`.
+  - С `requestId`: заявка ищется в БД выбранной компании (нет/не видна → 404); писать в неё может actor (иначе 403); не в архиве (409 «Заявка в архиве.»); `client_id` есть (409 «Привяжите клиента к заявке.»); `clientSource == 'local' && clientId == request.client_id` (иначе 409 «Клиент КП должен совпадать с клиентом заявки.»). В той же транзакции: `request_offers`, событие заявки `offer_created` (тело — номер КП), `customer_requests.updated_at`; если у заявки есть `request_deals` и у сделки `offer_id IS NULL` и клиент совпадает → `crm_deals.offer_id = offer.id` + `crm_deal_activity`.
   - Валидация строк — прежняя (`_parse_draft_offer_lines`); для КП из заявки дополнительно каждая строка с `priceVat` не `null` (422 «Укажите клиентскую цену в каждой строке»).
-- `mark-sent` связанного КП → событие заявки `offer_sent` («КП {number} отмечено отправленным»). Никакой отправки.
+- `mark-sent` связанного КП → событие заявки `offer_sent` (тело — номер КП). Никакой отправки.
 - Сериализатор КП (`_serialize_commercial_offer`) дополнительно: `requestId: int|null`, `requestNumber: str|null` — и в списке, и в деталях.
 - `GET /api/requests/{id}/offers` → `{offers: RequestOffer[], can_create: bool, create_blocker: 'no_client'|'archived'|'read_only'|null}`; supplier → 403; observer — разрешено (в `OBSERVER_READ_ROUTES`).
   ```ts
@@ -216,3 +225,26 @@ export function usePicks(companyId: string, userId: number): { picks, add, updat
 ## Что построили законченные таски
 
 (дополняется после каждого таска)
+
+### Таск 01 (готов)
+- Миграция `2026-12-05-request-offers-v1` → `request_lines.migrate` / `migration_present`; создаёт все таблицы B0 (в т.ч. `request_offers`, `commercial_offer_operations`).
+- `stock_sync_web/request_lines.py`: `RequestLines(db, board)` — методы **без `ctx`** (контекст в `board`): `list(request_id)`, `add(request_id, lines, operation_key)`, `add_in_tx(conn, request_id, lines, operation_key)`, `update(request_id, line_id, patch)`, `delete(request_id, line_id)`, `apply_supply_quotes_in_tx(conn, request_id, message_id, quotes)`, `summary(conn, ids)`, `quotes_match(...)`; модели `RequestLineInput`, `AddLines`, `LinePatch`, `SupplyLineQuote`; `create_request_lines_router`.
+- `RequestBoard.request_extras(conn, ids)` → `{line_count, lines_need_supply, offer_count=0, latest_offer=None}` — **здесь таск 02 заполняет offer_count/latest_offer**; `RequestBoard.full_record(conn, row)` — для списка, детали и ответов мутаций.
+- Маршруты `GET/POST /api/requests/{id}/lines`, `PATCH/DELETE /api/requests/{id}/lines/{line_id}` (GET в `OBSERVER_READ_ROUTES`); `CreateRequest.lines`; `POST /api/supply/{id}/answer` принимает `line_quotes`.
+- Правила: товар только `is_local=1`, склад активный (как `lookup_stock_articles`); 422 «Товар позиции не найден»; цены копируются без пересчёта НДС (как `generate_article_offer`); лишние поля строки (цена от клиента) игнорируются.
+
+### Таск 04 (готов)
+- `lib/api.ts`: `CreateCommercialOfferPayload` + `requestId?: number; operationKey?: string` (ключ уходит только вместе с `requestId`). `lib/types.ts`: `CommercialOffer.requestId/requestNumber: number|string|null`; `CommercialOfferDraftLine.itemId: number|null`.
+- `app/commercial-offers/new/offer-request.ts`: `useOfferRequest(requestId, companyId)` → idle|loading|error|ready `{request, lines, answer, answerFailed}`; типы `OfferRequestLine`, `OfferRequest`.
+- Маршруты: `/commercial-offers/new?request=ID`; после сохранения `/commercial-offers/{id}?saved=1` показывает «КП сохранено в журнале. Клиенту не отправлено.»
+- СМ ТЕХНО по умолчанию — режим «Каталог и ручные строки»; строки каталога по `catalogRowKey` (товар+склад).
+
+### Таск 02 (готов)
+- `from-draft` + `requestId?`, `operationKey?` (обяз. с requestId, иначе 422); ошибки по B4. Сериализатор КП + `requestId`, `requestNumber`. `GET /api/requests/{id}/offers` (id DESC; supplier 403; observer читает). `RequestRecord.offer_count/latest_offer` (latest = max id). События `offer_created`, `offer_sent`.
+- Python: `request_offers.RequestOfferLink(board, request_id, client_source, client_id).check/link_in_tx`, `offer_summary`, `record_offer_sent_in_tx`, `create_request_offers_router`; `WebDatabase.create_commercial_offer(..., after_insert=None)`; `create_commercial_offer_from_draft(..., operation_key=None, request_link=None)`.
+
+### Таск 03 (готов)
+- `lib/request-picks.ts`: `RequestPick`, `picksStorageKey`, `pickKey`, `loadPicks`, `savePicks`, `addPick`, `newOperationKey`, `usePicks`. `components/requests/request-picks-sheet.tsx`: `RequestPicksButton`, `RequestPicksSheet`, `useRequestPickActions()`. `request-lines-api.ts`: типы `RequestLine`, `RequestOffer`… `RequestLinesPanel`, `RequestOffersPanel`, `SupplyLineQuotes`, `buildLineQuotes`. `managerPrimaryAction` вид `offer`. `StockValuationPanel` проп `onPick`.
+
+### F1 (готов)
+- `GET /api/requests/{id}/lines` → дополнительно `line_count: int` (все позиции заявки, в т.ч. для снабженца со скрытым фильтром). Тела событий: `lines_added` = "N", `line_changed`/`line_removed` = "«name»", `offer_created`/`offer_sent` = номер КП.
