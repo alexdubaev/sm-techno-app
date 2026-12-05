@@ -44,7 +44,7 @@ export function ClientRequestsPanel({ clientId, canCreate }: { clientId: number;
       {shown.length > 0 && <ul className="grid gap-2">
         {shown.map((request) => <li key={request.id}>
           <Link href={href(request.id)} className="crm-control crm-card grid min-h-11 gap-1.5 p-3">
-            <span className="font-semibold">№{request.id} · {requestTitle(request)}</span>
+            <span className="font-semibold">№{request.request_number ?? request.id} · {requestTitle(request)}</span>
             <span className="flex flex-wrap items-center gap-1.5">
               <RequestStatusChip view={managerStatus(request)} />
               <DueBadge view={dueView(request.due_at, request.supply_status === 'answered', now)} />

@@ -126,6 +126,7 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert question.status_code == 200, question.text
     assert send(f"{supply}/messages", winner, "ask", body="question").status_code == 200
     row = api.get("/api/requests", headers=creator).json()["requests"][0]
+    assert row["request_number"] == "CMT-0001"
     assert row["unread_count"] == 1 and row["supply_status"] == "claimed"
     assert row["due_at"] == "2099-12-03T08:15:00+00:00"
     assert row["first_unread_message_id"] == question.json()["message_id"]

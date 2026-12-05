@@ -265,7 +265,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
     <MoreHorizontal className="size-5" aria-hidden />
   </button>;
   const chips = <div className="flex flex-wrap items-center gap-2">
-    <span className={chip}>№{request.id}</span>
+    <span className={chip}>№{request.request_number ?? request.id}</span>
     {stage && <span className={chip}>{stage}</span>}
     {archived && <span className={chip}>В архиве</span>}
     <RequestStatusChip view={statusView} />
@@ -301,7 +301,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
       {chips}
       <RequestStepper current={requestStep(status, hasDeal)} />
     </header>}
-    <MobileRequestHeader companyId={companyId} route="/requests" requestId={request.id} title={title}
+    <MobileRequestHeader companyId={companyId} route="/requests" requestId={request.id} requestNumber={request.request_number} title={title}
       client={request.client_name} phone={request.contact_phone} backPath={backPath} backLabel={backLabel}
       tab={tab} query={query} unread={unread} actions={mobile ? menuButton : undefined} />
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -407,7 +407,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
           <button className={primary} type="submit" disabled={busy}>В архив</button>
         </form>}
         {sheet === 'delete' && <>
-          <p className="text-sm">Удалить заявку №{request.id} вместе с историей и перепиской? Это действие нельзя отменить.</p>
+          <p className="text-sm">Удалить заявку №{request.request_number ?? request.id} вместе с историей и перепиской? Это действие нельзя отменить.</p>
           <button className={danger} type="button" disabled={busy}
             onClick={() => void run(() => requestsApi(`/${request.id}?confirm=true`, 'DELETE'), onDeleted)}>Удалить заявку</button>
         </>}

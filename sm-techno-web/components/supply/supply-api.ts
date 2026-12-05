@@ -13,6 +13,7 @@ export type SupplyState = {
 
 export type SupplyCard = {
   id: number;
+  request_number?: string | null;
   title: string;
   contact_name: string;
   client_name: string | null;

@@ -27,6 +27,7 @@ export type BoardEvent = { id: number; kind: string; body: string; actor_name: s
 /** Запись заявки из GET /api/requests и GET /api/requests/{id}. Единое место типа для экранов заявок. */
 export type RequestRecord = {
   id: number;
+  request_number?: string | null;
   creator_user_id: number;
   creator_name: string;
   stage_id: number;
@@ -77,8 +78,8 @@ const filterKeys = ['mine', 'preset', 'q', 'stage', 'layout'];
 const listPresets: RequestPreset[] = ['active', 'answers', 'waiting', 'not_sent', 'overdue'];
 
 function matchesText(item: RequestRecord, term: string) {
-  return [item.title, item.contact_name, item.contact_phone, item.client_name]
-    .some((value) => value?.toLocaleLowerCase('ru').includes(term));
+  return [item.title, item.contact_name, item.contact_phone, item.client_name, item.request_number]
+    .some((value) => value?.toLocaleLowerCase('ru').includes(term.replace(/^№\s*/, '')));
 }
 
 export function RequestBoard(props: BoardProps) {
@@ -188,7 +189,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
       }, undefined, companyId);
       if (getActiveCompanyId() !== companyId) return false;
       reloadAll();
-      setMoveStatus(`Заявка №${item.id} перемещена в этап «${target.name}».`);
+      setMoveStatus(`Заявка №${item.request_number ?? item.id} перемещена в этап «${target.name}».`);
       return true;
     } catch (error) {
       if (getActiveCompanyId() === companyId) {

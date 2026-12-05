@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from stock_sync_desktop.database import utc_now
-from stock_sync_web.company_context import CompanyContext
+from stock_sync_web.company_context import LEGACY_COMPANY_ID, CompanyContext
 from stock_sync_web.crm_allocation import CrmAllocationRepository
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.stock_valuation import PrivateRoute
@@ -56,6 +56,38 @@ def migrate(conn):
     conn.execute("INSERT OR IGNORE INTO request_stages(id, name, position) VALUES (1, 'Новые', 1)")
 
 
+_NUMBER_MIGRATION_OBJECTS = {"request_number_counter", "customer_requests_number_idx"}
+
+
+def _has_number_column(conn):
+    return any(row["name"] == "request_number" for row in conn.execute("PRAGMA table_info(customer_requests)"))
+
+
+def numbers_migration_present(conn):
+    objects = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master")}
+    return _NUMBER_MIGRATION_OBJECTS <= objects and _has_number_column(conn)
+
+
+def migrate_numbers(conn):
+    if not _has_number_column(conn):
+        conn.execute("ALTER TABLE customer_requests ADD COLUMN request_number TEXT")
+    conn.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS customer_requests_number_idx
+           ON customer_requests(request_number) WHERE request_number IS NOT NULL"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS request_number_counter (
+               id INTEGER PRIMARY KEY CHECK(id = 1),
+               last_number INTEGER NOT NULL CHECK(last_number >= 0)
+           )"""
+    )
+    conn.execute(
+        """INSERT OR IGNORE INTO request_number_counter(id, last_number)
+           SELECT 1, COALESCE(MAX(CAST(SUBSTR(request_number, 5) AS INTEGER)), 0)
+           FROM customer_requests"""
+    )
+
+
 class BoardInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -95,6 +127,18 @@ class RequestBoard:
         self.actor_id = context.actor["id"]
         self.actor_name = context.actor.get("full_name") or context.actor.get("username") or str(self.actor_id)
         self.role = context.actor["role"]
+
+    def allocate_number(self, conn):
+        if self.context.company_id == LEGACY_COMPANY_ID:
+            prefix = "CMT"
+        elif self.context.company_name.strip().casefold() == "sirnice":
+            prefix = "SRN"
+        else:
+            return None
+        row = conn.execute(
+            "UPDATE request_number_counter SET last_number = last_number + 1 WHERE id = 1 RETURNING last_number"
+        ).fetchone()
+        return f"{prefix}-{row['last_number']:04d}"
 
     def require_board(self):
         if self.role not in {"admin", "user", "observer"}:
@@ -264,7 +308,7 @@ def create_request_board_router(get_requests_context):
                 params,
             ).fetchall()
             supply = add_supply_state(conn, rows, repo.actor_id, repo.role)
-            term = q.strip().casefold()
+            term = q.strip().removeprefix("№").strip().casefold()
             return {
                 "requests": [
                     {
@@ -281,7 +325,7 @@ def create_request_board_router(get_requests_context):
                         **supply.get(row["id"], {}),
                     } for row in rows
                     if not term or any(term in (row[key] or "").casefold()
-                                       for key in ("title", "contact_name", "contact_phone", "client_name"))
+                                       for key in ("title", "contact_name", "contact_phone", "client_name", "request_number"))
                 ],
                 "can_create": repo.role in {"user", "admin"},
                 "can_manage_stages": repo.role == "admin",
@@ -308,10 +352,10 @@ def create_request_board_router(get_requests_context):
                 now = utc_now()
                 row = conn.execute(
                     """INSERT INTO customer_requests(creator_user_id, creator_name, stage_id, client_id,
-                       client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key)
-                       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key, request_number)
+                       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                     (repo.actor_id, repo.actor_name, payload.client_id, client["name"] if client else None,
-                     contact_name, contact_phone, payload.title, now, now, payload.operation_key),
+                     contact_name, contact_phone, payload.title, now, now, payload.operation_key, repo.allocate_number(conn)),
                 ).fetchone()
                 repo.add_event(conn, row["id"], "created")
                 if client:
