@@ -496,6 +496,31 @@ class CommercialOfferApiTest(unittest.TestCase):
         details_response = self.client.get(f"/api/commercial-offers/{offer_id}")
         self.assertEqual(details_response.status_code, 404)
 
+    def test_draft_operation_key_replays_the_same_offer_and_keyless_drafts_stay_independent(self) -> None:
+        body = {
+            "clientName": "ООО Повтор",
+            "operationKey": "draft-retry-0001",
+            "lines": [{"article": "RETRY-1", "name": "Позиция", "qty": 2, "priceVat": 100}],
+        }
+        first = self.client.post("/api/commercial-offers/from-draft", json=body)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertIsNone(first.json()["offer"]["requestId"])
+        self.assertIsNone(first.json()["offer"]["requestNumber"])
+        replay = self.client.post("/api/commercial-offers/from-draft", json=body)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+
+        changed = self.client.post("/api/commercial-offers/from-draft", json={**body, "notes": "Другое"})
+        self.assertEqual(changed.status_code, 409, changed.text)
+        self.assertEqual(changed.json()["detail"], "Эта отправка уже сохранила другое КП.")
+
+        keyless = {key: value for key, value in body.items() if key != "operationKey"}
+        for _ in range(2):
+            self.assertEqual(self.client.post("/api/commercial-offers/from-draft", json=keyless).status_code, 200)
+        items = self.client.get("/api/commercial-offers").json()["items"]
+        self.assertEqual(len(items), 3)
+        self.assertEqual({item["requestNumber"] for item in items}, {None})
+
     def test_draft_lines_reject_non_finite_quantity_and_price(self) -> None:
         # Without finite validation, NaN passes comparison checks and is persisted.
         valid_line = {"article": "FINITE-1", "name": "Позиция", "qty": 1, "priceVat": 100}

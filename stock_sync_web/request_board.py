@@ -194,11 +194,14 @@ class RequestBoard:
     def request_extras(self, conn, request_ids):
         """Сводка позиций и КП для карточек заявок: {id: {line_count, lines_need_supply, offer_count, latest_offer}}."""
         from stock_sync_web.request_lines import line_summary
+        from stock_sync_web.request_offers import offer_summary
 
-        return {
-            request_id: {**summary, "offer_count": 0, "latest_offer": None}
-            for request_id, summary in line_summary(conn, request_ids).items()
-        }
+        lines = line_summary(conn, request_ids)
+        if self.role == "supplier":
+            # Снабженцу КП заявки не показываются.
+            return {request_id: {**summary, "offer_count": 0, "latest_offer": None} for request_id, summary in lines.items()}
+        offers = offer_summary(conn, request_ids)
+        return {request_id: {**summary, **offers[request_id]} for request_id, summary in lines.items()}
 
     def full_record(self, conn, row):
         return {**self.request_record(row), **self.request_extras(conn, [row["id"]])[row["id"]]}
