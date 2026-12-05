@@ -57,7 +57,8 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert row["due_at"] == "2099-12-03T08:15:00+00:00"
     assert row["first_unread_message_id"] == question.json()["message_id"]
     assert api.get("/api/requests", headers=creator).json()["requests"][0] == row
-    assert api.get("/api/supply", headers=winner).json()["requests"][0]["first_unread_message_id"] == sent.json()["message_id"]
+    # Передача не считается непрочитанной и первым непрочитанным не бывает (ADR 0010).
+    assert api.get("/api/supply", headers=winner).json()["requests"][0]["first_unread_message_id"] is None
     assert api.get("/api/requests", headers={"X-Company-Id": "invalid", **creator}).status_code == 403
     assert api.post(f"{crm}/messages/read", headers=creator, json=question.json()).status_code == 200
     own_message = send(f"{crm}/messages", creator, "own", body="follow-up")
@@ -89,11 +90,12 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert api.post(f"{crm}/messages/read", headers=observer, json={"message_id": last_id}).status_code == 403
     assert api.post(f"{crm}/messages/read", headers=creator, json={"message_id": last_id}).status_code == 200
     assert api.get("/api/requests", headers=creator).json()["requests"][0]["unread_count"] == 0
-    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 4
+    # Коллега-менеджер не участвует в заявке: непрочитанных у него нет.
+    assert api.get("/api/requests", headers=colleague).json()["requests"][0]["unread_count"] == 0
     with service.db.transaction() as conn:
         assert [row["kind"] for row in conn.execute(
             "SELECT kind FROM request_notification_events WHERE request_id = ? ORDER BY id", (request_id,),
-        )] == ["supply_requested", "supplier_message", "supply_answered"]
+        )] == ["supply_requested", "supply_claimed", "supplier_message", "manager_message", "supply_answered"]
     assert api.delete(crm, headers=admin, params={"confirm": True}).status_code == 200
     assert api.get(file_url, headers=creator).status_code == 404
 

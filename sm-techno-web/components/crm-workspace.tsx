@@ -3,6 +3,7 @@
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
+import { ClientRequestsPanel } from "@/components/crm/client-requests-panel";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type SetStateAction, type SubmitEvent } from "react";
 
@@ -140,7 +141,7 @@ function CrmWorkspaceEntry() {
   if (rawId !== null) {
     const clientId = Number(rawId);
     if (!/^[1-9][0-9]*$/.test(rawId) || !Number.isSafeInteger(clientId)) return <p role="alert">Некорректная карточка клиента.</p>;
-    return <DocumentClientEntry key={`${company?.id}:${user.id}:${clientId}`} clientId={clientId} showDocuments={search.has("documents")} />;
+    return <DocumentClientEntry key={`${company?.id}:${user.id}:${clientId}`} clientId={clientId} showDocuments={search.has("documents") && search.get("section") !== "overview"} />;
   }
   return <CrmWorkspaceFull key={`${company?.id}:${user.id}`} usesAllocation={usesAllocation} />;
 }
@@ -1483,6 +1484,7 @@ function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompa
         <div className="mt-4"><button type="button" aria-expanded={documentsOpen} className="min-h-10 rounded-lg border border-[var(--border-color)] px-3 text-sm font-semibold" onClick={() => setDocumentsOpen((open) => !open)}>Документы клиента</button>{documentsOpen ? <div className="mt-3"><ClientDocumentsPanel key={currentClient.id} clientId={currentClient.id} isAdmin={controllerOptions.isAdmin} /></div> : null}</div>
         <ClientSalesPanel key={currentClient.id} clientId={currentClient.id} isAdmin={controllerOptions.isAdmin || !!controllerOptions.readOnly} readOnly={controllerOptions.readOnly} />
         {pipelineCompanyId && <ClientDealsPanel key={`${pipelineCompanyId}:${currentClient.id}`} companyId={pipelineCompanyId} clientId={currentClient.id} editable={canEditWorkspace} />}
+        <ClientRequestsPanel key={`requests:${currentClient.id}`} clientId={currentClient.id} canCreate={canEditWorkspace} />
         {isLoading ? <div className="mt-5"><LoadingRows /></div> : (
           <div className="mt-5 grid gap-4 lg:grid-cols-3">
             <DetailSection title="Реквизиты компании">

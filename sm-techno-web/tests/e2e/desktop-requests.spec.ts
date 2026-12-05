@@ -64,15 +64,14 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(navigation.getByRole('link', { name: 'Снабжение' })).toHaveCount(0);
 
   await board.getByRole('button', { name: 'Новая заявка' }).click();
-  const form = board.locator('form').filter({ has: page.getByRole('heading', { name: 'Новая заявка' }) });
-  await form.getByLabel('Тема').fill(ownTitle);
+  const form = page.getByRole('dialog', { name: 'Новая заявка' });
+  await form.getByLabel('Что нужно').fill(ownTitle);
   async function chooseClient(name: string) {
     await form.getByLabel('Клиент CRM').fill(name);
-    await form.getByRole('button', { name: 'Найти клиента' }).click();
     await form.getByRole('button', { name: new RegExp(name) }).click();
   }
   await form.getByLabel('Клиент CRM').fill(hiddenClient);
-  await form.getByRole('button', { name: 'Найти клиента' }).click();
+  await form.getByLabel('Клиент CRM').press('Enter');
   await expect(form.getByText('Клиенты не найдены.')).toBeVisible();
   await chooseClient(firstClient);
   await expect(form.getByLabel('Имя контакта')).toHaveValue(firstContact);
@@ -106,6 +105,9 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByText(handoffText, { exact: true }).last()).toBeInViewport();
   await page.screenshot({ path: info.outputPath('desktop-request.png') });
 
+  // У менеджера по умолчанию «Мои»; заявку коллеги показывает «Все», выбор живёт в URL.
+  await board.getByRole('button', { name: 'Все', exact: true }).click();
+  await expect(page).toHaveURL(/mine=0/);
   const listing = board.getByRole('complementary', { name: 'Список заявок' });
   const ownLink = listing.getByRole('link', { name: new RegExp(ownTitle) });
   const foreignLink = listing.getByRole('link', { name: new RegExp(foreignTitle) });
@@ -115,13 +117,19 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByRole('status').filter({ hasText: 'перемещена в этап' })).toContainText(stageName);
   await page.reload();
   await expect(ownLink).toContainText(stageName);
-  await expect(card.getByRole('button', { name: 'Переместить' })).toBeVisible();
+  await board.getByRole('button', { name: 'Действия с заявкой' }).click();
+  const actions = page.getByRole('dialog', { name: 'Действия с заявкой' });
+  await expect(actions.getByRole('button', { name: 'Переместить' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actions).toHaveCount(0);
 
   await expect(foreignLink).toHaveAttribute('draggable', 'false');
   await foreignLink.dragTo(target);
   await foreignLink.click();
   await expect(board.getByRole('heading', { name: foreignTitle, exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Переместить' })).toHaveCount(0);
+  // Чужую заявку менеджер не перемещает и не меняет: меню действий у неё нет.
+  const foreignMenu = board.getByRole('button', { name: 'Действия с заявкой' });
+  await expect(foreignMenu).toHaveCount(0);
   const rejected = await request.patch(`/api/requests/${foreign.id}/stage`, {
     headers: operator, data: { stage_id: stage.id },
   });
@@ -155,8 +163,8 @@ test('desktop opens the card with chat and saves authorized stage drops', async 
   await expect(board.getByRole('heading', { name: 'Переписка со снабжением', exact: true })).toBeVisible();
   await board.getByRole('link', { name: 'К доске заявок', exact: true }).click();
   await expect(destination.getByRole('link', { name: new RegExp(ownTitle) })).toBeVisible();
-  await board.getByLabel('Поиск заявок', { exact: true }).fill(ownTitle);
-  await board.getByRole('button', { name: 'Найти', exact: true }).click();
+  await board.getByRole('searchbox', { name: 'Поиск заявок', exact: true }).fill(ownTitle);
+  await expect(page).toHaveURL(/q=/);
   await expect(kanban.getByRole('link', { name: new RegExp(foreignTitle) })).toHaveCount(0);
   await expect(destination.getByLabel('Заявок: 1', { exact: true })).toBeVisible();
 });

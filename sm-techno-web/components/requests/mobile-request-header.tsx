@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowLeft, Building2, ClipboardList, Files, MessageCircle, Phone } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { withCompanyContext } from '@/lib/company-context';
 
 export type MobileRequestTab = 'card' | 'chat' | 'files';
@@ -35,7 +35,7 @@ const tabs = [
   { id: 'files', label: 'Файлы', Icon: Files },
 ] as const;
 
-export function MobileRequestHeader({ companyId, route, requestId, title, client, phone, backPath, backLabel, tab, query, unread = 0 }: {
+export function MobileRequestHeader({ companyId, route, requestId, title, client, phone, backPath, backLabel, tab, query, unread = 0, actions }: {
   companyId: string;
   route: '/requests' | '/supply';
   requestId: number;
@@ -47,6 +47,8 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
   tab: MobileRequestTab;
   query: string;
   unread?: number;
+  /** Кнопка меню «⋯» карточки заявки. */
+  actions?: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
@@ -78,11 +80,14 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
       {phone && <a className="crm-control grid size-11 shrink-0 place-items-center" aria-label="Позвонить клиенту" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
         <Phone size={18} aria-hidden="true" />
       </a>}
+      {actions}
     </div>
     <nav aria-label="Разделы заявки" className="grid grid-cols-3 gap-1">
       {tabs.map(({ id, label, Icon }) => {
         const params = new URLSearchParams(query);
         params.delete('companyId');
+        // Форма передачи открывается по handoff=1 один раз; при смене вкладки её не переоткрываем.
+        params.delete('handoff');
         params.set('request', String(requestId));
         params.set('tab', id);
         return <Link key={id} href={withCompanyContext(`${route}?${params}`, companyId)} replace scroll={false}

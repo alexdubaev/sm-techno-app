@@ -15,9 +15,12 @@ test('CRM keeps the same section menu when changing lists and using Back', async
     const links = sidebar.locator(`[id="${await group.getAttribute('aria-controls')}"]`);
     await links.getByRole('link', { name: 'Клиенты', exact: true }).click();
   }
-  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  // «CRM» в доке открывает сразу список заявок; пункт «Клиенты» в боковом меню — клиентов.
+  const viaDock = page.viewportSize()!.width < 1280;
+  await expect(page).toHaveURL(viaDock ? /\/requests(?:\?|$)/ : /\/crm(?:\?|$)/);
   const menu = page.getByRole('navigation', { name: 'Разделы CRM' });
   await expect(menu.getByRole('link', { name: 'Клиенты' })).toBeVisible();
+  await expect(menu.locator('[aria-current="page"]')).toHaveText(viaDock ? 'Заявки' : 'Клиенты');
   const original = await menu.elementHandle();
   const position = await menu.boundingBox();
   for (const section of ['Клиенты', 'Заявки', 'Снабжение', 'Клиенты']) {
@@ -39,4 +42,13 @@ test('CRM keeps the same section menu when changing lists and using Back', async
   }
   await page.goBack();
   await expect(menu.getByRole('link', { name: 'Снабжение' })).toHaveAttribute('aria-current', 'page');
+});
+
+test('supplier does not get a section menu with a single tab', async ({ page, request }) => {
+  const login = await request.post('/api/auth/login', { data: { username: 'supplier', password: 'supplier-e2e-password' } });
+  expect(login.ok()).toBe(true);
+  await page.addInitScript(session => localStorage.setItem('sm-techno-auth-session', JSON.stringify(session)), await login.json());
+  await page.goto('/supply');
+  await expect(page.getByRole('heading', { name: 'Снабжение' }).first()).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Разделы CRM' })).toHaveCount(0);
 });

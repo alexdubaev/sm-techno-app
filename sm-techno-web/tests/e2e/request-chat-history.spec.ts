@@ -84,6 +84,9 @@ test('opens a message older than the latest page and downloads its protected att
     await page.getByRole('button', { name: 'Скачать marking.png' }).click();
     expect((await download).suggestedFilename()).toBe('marking.png');
     expect(await unreadCount()).toBe(53);
+    // Непрочитанный ответ снабжения: основная кнопка «Открыть ответ» ведёт к нему в чат.
+    const opener = page.getByRole('group', { name: 'Основное действие' }).getByRole('link', { name: 'Открыть ответ' });
+    await expect(opener).toHaveAttribute('href', /tab=chat&message=answer/);
   }
   await page.goto(`${detail}&tab=chat&message=${first.id}`);
   if (!mobile) await expect(page.getByRole('heading', { name: 'Переписка со снабжением', exact: true })).toBeVisible();
@@ -92,6 +95,15 @@ test('opens a message older than the latest page and downloads its protected att
   await expect(target).toHaveAttribute('aria-current', 'true');
   await expect(target).toBeInViewport();
   await expect.poll(unreadCount).toBe(51);
+  if (mobile) {
+    // Ответ прочитан, вопросы снабжения — нет: «Ответить снабжению (N)» ведёт к первому непрочитанному.
+    const listed = await request.get('/api/requests', { headers: operator });
+    const { first_unread_message_id: firstUnread } = (await listed.json()).requests.find((entry: { id: number }) => entry.id === id);
+    await page.goto(`${detail}&tab=card`);
+    const reply = page.getByRole('group', { name: 'Основное действие' }).getByRole('link', { name: 'Ответить снабжению (51)' });
+    await expect(reply).toBeInViewport();
+    await expect(reply).toHaveAttribute('href', new RegExp(`message=${firstUnread}(&|$)`));
+  }
   await page.goto(`${detail}&tab=chat&message=answer`);
   const answer = page.locator('li[aria-current="true"]').filter({ hasText: 'Маркировка подтверждена' });
   await expect(answer).toBeInViewport();

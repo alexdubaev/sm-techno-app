@@ -21,11 +21,14 @@ export function CrmSectionNav() {
   const mobile = useMobileRequestViewport();
   const area = pathname.split('/')[1];
   const clients = area === 'crm' && (mobile === false || params.has('client') || params.has('documents') || params.get('view') === 'clients');
+  // Телефонная главная /crm («Требуют внимания») не совпадает ни с одним разделом — ничего не подсвечено.
   const active = clients ? 'clients' : area;
   if (!company || !companyId) return null;
   const visible = sections.filter(({ id }) =>
     id === 'supply' ? company.role === 'admin' || company.role === 'supplier' : company.role !== 'supplier'
   );
+  // Полоса из одной вкладки (снабженец) ничего не переключает — не показываем.
+  if (visible.length < 2) return null;
   return <nav className="crm-panel mb-3 flex flex-wrap gap-1.5 p-2 md:gap-2" aria-label="Разделы CRM">
     {visible.map(({ id, path, label, icon: Icon }) => <Link key={id}
       href={withCompanyContext(path, companyId)} aria-current={active === id ? 'page' : undefined}

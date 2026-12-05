@@ -1,16 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react';
+import {
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Paperclip, Send } from 'lucide-react';
+import { Camera, MoreHorizontal, Paperclip, Send } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
+import { CrmSheet } from '@/components/crm/crm-sheet';
+import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
+import { dueView, managerStatus, supplyStatus } from '@/components/requests/request-status';
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import {
   markObservedRequest, readObservedRequest, supplyDate, supplyRequest, type ChatMessage, type Scope, type Thread,
 } from './supply-api';
 
-import { MobileChatAttachment, MobileFileList, MobileSupplySummary } from './mobile-request-chat';
+import { MobileChatAttachment, MobileFileList, MobileSupplySummary, SupplyAnswerCard } from './mobile-request-chat';
 import { useVisibleRequestCursor } from './use-visible-request-cursor';
 
 function isAccessLost(issue: unknown) {
@@ -27,19 +32,156 @@ const MODE_LABELS = {
 const FIELD = 'crm-field min-h-11 w-full rounded-[var(--app-control-radius)] border px-3 py-2 text-sm';
 const PRIMARY = 'app-action-button app-action-button--wrap min-h-11 px-3 py-2';
 const BUTTON = `${PRIMARY} app-action-button--secondary`;
+const ICON_BUTTON = 'crm-control grid size-11 shrink-0 place-items-center';
+const MENU_ITEM = 'crm-control flex min-h-11 w-full items-center px-3 text-left text-sm font-semibold';
+// Выбранный пресет: как у чипов шапки заявок (`!` перекрывает оформление .crm-control).
+const PRESSED = 'aria-pressed:border-transparent! aria-pressed:[background:var(--crm-nav-background)]! aria-pressed:text-white';
+const CHIP = `crm-control inline-flex min-h-11 items-center px-3 text-sm font-semibold ${PRESSED}`;
 const FILE_TYPES = '.jpg,.jpeg,.png,.gif,.webp,.heic,.heif,.pdf,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,.txt';
 const BYTE_LIMIT = 1024 * 1024;
+const HOUR = 3_600_000;
 
-function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly = false }: {
-  mode: Mode; companyId: string; url: string; sent: () => void; close?: () => void; compact?: boolean; fileOnly?: boolean;
+// ---- Срок ответа: пресеты и запрет прошедшего времени ----
+
+export type DuePreset = 'none' | '2h' | 'today18' | 'tomorrow12' | 'custom';
+/** value — локальное время в формате datetime-local («2026-12-05T12:00»); пустое — без срока. */
+export type DueChoice = { preset: DuePreset; value: string };
+export const noDue: DueChoice = { preset: 'none', value: '' };
+type FixedPreset = Exclude<DuePreset, 'none' | 'custom'>;
+
+const two = (value: number) => String(value).padStart(2, '0');
+
+export function localInputValue(date: Date) {
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+/** «Через 2 ч», «Сегодня до 18:00» (пока 18:00 не наступило), «Завтра до 12:00». «Свой срок» — отдельная кнопка. */
+export function duePresets(now: Date = new Date()): { key: FixedPreset; label: string; value: string }[] {
+  const presets: { key: FixedPreset; label: string; value: string }[] = [
+    { key: '2h', label: 'Через 2 ч', value: localInputValue(new Date(now.getTime() + 2 * HOUR)) },
+  ];
+  const evening = new Date(now);
+  evening.setHours(18, 0, 0, 0);
+  if (evening > now) presets.push({ key: 'today18', label: 'Сегодня до 18:00', value: localInputValue(evening) });
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(12, 0, 0, 0);
+  presets.push({ key: 'tomorrow12', label: 'Завтра до 12:00', value: localInputValue(tomorrow) });
+  return presets;
+}
+
+/** Ошибка выбранного срока или пустая строка. Прошедшее время отклоняет и сервер (422). */
+export function dueError(value: string, now: Date = new Date()) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Укажите дату и время ответа.';
+  return date <= now ? 'Срок ответа уже прошёл. Выберите время позже.' : '';
+}
+
+export function DuePicker({ value, onChange, legend, optional = false, disabled = false }: {
+  value: DueChoice; onChange: (value: DueChoice) => void; legend: string; optional?: boolean; disabled?: boolean;
 }) {
-  const [files, setFiles] = useState<File[]>([]);
-  const [text, setText] = useState('');
-  const [due, setDue] = useState('');
+  const presets = duePresets();
+  const chosen = value.value && value.preset !== 'custom' ? new Date(value.value) : null;
+  return <fieldset className="grid min-w-0 gap-2" disabled={disabled}>
+    <legend className="mb-1 text-sm font-medium">{legend}</legend>
+    <div className="flex flex-wrap gap-2">
+      {optional && <button type="button" className={CHIP} aria-pressed={value.preset === 'none'} onClick={() => onChange(noDue)}>Без срока</button>}
+      {presets.map((preset) => <button key={preset.key} type="button" className={CHIP} aria-pressed={value.preset === preset.key}
+        onClick={() => onChange({ preset: preset.key, value: preset.value })}>{preset.label}</button>)}
+      <button type="button" className={CHIP} aria-pressed={value.preset === 'custom'}
+        onClick={() => onChange({ preset: 'custom', value: value.value })}>Свой срок</button>
+    </div>
+    {value.preset === 'custom' && <label className="grid max-w-xs gap-1 text-sm font-medium">
+      Дата и время ответа
+      <input type="datetime-local" className={FIELD} value={value.value} min={localInputValue(new Date())}
+        onChange={(event) => onChange({ preset: 'custom', value: event.target.value })} />
+    </label>}
+    {chosen && !Number.isNaN(chosen.getTime()) && <p className="text-xs text-[var(--text-secondary)]">
+      Ответить до {supplyDate(chosen.toISOString())}
+    </p>}
+  </fieldset>;
+}
+
+// ---- Черновики: текст, срок и ключ операции — в sessionStorage (переживают перезагрузку), файлы — в памяти вкладки ----
+
+/**
+ * `operation` — ключ идемпотентности первой попытки отправки. Хранится с черновиком: если ответ сервера
+ * потерялся, повтор того же черновика после смены вкладки не создаст второе сообщение.
+ */
+type Draft = { text: string; due: DueChoice; files: File[]; operation?: string };
+const draftMemory = new Map<string, Draft>();
+const presetKeys: DuePreset[] = ['none', '2h', 'today18', 'tomorrow12', 'custom'];
+
+function draftStorageKey(key: string) {
+  return `request-draft:${key}`;
+}
+
+function readDraft(key: string): Draft {
+  const memory = draftMemory.get(key);
+  try {
+    const raw = window.sessionStorage.getItem(draftStorageKey(key));
+    const saved = raw ? JSON.parse(raw) as { text?: unknown; due?: { preset?: unknown; value?: unknown }; operation?: unknown } : null;
+    const preset = presetKeys.find((item) => item === saved?.due?.preset);
+    const value = typeof saved?.due?.value === 'string' ? saved.due.value : '';
+    // Пресеты сохранены абсолютным временем. Если пресет сейчас означает другое время (прошла минута после
+    // «Через 2 ч», наступил новый день), показываем сохранённое время как «Свой срок»: подпись не врёт о сроке.
+    const current = duePresets().find((item) => item.key === preset);
+    const due: DueChoice = !preset || !value || preset === 'none' ? noDue
+      : preset === 'custom' || current?.value === value ? { preset, value } : { preset: 'custom', value };
+    return {
+      text: typeof saved?.text === 'string' ? saved.text : '',
+      due,
+      files: memory?.files ?? [],
+      operation: typeof saved?.operation === 'string' ? saved.operation : memory?.operation,
+    };
+  } catch {
+    return memory ?? { text: '', due: noDue, files: [] };
+  }
+}
+
+function writeDraft(key: string, draft: Draft) {
+  draftMemory.set(key, draft);
+  try {
+    if (!draft.text && draft.due.preset === 'none' && !draft.operation) window.sessionStorage.removeItem(draftStorageKey(key));
+    else window.sessionStorage.setItem(draftStorageKey(key), JSON.stringify({ text: draft.text, due: draft.due, operation: draft.operation }));
+  } catch {
+    // Хранилище вкладки недоступно: черновик остаётся в памяти.
+  }
+}
+
+function clearDraft(key: string) {
+  draftMemory.delete(key);
+  try {
+    window.sessionStorage.removeItem(draftStorageKey(key));
+  } catch {
+    // Хранилище вкладки недоступно.
+  }
+}
+
+/** Ключ идемпотентности операции. Префикс разводит пространства ключей (например, повторный запрос и сообщения чата). */
+export function operationKey(prefix = '') {
+  return prefix + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Форма отправки: передача, сообщение или итоговый ответ. Черновик общий для всех экземпляров одной заявки и режима. */
+export function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly = false, bare = false }: {
+  mode: Mode; companyId: string; url: string; sent: () => void; close?: () => void; compact?: boolean; fileOnly?: boolean;
+  /** Без собственной панели — внутри шторки. */
+  bare?: boolean;
+}) {
+  const key = `${companyId}:${url}:${mode}${fileOnly ? ':files' : ''}`;
+  const [draft, setDraft] = useState(() => readDraft(key));
+  const { text, due, files } = draft;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const operation = useRef<string>(null);
   const submitting = useRef(false);
+
+  function update(patch: Partial<Draft>) {
+    const next = { ...draft, ...patch };
+    writeDraft(key, next);
+    setDraft(next);
+  }
 
   function pick(picked: FileList | null) {
     if (!picked?.length) return;
@@ -50,7 +192,7 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
       return;
     }
     setError('');
-    setFiles(updated);
+    update({ files: updated });
   }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -60,21 +202,26 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
       setError(fileOnly ? 'Приложите хотя бы один файл.' : 'Добавьте текст или файл.');
       return;
     }
+    const lateDue = mode === 'handoff' ? dueError(due.value) : '';
+    if (lateDue) {
+      setError(lateDue);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setError('');
-    operation.current ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    // Ключ живёт в черновике до успешной отправки: повтор после потерянного ответа сервер узнаёт.
+    const operation = draft.operation ?? operationKey();
+    if (!draft.operation) update({ operation });
     try {
       const form = new FormData();
-      form.set('operation_key', operation.current);
+      form.set('operation_key', operation);
       form.set('body', text);
-      if (mode === 'handoff' && due) form.set('due_at', new Date(due).toISOString());
+      if (mode === 'handoff' && due.value) form.set('due_at', new Date(due.value).toISOString());
       for (const file of files) form.append('files', file);
       await supplyRequest(companyId, `${url}/${mode}`, { method: 'POST', body: form });
-      operation.current = null;
-      setText('');
-      setDue('');
-      setFiles([]);
+      clearDraft(key);
+      setDraft({ text: '', due: noDue, files: [] });
       sent();
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : 'Не удалось отправить.');
@@ -84,15 +231,14 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
     }
   }
 
-  return <form className={compact ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2" : "crm-panel grid gap-3 p-3"} onSubmit={(event) => void submit(event)}>
+  const frame = compact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2' : bare ? 'grid gap-3' : 'crm-panel grid gap-3 p-3';
+  return <form className={frame} onSubmit={(event) => void submit(event)}>
     <label className={compact ? "col-start-2 row-start-1" : "grid gap-1 text-sm font-medium"}>
       <span className={compact ? 'sr-only' : undefined}>{mode === 'messages' ? 'Сообщение' : mode === 'handoff' ? 'Комментарий (необязательно)' : 'Итоговый ответ'}</span>
-      <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => setText(event.target.value)} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} />
+      <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => update({ text: event.target.value })} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} />
     </label>
-    {mode === 'handoff' && <label className="grid min-w-0 max-w-xs gap-1 text-sm font-medium">
-      Срок ответа (необязательно)
-      <input type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} className={FIELD} disabled={busy} />
-    </label>}
+    {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy}
+      onChange={(value) => { setError(''); update({ due: value }); }} />}
     <div className={compact ? "col-start-1 row-start-1 flex gap-1" : "flex flex-wrap gap-2"}>
       <label className={compact ? `${BUTTON} relative w-11 p-0 focus-within:ring-2` : BUTTON}>
         {compact ? <><Paperclip className="size-5" aria-hidden /><span className="sr-only">Прикрепить файлы</span></> : 'Прикрепить файлы'}
@@ -114,7 +260,7 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
       <li key={index} className="crm-control flex min-w-0 items-center justify-between gap-2 px-2">
         <span className="break-all">{file.name}</span>
         <button className="min-h-11 px-2 font-medium" type="button" disabled={busy} aria-label={`Убрать ${file.name}`}
-          onClick={() => setFiles((existing) => existing.filter((_, position) => position !== index))}>Убрать</button>
+          onClick={() => update({ files: files.filter((_, position) => position !== index) })}>Убрать</button>
       </li>)}
     </ul>}
     {error && <p className="col-span-full text-sm text-red-600" role="alert">{error}</p>}
@@ -126,6 +272,44 @@ function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly
       {close && <button className={BUTTON} type="button" onClick={close} disabled={busy}>Отмена</button>}
     </div>
   </form>;
+}
+
+/**
+ * Полоса основной кнопки. Телефон: у нижнего края экрана (портал — не зависит от высоты родителя) и отступ
+ * в потоке под ней. Десктоп: липкая полоса внизу своей колонки.
+ */
+export function RequestActionBar({ mobile, children }: { mobile: boolean; children: ReactNode }) {
+  const bar = <fieldset aria-label="Основное действие" className="crm-panel crm-sticky flex min-w-0 items-center gap-2 p-2">{children}</fieldset>;
+  if (!mobile) return <div className="sticky bottom-3 z-20">{bar}</div>;
+  return <>
+    <div aria-hidden className="h-20" />
+    {createPortal(<div className="crm-request-ui fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] md:hidden">{bar}</div>, document.body)}
+  </>;
+}
+
+// ---- Связь с карточкой заявки менеджера ----
+
+/** Что переписка сообщает карточке заявки: снабжение, права, итоговый ответ и управление формой передачи. */
+export type RequestThreadState = {
+  thread?: Thread;
+  answer?: ChatMessage;
+  loading: boolean;
+  refresh: () => void;
+  openHandoff: () => void;
+};
+export type RequestChatBridge = {
+  report: (state: RequestThreadState) => void;
+  /** Обновить карточку (история) и список после отправки из переписки. */
+  reloadDetail: () => void;
+};
+/** Даёт карточка заявки (request-detail.tsx); без неё переписка работает сама по себе. */
+export const RequestChatBridgeContext = createContext<RequestChatBridge | null>(null);
+
+function dropHandoffParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('handoff')) return;
+  url.searchParams.delete('handoff');
+  window.history.replaceState(window.history.state, '', url);
 }
 
 
@@ -153,16 +337,20 @@ function RequestConversation({
   companyId, requestId, scope, reload, onAccessLost, mobileTab, messageId, creatorUserId, creatorName, summaryTarget, actorId, supplierUserId,
 }: RequestChatProps & { actorId?: number; supplierUserId?: number }) {
   const url = `/api/${scope}/${requestId}`;
+  const bridge = useContext(RequestChatBridgeContext);
   const [snapshot, setSnapshot] = useState<{
     thread: Thread;
     older?: { messages: ChatMessage[]; before: number | null };
   }>();
   const { thread, older } = snapshot ?? {};
-  const [mode, setMode] = useState<Mode>('messages');
+  // Шторки переписки: передача (менеджер), итоговый ответ и меню (снабжение).
+  const [sheet, setSheet] = useState<'handoff' | 'answer' | 'menu' | null>(null);
   const [error, setError] = useState('');
+  const [sheetError, setSheetError] = useState('');
   const [historyError, setHistoryError] = useState('');
   const [unavailable, setUnavailable] = useState(false);
   const [claiming, setClaiming] = useState(false);
+  const [releasing, setReleasing] = useState(false);
   const [filesComposer, setFilesComposer] = useState(false);
   const [desktopFilesOpen, setDesktopFilesOpen] = useState(false);
   const [requestedBefore, setRequestedBefore] = useState<number>();
@@ -180,6 +368,7 @@ function RequestConversation({
   const mounted = useRef(false);
   const revoked = useRef(false);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const openHandoff = useCallback(() => setSheet('handoff'), []);
   const loseAccess = useCallback(() => {
     if (revoked.current) return;
     revoked.current = true;
@@ -235,14 +424,16 @@ function RequestConversation({
     };
   }, [companyId, url, revision, unavailable, loseAccess]);
 
-  const indexedMessages = new Map<number, ChatMessage>();
-  for (const message of [...older?.messages ?? [], ...thread?.messages ?? []]) indexedMessages.set(message.id, message);
-  const messages = [...indexedMessages.values()].sort((first, second) => first.id - second.id);
+  const { indexedMessages, messages } = useMemo(() => {
+    const index = new Map<number, ChatMessage>();
+    for (const message of [...older?.messages ?? [], ...thread?.messages ?? []]) index.set(message.id, message);
+    return { indexedMessages: index, messages: [...index.values()].sort((first, second) => first.id - second.id) };
+  }, [older, thread]);
   const before = older ? older.before : thread?.before;
   const viewingChat = !mobileTab || mobileTab === 'chat';
   const chatLink = viewingChat ? messageId : undefined;
   const incoming = messages.filter((message) => message.actor_user_id !== actorId);
-  const finalAnswer = messages.findLast((message) => message.kind === 'answer');
+  const finalAnswer = useMemo(() => messages.findLast((message) => message.kind === 'answer'), [messages]);
   const observerUnread = Math.max(0, (thread?.personal_message_count ?? 0)
     - (chatLink === 'unread' && actorId ? readObservedRequest(companyId, actorId, requestId) : 0));
   const symbolicTarget = chatLink === 'answer'
@@ -263,8 +454,14 @@ function RequestConversation({
   const hasEarlier = !!before || visibleMessages.length < messages.length;
   const targetNeedsHistory = !!chatLink && !targetFound && (typeof chatLink === 'number'
     ? chatLink < (before ?? 0) : chatLink === 'answer' || observerUnread > 0);
+  // На «Карточке» (телефон) и в сводке (десктоп) нужен итоговый ответ — там история догружается целиком.
   const automaticHistory = !!summaryTarget || desktopFilesOpen || mobileTab === 'files' || mobileTab === 'card' || targetNeedsHistory;
   const loadingHistory = !!thread && !!before && !historyError && (automaticHistory || requestedBefore === before);
+
+  // Карточка заявки менеджера строит степпер, основную кнопку и блок ответа по этим данным.
+  useEffect(() => {
+    bridge?.report({ thread, answer: finalAnswer, loading: loadingHistory, refresh, openHandoff });
+  }, [bridge, thread, finalAnswer, loadingHistory, refresh, openHandoff]);
 
   useEffect(() => {
     if (!loadingHistory || !before) return;
@@ -404,13 +601,38 @@ function RequestConversation({
     }
   }
 
+  async function release() {
+    setReleasing(true);
+    setSheetError('');
+    try {
+      await supplyRequest(companyId, `${url}/release`, { method: 'POST' });
+      if (mounted.current) setSheet(null);
+    } catch (issue) {
+      if (mounted.current) setSheetError(issue instanceof Error ? issue.message : 'Не удалось снять заявку.');
+    } finally {
+      if (mounted.current) {
+        setReleasing(false);
+        refresh();
+        reload();
+      }
+    }
+  }
+
+  function closeSheet() {
+    if (sheet === 'handoff') dropHandoffParam();
+    setSheet(null);
+    setSheetError('');
+  }
+
   function sent() {
     if (!mounted.current || revoked.current) return;
     if (viewingChat) scrollAfterSend.current = last;
-    setMode('messages');
+    if (sheet) closeSheet();
     setFilesComposer(false);
     refresh();
-    reload();
+    // Карточка менеджера обновляет и историю (передача, ответ), не только список.
+    if (bridge) bridge.reloadDetail();
+    else reload();
   }
 
   async function download(fileId: number, filename: string) {
@@ -426,15 +648,50 @@ function RequestConversation({
     }
   }
 
-  const claimButton = thread?.can_claim && <button className={`${PRIMARY} justify-self-start`} type="button" disabled={claiming}
-    onClick={() => void claim()}>Взять в работу</button>;
-  const handoffButton = thread?.can_handoff && <button className={`${PRIMARY} justify-self-start`} type="button"
-    onClick={() => setMode('handoff')}>Отправить в снабжение</button>;
-  const closeForm = () => setMode('messages');
+  // Основная кнопка снабженца: «Взять в работу» → «Отправить ответ». Остальное — в меню «⋯».
+  const supplyPrimary = scope === 'supply' && thread ? thread.can_claim ? 'claim' : thread.can_answer ? 'answer' : null : null;
+  const supplyActions = supplyPrimary || thread?.can_release ? <>
+    {supplyPrimary === 'claim' && <button className={`${PRIMARY} flex-1`} type="button" disabled={claiming}
+      onClick={() => void claim()}>Взять в работу</button>}
+    {supplyPrimary === 'answer' && <button className={`${PRIMARY} flex-1`} type="button"
+      onClick={() => setSheet('answer')}>Отправить ответ</button>}
+    {thread?.can_release && <button className={`${ICON_BUTTON} ${supplyPrimary ? '' : 'ml-auto'}`} type="button"
+      aria-label="Действия по заявке" onClick={() => setSheet('menu')}>
+      <MoreHorizontal className="size-5" aria-hidden />
+    </button>}
+  </> : null;
+  const handoffButton = scope === 'requests' && thread?.can_handoff && <button className={`${PRIMARY} w-full`} type="button"
+    onClick={openHandoff}>Отправить в снабжение</button>;
+  const chatTitle = scope === 'supply' ? 'Переписка с менеджером' : 'Переписка со снабжением';
+
+  const sheets = <>
+    <CrmSheet open={sheet === 'handoff' && !!thread?.can_handoff} onClose={closeSheet} title="Передача в снабжение">
+      <Composer bare mode="handoff" companyId={companyId} url={url} sent={sent} close={closeSheet} />
+    </CrmSheet>
+    <CrmSheet open={sheet === 'answer' && !!thread?.can_answer} onClose={closeSheet} title="Ответ менеджеру">
+      <Composer bare mode="answer" companyId={companyId} url={url} sent={sent} close={closeSheet} />
+    </CrmSheet>
+    <CrmSheet open={sheet === 'menu'} onClose={closeSheet} title="Действия по заявке">
+      <div className="grid gap-2">
+        {thread?.can_release && <button className={MENU_ITEM} type="button" disabled={releasing} onClick={() => void release()}>Снять с себя</button>}
+        {thread?.can_release && <p className="text-xs text-[var(--text-secondary)]">Заявка вернётся во вкладку «Свободные», её сможет взять другой снабженец.</p>}
+        {sheetError && <p className="text-sm text-red-600" role="alert">{sheetError}</p>}
+      </div>
+    </CrmSheet>
+  </>;
 
   const assigneeUserId = scope === 'supply' && thread?.can_chat ? supplierUserId : undefined;
-  const summary = thread && <MobileSupplySummary thread={thread} messages={messages} creatorUserId={creatorUserId}
-    creatorName={creatorName} assigneeUserId={assigneeUserId} loading={loadingHistory} />;
+  // Подпись статуса — только из словаря request-status.ts (менеджер и снабжение видят свои формулировки).
+  const supplyKey = thread?.supply ? thread.supply.answered_at ? 'answered' : thread.supply.assignee_name ? 'claimed' : 'pending' : null;
+  const statusView = thread?.supply && supplyKey ? scope === 'supply'
+    ? supplyStatus({ supply_status: supplyKey, assignee_name: thread.supply.assignee_name, assignee_user_id: assigneeUserId }, supplierUserId)
+    : managerStatus({ supply_status: supplyKey, assignee_name: thread.supply.assignee_name, answer_unread: false })
+    : null;
+  const summary = thread && <>
+    <MobileSupplySummary thread={thread} messages={messages} creatorUserId={creatorUserId}
+      creatorName={creatorName} assigneeUserId={assigneeUserId} loading={loadingHistory} />
+    {scope === 'supply' && finalAnswer && <SupplyAnswerCard message={finalAnswer} companyId={companyId} url={url} download={download} />}
+  </>;
 
   const targetMissing = chatLink !== undefined && !loadingHistory && !historyError && !targetFound;
   function authorRole(item: ChatMessage) {
@@ -446,7 +703,7 @@ function RequestConversation({
   if (unavailable) return <p role="alert">Заявка недоступна.</p>;
 
   if (mobileTab) return <section ref={section} aria-label={mobileTab === 'card' ? 'Сведения о снабжении'
-    : mobileTab === 'files' ? 'Файлы заявки' : 'Переписка со снабжением'}
+    : mobileTab === 'files' ? 'Файлы заявки' : chatTitle}
     className="grid min-w-0 gap-3">
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">
       {error}
@@ -459,10 +716,7 @@ function RequestConversation({
     {!thread && !error && <output className="text-sm">Загружаем данные снабжения…</output>}
     {thread && mobileTab === 'card' && <>
       {summary}
-      {claimButton}
-      {mode === 'handoff' && thread.can_handoff
-        ? <Composer mode="handoff" companyId={companyId} url={url} sent={sent} close={closeForm} />
-        : handoffButton}
+      {supplyActions && <RequestActionBar mobile>{supplyActions}</RequestActionBar>}
     </>}
     {thread && mobileTab === 'files' && <>
       <MobileFileList companyId={companyId} messages={messages} url={url} download={download} loading={loadingHistory} complete={!before} />
@@ -471,15 +725,11 @@ function RequestConversation({
         : <button type="button" className={`${BUTTON} w-full gap-2`} onClick={() => setFilesComposer(true)}>
           <Paperclip className="size-5" aria-hidden /> Добавить файл
         </button>)}
+      {supplyActions && <RequestActionBar mobile>{supplyActions}</RequestActionBar>}
     </>}
     {thread && mobileTab === 'chat' && <>
-      {thread.supply?.due_at && <p className="crm-badge crm-badge--due w-fit rounded-xl px-3 py-1.5 text-sm font-medium">
-        Ответить до <time>{supplyDate(thread.supply.due_at)}</time>
-      </p>}
+      <DueBadge view={dueView(thread.supply?.due_at, !!thread.supply?.answered_at)} className="w-fit" />
       {!thread.supply && <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
-      {thread.can_handoff && (mode === 'handoff'
-        ? <Composer mode="handoff" companyId={companyId} url={url} sent={sent} close={closeForm} />
-        : handoffButton)}
       {hasEarlier && <button className={`${BUTTON} justify-self-center`} type="button" disabled={loadingHistory} onClick={loadEarlier}>
         {loadingHistory ? 'Загружаем сообщения…' : 'Загрузить предыдущие сообщения'}
       </button>}
@@ -504,26 +754,20 @@ function RequestConversation({
           </li>;
         })}
       </ol>}
-      {claimButton}
-      {mode === 'answer' && thread.can_answer ? <div className="crm-panel grid gap-2 p-3">
-        <h2 className="font-semibold">Итоговый ответ</h2>
-        <Composer mode="answer" companyId={companyId} url={url} sent={sent} close={closeForm} />
-      </div> : <>
-        {thread.can_answer && <button className={`${BUTTON} justify-self-start`} type="button" onClick={() => setMode('answer')}>
-          Подготовить итоговый ответ
-        </button>}
-        {thread.can_chat && <div ref={composer} className="crm-panel crm-sticky sticky bottom-1 z-10 p-2">
-          <Composer compact mode="messages" companyId={companyId} url={url} sent={sent} />
-        </div>}
-      </>}
+      {(thread.can_chat || supplyActions || handoffButton) && <div ref={composer} className="crm-panel crm-sticky sticky bottom-1 z-10 grid gap-2 p-2">
+        {supplyActions && <fieldset aria-label="Основное действие" className="flex min-w-0 items-center gap-2">{supplyActions}</fieldset>}
+        {handoffButton}
+        {thread.can_chat && <Composer compact mode="messages" companyId={companyId} url={url} sent={sent} />}
+      </div>}
       <div ref={chatEnd} />
     </>}
+    {sheets}
   </section>;
 
   return <section ref={section} className="crm-panel grid min-w-0 gap-4 p-4">
     {summaryTarget && summary && createPortal(summary, summaryTarget)}
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">Переписка со снабжением</h2>
+      <h2 className="font-semibold">{chatTitle}</h2>
       <button className={BUTTON} type="button" onClick={() => { setError(''); refresh(); }}>Обновить</button>
     </div>
     {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
@@ -533,10 +777,10 @@ function RequestConversation({
     </div>}
     {!thread && !error && <output className="text-sm">Загружаем переписку…</output>}
     {thread && !thread.supply && !summaryTarget && <p className="text-sm text-[var(--text-secondary)]">Заявка ещё не передана в снабжение.</p>}
-    {thread?.supply && !summaryTarget && <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--text-secondary)]">
-      {thread.supply.due_at && <span>Ответить до <time dateTime={thread.supply.due_at}>{supplyDate(thread.supply.due_at)}</time></span>}
-      {thread.supply.assignee_name && <span>Исполнитель: {thread.supply.assignee_name}</span>}
-      {thread.supply.answered_at && <span>Ответ отправлен</span>}
+    {thread?.supply && !summaryTarget && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[var(--text-secondary)]">
+      {statusView && <RequestStatusChip view={statusView} />}
+      <DueBadge view={dueView(thread.supply.due_at, !!thread.supply.answered_at)} />
+      {thread.supply.answered_at && thread.supply.assignee_name && <span>Исполнитель: {thread.supply.assignee_name}</span>}
     </div>}
     {thread && targetMissing && <output className="text-sm text-[var(--text-secondary)]">Сообщение не найдено.</output>}
     {thread?.supply && !!visibleMessages.length && <div ref={desktopMessages}
@@ -565,14 +809,9 @@ function RequestConversation({
       {desktopFilesOpen && <MobileFileList companyId={companyId} messages={messages} url={url}
         download={download} loading={loadingHistory} complete={!before} />}
     </details>}
-    {thread?.can_claim && <button className={`${PRIMARY} justify-self-start`} type="button" disabled={claiming}
-      onClick={() => void claim()}>Взять в работу</button>}
-    {mode === 'messages' && <>
-      {thread?.can_handoff && <button className={`${PRIMARY} justify-self-start`} type="button" onClick={() => setMode('handoff')}>Отправить в снабжение</button>}
-      {thread?.can_chat && <Composer mode="messages" companyId={companyId} url={url} sent={sent} />}
-      {thread?.can_answer && <button className={`${BUTTON} justify-self-start`} type="button" onClick={() => setMode('answer')}>Подготовить ответ</button>}
-    </>}
-    {mode !== 'messages' && (mode === 'handoff' ? thread?.can_handoff : thread?.can_answer) &&
-      <Composer key={mode} mode={mode} companyId={companyId} url={url} sent={sent} close={() => setMode('messages')} />}
+    {thread?.can_chat && <Composer mode="messages" companyId={companyId} url={url} sent={sent} />}
+    {!bridge && handoffButton}
+    {supplyActions && <RequestActionBar mobile={false}>{supplyActions}</RequestActionBar>}
+    {sheets}
   </section>;
 }

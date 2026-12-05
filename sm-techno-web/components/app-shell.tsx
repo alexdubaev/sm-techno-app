@@ -55,6 +55,11 @@ let menuStateSnapshot: MenuState = {
   pathname: '',
 };
 
+/** В доке «CRM» открывает сразу список заявок и подсвечен на всех разделах CRM. */
+function crmDockItem(item: AppNavItem): AppNavItem {
+  return { ...item, href: '/requests', isActive: (path) => /^\/(crm|requests|supply)(\/|$)/.test(path) };
+}
+
 // Matches the Glassy shell breakpoint in glassy.css.
 const glassyDesktopQuery = '(min-width: 80rem)';
 
@@ -147,6 +152,7 @@ export function AppShell({ children }: ShellProps) {
     menuStateSnapshot = menuState;
   }, [menuState]);
   const [moreOpen, setMoreOpen] = useState(false);
+  const headerCollapsed = useCollapsingCrmHeader(crmRoutePattern.test(pathname));
   const theme = useUiTheme();
   useEffect(() => {
     if (theme !== 'glassy') return;
@@ -175,7 +181,7 @@ export function AppShell({ children }: ShellProps) {
       (item) =>
         (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
     ),
-  );
+  ).map((item) => (item.href === '/crm' ? crmDockItem(item) : item));
 
   const updateMenuState = (updater: (current: MenuState) => MenuState) => {
     setMenuState((current) =>
@@ -202,7 +208,7 @@ export function AppShell({ children }: ShellProps) {
 
   return (
     <Toaster>
-      <div className="app-shell min-h-screen max-md:[&:has([data-mobile-request-detail])_.app-shell-dock]:hidden! max-md:[&:has([data-mobile-request-detail])_.app-shell-main]:pb-[env(safe-area-inset-bottom)]! bg-[var(--page-bg)] text-[var(--text-primary)]">
+      <div className="app-shell min-h-screen max-md:[&:has([data-mobile-request-detail])_.app-shell-dock]:hidden! max-md:[&:has([data-mobile-request-detail])_.app-shell-mobile-header]:static! max-md:[&:has([data-mobile-request-detail])_.app-shell-main]:pb-[env(safe-area-inset-bottom)]! bg-[var(--page-bg)] text-[var(--text-primary)]">
         <div className="app-shell-frame mx-auto min-h-screen max-w-[1680px] 2xl:flex">
           <aside className="app-shell-sidebar hidden w-[246px] shrink-0 border-r border-[var(--border-color)] bg-white/92 px-3 py-3 backdrop-blur-sm 2xl:flex 2xl:flex-col">
             <div className="app-shell-sidebar-brand mb-4 px-1.5">
@@ -308,7 +314,13 @@ export function AppShell({ children }: ShellProps) {
           <div className="min-w-0 flex-1">
             <div
               data-testid="mobile-shell-header"
-              className="app-shell-mobile-header border-b border-[var(--border-color)] bg-white/92 px-2 py-2 backdrop-blur-sm 2xl:hidden"
+              data-collapsed={headerCollapsed || undefined}
+              inert={headerCollapsed || undefined}
+              className={`app-shell-mobile-header border-b border-[var(--border-color)] bg-white/92 px-2 py-2 backdrop-blur-sm 2xl:hidden ${
+                crmRoutePattern.test(pathname)
+                  ? 'max-md:sticky max-md:top-1.5 max-md:z-40 transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none'
+                  : ''
+              } ${headerCollapsed ? 'max-md:pointer-events-none max-md:-translate-y-[calc(100%+1rem)] max-md:opacity-0' : ''}`}
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="app-shell-mobile-logo relative grid h-[50px] w-[146px] min-w-0 place-items-center overflow-hidden px-1 text-[20px]">
@@ -361,6 +373,43 @@ export function AppShell({ children }: ShellProps) {
       </div>
     </Toaster>
   );
+}
+
+// Разделы CRM: на телефоне шапка приложения уходит при прокрутке вниз и возвращается при прокрутке вверх,
+// чтобы список занимал освободившееся место.
+const crmRoutePattern = /^\/(crm|requests|supply)(\/|$)/;
+const collapseAfter = 96;
+const scrollStep = 6;
+
+function useCollapsingCrmHeader(enabled: boolean) {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const media = window.matchMedia?.('(width < 48rem)');
+    let last = window.scrollY;
+    let frame = 0;
+    function sync() {
+      frame = 0;
+      const position = window.scrollY;
+      if (!media?.matches || position < collapseAfter) {
+        setCollapsed(false);
+        last = position;
+        return;
+      }
+      if (Math.abs(position - last) < scrollStep) return;
+      setCollapsed(position > last);
+      last = position;
+    }
+    function onScroll() {
+      if (!frame) frame = requestAnimationFrame(sync);
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [enabled]);
+  return enabled && collapsed;
 }
 
 function navGroupClassName(active: boolean, expanded: boolean) {

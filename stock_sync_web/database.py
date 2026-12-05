@@ -515,6 +515,7 @@ class WebDatabase(Database):
         ("2026-12-03-request-supply-v1", "_add_request_supply"),
         ("2026-12-03-request-deals-v1", "_add_request_deals"),
         ("2026-12-03-request-telegram-v1", "_add_request_telegram"),
+        ("2026-12-04-request-notice-kinds-v1", "_add_request_notice_kinds"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -536,6 +537,11 @@ class WebDatabase(Database):
     def _add_request_telegram(conn: sqlite3.Connection) -> None:
         from stock_sync_web.request_notifications import migrate
         migrate(conn)
+
+    @staticmethod
+    def _add_request_notice_kinds(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_notifications import migrate_notice_kinds
+        migrate_notice_kinds(conn)
 
     @staticmethod
     def _add_crm_allocation(conn: sqlite3.Connection) -> None:
@@ -656,6 +662,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-04-request-notice-kinds-v1":
+            from stock_sync_web.request_notifications import notice_kinds_present
+            return notice_kinds_present(conn)
         if version == "2026-12-03-request-telegram-v1":
             from stock_sync_web.request_notifications import migration_present
             return migration_present(conn)

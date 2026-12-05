@@ -23,9 +23,7 @@ export function MobileBottomNav({
   onMoreClick,
   pathname,
 }: MobileBottomNavProps) {
-  // The dock links to the CRM overview for all three workspace sections.
-  const activeItem = items.find(item => isNavItemActive(item, pathname))
-    ?? (/^\/(requests|supply)(\/|$)/.test(pathname) ? items.find(item => item.href === '/crm') : undefined);
+  const activeItem = items.find(item => isNavItemActive(item, pathname));
   const moreActive = !activeItem;
   const itemCount = items.length + 1;
 

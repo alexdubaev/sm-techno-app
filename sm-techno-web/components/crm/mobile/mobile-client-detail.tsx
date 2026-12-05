@@ -25,6 +25,7 @@ import { getCrmClientLocation } from '@/components/crm/crm-client-list-controls'
 import { MobileClientOverview } from '@/components/crm/mobile/mobile-client-overview';
 import { ClientSalesPanel } from '@/components/crm/client-sales-panel';
 import { ClientDealsPanel } from '@/components/crm/client-deals-panel';
+import { ClientRequestsPanel } from '@/components/crm/client-requests-panel';
 import { MobileClientNote } from '@/components/crm/mobile/mobile-client-note';
 import {
   MobileClientHistory,
@@ -556,6 +557,7 @@ function MobileClientDetailContent({
               />
               <ClientSalesPanel key={client.id} clientId={client.id} isAdmin={options.isAdmin || !!options.readOnly} readOnly={options.readOnly} />
               {pipelineCompanyId && <ClientDealsPanel key={`${pipelineCompanyId}:${client.id}`} companyId={pipelineCompanyId} clientId={client.id} editable={canEditWorkspace} />}
+              <ClientRequestsPanel key={`requests:${client.id}`} clientId={client.id} canCreate={canEditWorkspace} />
             </>) : null}
             {section === 'history' ? (
               <MobileClientHistory

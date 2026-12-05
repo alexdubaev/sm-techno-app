@@ -20,7 +20,7 @@ from starlette.datastructures import UploadFile
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
-from stock_sync_web.request_board import RequestBoard
+from stock_sync_web.request_board import BoardInput, RequestBoard
 from stock_sync_web.shortcut_routes import bounded_body
 from stock_sync_web.stock_valuation import PrivateRoute
 
@@ -77,34 +77,61 @@ def request_was_sent(conn, row):
     ).fetchone() is not None
 
 
-def add_supply_state(conn, request_rows, user_id):
+def add_supply_state(conn, request_rows, user_id, role=None):
+    """Сводка снабжения по заявкам для конкретного сотрудника.
+
+    Сообщение передачи (`handoff`) не считается непрочитанным и не бывает первым непрочитанным
+    (иначе переход «к первому непрочитанному» ведёт к передаче, а не к новому сообщению). Менеджер, который
+    не создатель и не исполнитель, получает `unread_count = 0`.
+    `answer_unread` видит только создатель: последний ответ новее его курсора прочтения.
+    """
     summaries = {}
     ids = [row["id"] for row in request_rows]
     for offset in range(0, len(ids), 500):
         batch = ids[offset:offset + 500]
         params = ", ".join("?" for _ in batch)
         rows = conn.execute(f"""
-            SELECT s.request_id, s.due_at,
+            SELECT s.request_id, s.due_at, s.assignee_user_id, s.assignee_name, s.answered_at,
+                r.creator_user_id, r.updated_at,
                 CASE WHEN s.answered_at IS NOT NULL THEN 'answered'
                      WHEN s.claimed_at IS NOT NULL THEN 'claimed'
                      ELSE 'pending' END AS supply_status,
                 COALESCE(MAX(m.id), 0) AS last_message_id,
+                MAX(m.created_at) AS last_message_at,
+                MAX(CASE WHEN m.kind = 'answer' THEN m.id END) AS last_answer_id,
+                COALESCE(MAX(v.message_id), 0) AS read_cursor,
                 SUM(CASE WHEN m.actor_user_id != ? THEN 1 ELSE 0 END) AS personal_message_count,
-                SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
+                SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ? AND m.kind != 'handoff'
                     THEN 1 ELSE 0 END) AS unread_count,
-                MIN(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
+                MIN(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ? AND m.kind != 'handoff'
                     THEN m.id END) AS first_unread_message_id
             FROM request_supply s
+            JOIN customer_requests r ON r.id = s.request_id
             LEFT JOIN request_reads v ON v.request_id = s.request_id AND v.user_id = ?
             LEFT JOIN request_messages m ON m.request_id = s.request_id
             WHERE s.request_id IN ({params})
             GROUP BY s.request_id
             """, (user_id, user_id, user_id, user_id, *batch))
-        summaries.update({row["request_id"]: {k: row[k] for k in (
-            "supply_status", "last_message_id", "unread_count", "personal_message_count",
-            "due_at", "first_unread_message_id",
-        )} for row in rows})
+        for row in rows:
+            creator = row["creator_user_id"] == user_id
+            outsider = role == "user" and not creator and row["assignee_user_id"] != user_id
+            summaries[row["request_id"]] = {
+                **{k: row[k] for k in (
+                    "supply_status", "last_message_id", "personal_message_count",
+                    "due_at", "first_unread_message_id", "assignee_name", "answered_at",
+                )},
+                "unread_count": 0 if outsider else row["unread_count"] or 0,
+                "answer_unread": bool(
+                    creator and row["answered_at"] is not None and row["last_answer_id"]
+                    and row["last_answer_id"] > row["read_cursor"]
+                ),
+                "activity_at": max(row["updated_at"], row["last_message_at"] or ""),
+            }
     return summaries
+
+
+def supply_state(state):
+    return {k: state[k] for k in ("sent_at", "due_at", "assignee_name", "claimed_at", "answered_at")}
 
 
 def _due_at(value):
@@ -118,6 +145,13 @@ def _due_at(value):
     except (ValueError, OverflowError):
         raise HTTPException(422, "Укажите дату и время ответа.") from None
     return normalized.isoformat(timespec="seconds")
+
+
+def _future_due(value):
+    """Срок ответа нельзя поставить в прошлом."""
+    if value is not None and datetime.fromisoformat(value) <= datetime.now(timezone.utc):
+        raise HTTPException(422, "Срок ответа уже прошёл")
+    return value
 
 
 def _supported_file(name, content):
@@ -210,6 +244,15 @@ class ReadCursor(BaseModel):
     message_id: int = Field(gt=0)
 
 
+class ReopenSupply(BoardInput):
+    body: str = Field(min_length=1, max_length=4000)
+    operation_key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+
+
+class ChangeDue(BoardInput):
+    due_at: str | None = Field(max_length=64)
+
+
 class RequestSupply(RequestBoard):
     def __init__(self, context, queue_notification=None):
         super().__init__(context)
@@ -219,12 +262,12 @@ class RequestSupply(RequestBoard):
         if self.role not in {"supplier", "admin"}:
             raise HTTPException(403, "Доска снабжения недоступна.")
 
-    def _thread_access(self, conn, request_id, scope, *, handoff=False):
+    def _thread_access(self, conn, request_id, scope, *, write=False):
         if scope == "supply":
             self.require_supply()
         else:
             self.require_board()
-        row = self.require_request(conn, request_id, write=handoff, supply=request_was_sent if scope == "supply" else None)
+        row = self.require_request(conn, request_id, write=write, supply=request_was_sent if scope == "supply" else None)
         state = conn.execute("SELECT * FROM request_supply WHERE request_id = ?", (request_id,)).fetchone()
         if scope == "supply" and state is None:
             raise HTTPException(404, "Заявка не передана в снабжение.")
@@ -235,35 +278,46 @@ class RequestSupply(RequestBoard):
         assigned_here = state is not None and state["assignee_user_id"] == self.actor_id
         owns_request = self.role == "admin" or (self.role == "user" and row["creator_user_id"] == self.actor_id)
         can_chat = self.role == "admin" or (assigned_here if scope == "supply" else owns_request)
+        assigned = state is not None and state["assignee_user_id"] is not None
+        answered = state is not None and state["answered_at"] is not None
+        manage = active and scope == "requests" and owns_request and state is not None
         return {
             "can_handoff": active and scope == "requests" and owns_request and state is None,
             "can_chat": active and state is not None and can_chat,
-            "can_claim": active and scope == "supply" and state["assignee_user_id"] is None,
+            "can_claim": active and scope == "supply" and not assigned,
             "can_answer": (
-                active and scope == "supply" and state["answered_at"] is None
-                and (assigned_here or (self.role == "admin" and state["assignee_user_id"] is not None))
+                active and scope == "supply" and not answered
+                and (assigned_here or (self.role == "admin" and assigned))
             ),
             "can_read_mark": self.role != "observer",
+            "can_release": (
+                active and scope == "supply" and assigned and not answered
+                and (assigned_here or self.role == "admin")
+            ),
+            "can_reopen": manage and answered,
+            "can_change_due": manage and not answered,
         }
 
     def authorize_send(self, request_id, scope, kind):
         if scope == "requests":
             self.require_creator_role()
         with self.db.transaction() as conn:
-            self._thread_access(conn, request_id, scope, handoff=kind == "handoff")
+            self._thread_access(conn, request_id, scope, write=kind == "handoff")
 
     def list(self):
         self.require_supply()
         with self.db.transaction() as conn:
             rows = conn.execute("""
-                SELECT r.id, r.title, r.contact_name, r.client_name, r.creator_name, r.updated_at,
-                    s.sent_at, s.due_at, s.assignee_name, s.answered_at
+                SELECT r.id, r.title, r.contact_name, r.contact_phone, r.client_name, r.creator_name, r.updated_at,
+                    s.sent_at, s.due_at, s.assignee_user_id, s.assignee_name, s.answered_at,
+                    COALESCE(st.name, '') AS stage_name
                 FROM request_supply s JOIN customer_requests r ON r.id = s.request_id
+                LEFT JOIN request_stages st ON st.id = r.stage_id
                 WHERE r.archived_at IS NULL
                 ORDER BY CASE WHEN s.answered_at IS NULL THEN 0 ELSE 1 END,
                     s.due_at IS NULL, s.due_at, s.sent_at DESC, r.id DESC
                 """).fetchall()
-            states = add_supply_state(conn, rows, self.actor_id)
+            states = add_supply_state(conn, rows, self.actor_id, self.role)
             return {"requests": [{**dict(row), **states[row["id"]]} for row in rows]}
 
     def thread(self, request_id, scope, before):
@@ -295,7 +349,7 @@ class RequestSupply(RequestBoard):
             return {
                 "messages": list(items.values()), "before": min(items) if len(records) > 50 else None,
                 "personal_message_count": personal_count,
-                "supply": {k: state[k] for k in ("sent_at", "due_at", "assignee_name", "claimed_at", "answered_at")} if state else None,
+                "supply": supply_state(state) if state else None,
                 **self._options(row, state, scope),
             }
 
@@ -339,17 +393,86 @@ class RequestSupply(RequestBoard):
                 return {"ok": True}
             if not self._options(row, state, "supply")["can_claim"]:
                 raise HTTPException(409, "Заявку уже взяли в работу.")
+            now = utc_now()
             conn.execute("""
                 UPDATE request_supply SET assignee_user_id = ?, assignee_name = ?, claimed_at = ?
                 WHERE request_id = ?
-                """, (self.actor_id, self.actor_name, utc_now(), request_id))
+                """, (self.actor_id, self.actor_name, now, request_id))
             self.add_event(conn, request_id, "claimed")
+            if row["creator_user_id"] != self.actor_id:
+                self._notify(conn, request_id, None, now, "supply_claimed", row["creator_user_id"])
             return {"ok": True}
+
+    def release(self, request_id):
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._thread_access(conn, request_id, "supply")
+            if row["archived_at"] is not None:
+                raise HTTPException(409, "Заявка в архиве.")
+            if state["assignee_user_id"] is None:
+                raise HTTPException(409, "Заявку ещё не взяли в работу.")
+            if state["assignee_user_id"] != self.actor_id and self.role != "admin":
+                raise HTTPException(403, "Снять заявку может только исполнитель.")
+            if state["answered_at"] is not None:
+                raise HTTPException(409, "Ответ уже отправлен.")
+            state = conn.execute("""
+                UPDATE request_supply SET assignee_user_id = NULL, assignee_name = NULL, claimed_at = NULL
+                WHERE request_id = ? RETURNING *
+                """, (request_id,)).fetchone()
+            self.add_event(conn, request_id, "released")
+            return {"supply": supply_state(state)}
+
+    def _manage_supply(self, conn, request_id):
+        """Заявка, переданная в снабжение, которой управляет создатель или admin."""
+        row, state = self._thread_access(conn, request_id, "requests", write=True)
+        if row["archived_at"] is not None:
+            raise HTTPException(409, "Заявка в архиве.")
+        if state is None:
+            raise HTTPException(409, "Заявка не передана в снабжение.")
+        return row, state
+
+    def reopen(self, request_id, body, operation_key):
+        self.require_creator_role()
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._manage_supply(conn, request_id)
+            prior = conn.execute("""
+                SELECT id FROM request_messages
+                WHERE request_id = ? AND actor_user_id = ? AND kind = 'message' AND operation_key = ?
+                """, (request_id, self.actor_id, operation_key)).fetchone()
+            if prior is not None:
+                return {"supply": supply_state(state)}
+            if state["answered_at"] is None:
+                raise HTTPException(409, "Ответ снабжения ещё не получен.")
+            now = utc_now()
+            state = conn.execute(
+                "UPDATE request_supply SET answered_at = NULL WHERE request_id = ? RETURNING *", (request_id,),
+            ).fetchone()
+            message_id = conn.execute("""
+                INSERT INTO request_messages(request_id, kind, body, actor_user_id, actor_name, operation_key, created_at)
+                VALUES (?, 'message', ?, ?, ?, ?, ?) RETURNING id
+                """, (request_id, body, self.actor_id, self.actor_name, operation_key, now)).fetchone()["id"]
+            self.add_event(conn, request_id, "reopened")
+            if state["assignee_user_id"] not in (None, self.actor_id):
+                self._notify(conn, request_id, message_id, now, "manager_message", state["assignee_user_id"])
+            return {"supply": supply_state(state)}
+
+    def change_due(self, request_id, value):
+        self.require_creator_role()
+        with self.db.transaction(immediate=True) as conn:
+            row, state = self._manage_supply(conn, request_id)
+            if state["answered_at"] is not None:
+                raise HTTPException(409, "Ответ уже отправлен.")
+            due_at = _future_due(_due_at((value or "").strip()))
+            if due_at != state["due_at"]:
+                state = conn.execute(
+                    "UPDATE request_supply SET due_at = ? WHERE request_id = ? RETURNING *", (due_at, request_id),
+                ).fetchone()
+                self.add_event(conn, request_id, "due_changed", due_at or "")
+            return {"supply": supply_state(state)}
 
     def send(self, request_id, scope, kind, form):
         operation_key, body, due_at, attachments = form
         with self.db.transaction(immediate=True) as conn:
-            row, state = self._thread_access(conn, request_id, scope, handoff=kind == "handoff")
+            row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
             prior = conn.execute("""
                 SELECT id FROM request_messages
                 WHERE request_id = ? AND actor_user_id = ? AND kind = ? AND operation_key = ?
@@ -364,6 +487,7 @@ class RequestSupply(RequestBoard):
             if kind == "handoff":
                 if not choices["can_handoff"]:
                     raise HTTPException(409, "Заявку уже передали в снабжение.")
+                _future_due(due_at)
                 conn.execute("INSERT INTO request_supply(request_id, sent_at, due_at) VALUES (?, ?, ?)", (request_id, now, due_at))
                 self.add_event(conn, request_id, "transferred")
                 event = ("supply_requested", None)
@@ -382,6 +506,8 @@ class RequestSupply(RequestBoard):
                     raise HTTPException(422, "Добавьте текст или файл.")
                 if scope == "supply" and self.actor_id != row["creator_user_id"]:
                     event = ("supplier_message", row["creator_user_id"])
+                elif scope == "requests" and state["assignee_user_id"] not in (None, self.actor_id):
+                    event = ("manager_message", state["assignee_user_id"])
 
             message_id = conn.execute("""
                 INSERT INTO request_messages(request_id, kind, body, actor_user_id, actor_name, operation_key, created_at)
@@ -429,6 +555,18 @@ def create_request_supply_router(current_context, queue_notification: Notificati
     @router.post("/api/supply/{request_id}/claim")
     def claim(request_id: int, service=Depends(repo)):
         return service.claim(request_id)
+
+    @router.post("/api/supply/{request_id}/release")
+    def release(request_id: int, service=Depends(repo)):
+        return service.release(request_id)
+
+    @router.post("/api/requests/{request_id}/supply/reopen")
+    def reopen(request_id: int, payload: ReopenSupply, service=Depends(repo)):
+        return service.reopen(request_id, payload.body, payload.operation_key)
+
+    @router.patch("/api/requests/{request_id}/supply/due")
+    def change_due(request_id: int, payload: ChangeDue, service=Depends(repo)):
+        return service.change_due(request_id, payload.due_at)
 
     @router.post("/api/requests/{request_id}/handoff")
     async def handoff(request_id: int, request: Request, service=Depends(repo)):
