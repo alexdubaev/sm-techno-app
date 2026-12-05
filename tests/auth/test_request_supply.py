@@ -57,7 +57,8 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     assert row["due_at"] == "2099-12-03T08:15:00+00:00"
     assert row["first_unread_message_id"] == question.json()["message_id"]
     assert api.get("/api/requests", headers=creator).json()["requests"][0] == row
-    assert api.get("/api/supply", headers=winner).json()["requests"][0]["first_unread_message_id"] == sent.json()["message_id"]
+    # Передача не считается непрочитанной и первым непрочитанным не бывает (ADR 0010).
+    assert api.get("/api/supply", headers=winner).json()["requests"][0]["first_unread_message_id"] is None
     assert api.get("/api/requests", headers={"X-Company-Id": "invalid", **creator}).status_code == 403
     assert api.post(f"{crm}/messages/read", headers=creator, json=question.json()).status_code == 200
     own_message = send(f"{crm}/messages", creator, "own", body="follow-up")

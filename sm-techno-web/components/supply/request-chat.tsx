@@ -103,9 +103,13 @@ export function DuePicker({ value, onChange, legend, optional = false, disabled 
   </fieldset>;
 }
 
-// ---- Черновики: текст и срок — в sessionStorage (переживают перезагрузку), файлы — в памяти вкладки ----
+// ---- Черновики: текст, срок и ключ операции — в sessionStorage (переживают перезагрузку), файлы — в памяти вкладки ----
 
-type Draft = { text: string; due: DueChoice; files: File[] };
+/**
+ * `operation` — ключ идемпотентности первой попытки отправки. Хранится с черновиком: если ответ сервера
+ * потерялся, повтор того же черновика после смены вкладки не создаст второе сообщение.
+ */
+type Draft = { text: string; due: DueChoice; files: File[]; operation?: string };
 const draftMemory = new Map<string, Draft>();
 const presetKeys: DuePreset[] = ['none', '2h', 'today18', 'tomorrow12', 'custom'];
 
@@ -117,12 +121,19 @@ function readDraft(key: string): Draft {
   const memory = draftMemory.get(key);
   try {
     const raw = window.sessionStorage.getItem(draftStorageKey(key));
-    const saved = raw ? JSON.parse(raw) as { text?: unknown; due?: { preset?: unknown; value?: unknown } } : null;
+    const saved = raw ? JSON.parse(raw) as { text?: unknown; due?: { preset?: unknown; value?: unknown }; operation?: unknown } : null;
     const preset = presetKeys.find((item) => item === saved?.due?.preset);
+    const value = typeof saved?.due?.value === 'string' ? saved.due.value : '';
+    // Пресеты сохранены абсолютным временем. Если пресет сейчас означает другое время (прошла минута после
+    // «Через 2 ч», наступил новый день), показываем сохранённое время как «Свой срок»: подпись не врёт о сроке.
+    const current = duePresets().find((item) => item.key === preset);
+    const due: DueChoice = !preset || !value || preset === 'none' ? noDue
+      : preset === 'custom' || current?.value === value ? { preset, value } : { preset: 'custom', value };
     return {
       text: typeof saved?.text === 'string' ? saved.text : '',
-      due: preset && typeof saved?.due?.value === 'string' ? { preset, value: saved.due.value } : noDue,
+      due,
       files: memory?.files ?? [],
+      operation: typeof saved?.operation === 'string' ? saved.operation : memory?.operation,
     };
   } catch {
     return memory ?? { text: '', due: noDue, files: [] };
@@ -132,8 +143,8 @@ function readDraft(key: string): Draft {
 function writeDraft(key: string, draft: Draft) {
   draftMemory.set(key, draft);
   try {
-    if (!draft.text && draft.due.preset === 'none') window.sessionStorage.removeItem(draftStorageKey(key));
-    else window.sessionStorage.setItem(draftStorageKey(key), JSON.stringify({ text: draft.text, due: draft.due }));
+    if (!draft.text && draft.due.preset === 'none' && !draft.operation) window.sessionStorage.removeItem(draftStorageKey(key));
+    else window.sessionStorage.setItem(draftStorageKey(key), JSON.stringify({ text: draft.text, due: draft.due, operation: draft.operation }));
   } catch {
     // Хранилище вкладки недоступно: черновик остаётся в памяти.
   }
@@ -164,7 +175,6 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
   const { text, due, files } = draft;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const operation = useRef<string>(null);
   const submitting = useRef(false);
 
   function update(patch: Partial<Draft>) {
@@ -200,15 +210,16 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
     submitting.current = true;
     setBusy(true);
     setError('');
-    operation.current ??= operationKey();
+    // Ключ живёт в черновике до успешной отправки: повтор после потерянного ответа сервер узнаёт.
+    const operation = draft.operation ?? operationKey();
+    if (!draft.operation) update({ operation });
     try {
       const form = new FormData();
-      form.set('operation_key', operation.current);
+      form.set('operation_key', operation);
       form.set('body', text);
       if (mode === 'handoff' && due.value) form.set('due_at', new Date(due.value).toISOString());
       for (const file of files) form.append('files', file);
       await supplyRequest(companyId, `${url}/${mode}`, { method: 'POST', body: form });
-      operation.current = null;
       clearDraft(key);
       setDraft({ text: '', due: noDue, files: [] });
       sent();

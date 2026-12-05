@@ -64,6 +64,8 @@ def test_listing_exposes_supply_status_assignee_and_unread_rules(auth_api, monke
     assert question.status_code == 200, question.text
     assert _listed(api, creator, request_id)["unread_count"] == 1
     assert _listed(api, admin, request_id)["unread_count"] == 1
+    # Переход к первому непрочитанному ведёт к вопросу снабжения, а не к сообщению передачи.
+    assert _listed(api, admin, request_id)["first_unread_message_id"] == question.json()["message_id"]
     outsider = _listed(api, colleague, request_id)
     assert outsider["unread_count"] == 0 and outsider["answer_unread"] is False
 

@@ -18,7 +18,7 @@ import { isOverdue, RequestList, RequestListItem, RequestsEmpty, StageTabs } fro
 import { sortByUrgency, type SupplyKey } from './request-status';
 import { RequestsToolbar, StageSettings } from './requests-toolbar';
 import { matchesPreset, requestListQuery, useRequestFilters, type RequestPreset } from './use-request-filters';
-import { useRequestData } from './use-request-data';
+import { isAccessLoss, useRequestData } from './use-request-data';
 
 export type Stage = { id: number; name: string };
 export type Client = { id: number; name: string; phone: string | null; contact_person: string | null };
@@ -244,15 +244,20 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     if (requestId !== null) router.replace(withCompanyContext(boardPath, companyId), { scroll: false });
   }
 
-  // Карточку убираем при ошибке, даже если прежние данные есть: так видна потеря доступа.
+  // Карточку убираем при потере доступа (401/403/404) или если данных ещё нет. Временный сбой опроса
+  // (сеть, тайм-аут, 5xx) оставляет карточку: иначе пропадает несохранённый ввод в её шторках.
+  const detailLost = Boolean(detail?.error) && (!detail?.data || isAccessLoss(detail?.errorStatus));
   const selectedDetail = requestId === null
     ? null
-    : detail?.error ? <div className={panel}><p role="alert">{detail.error}</p><Link className={link} href={withCompanyContext(backPath, companyId)}>{backLabel}</Link></div>
-      : detail?.data ? <RequestDetail key={requestId} detail={detail.data} stages={columns} companyId={companyId}
-        reload={reloadAll} reloadList={reloadList} onDeleted={() => { reloadAll(); router.replace(withCompanyContext(backPath, companyId)); }}
-        backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
-        listed={items.find((item) => item.id === detail.data?.request.id)}
-        unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} {...slots} />
+    : detailLost ? <div className={panel}><p role="alert">{detail?.error}</p><Link className={link} href={withCompanyContext(backPath, companyId)}>{backLabel}</Link></div>
+      : detail?.data ? <>
+        {detail.error && <output className="block text-sm text-red-600">Не удалось обновить заявку. Показаны последние данные.</output>}
+        <RequestDetail key={requestId} detail={detail.data} stages={columns} companyId={companyId}
+          reload={reloadAll} reloadList={reloadList} onDeleted={() => { reloadAll(); router.replace(withCompanyContext(backPath, companyId)); }}
+          backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
+          listed={items.find((item) => item.id === detail.data?.request.id)}
+          unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} {...slots} />
+      </>
       : <output>Загрузка заявки…</output>;
 
   const emptyAction = 'min-h-11 font-semibold text-[var(--text-primary)] underline underline-offset-2';

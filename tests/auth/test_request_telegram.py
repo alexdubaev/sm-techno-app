@@ -175,18 +175,37 @@ def test_private_opt_in_and_company_delivery(auth_api, monkeypatch):
     assert all(f"https://crm.example.test/requests?request={request_id}&companyId={primary}" in text
                and "Secret" not in text for text in notices)
 
+    # Исполнитель снял заявку до доставки: уже поставленное уведомление о сообщении менеджера не уходит.
+    released = create("released")
+    assert handoff(released).status_code == 200
+    assert client.post(f"/api/supply/{released}/claim", headers=supplier).status_code == 200
+    worker.tick()
+    delivered = len(transport.sent)
+    assert client.post(f"/api/requests/{released}/messages", headers=creator,
+                       data={"operation_key": "late", "body": "Secret late"}).status_code == 200
+    manager_outbox = """SELECT o.user_id, o.state FROM request_telegram_outbox o
+        JOIN request_notification_events n ON n.id = o.event_id
+        WHERE n.request_id = ? AND n.kind = 'manager_message'"""
+    with service.db.transaction() as conn:
+        assert [row["state"] for row in conn.execute(manager_outbox, (released,))] == ["pending"]
+    assert client.post(f"/api/supply/{released}/release", headers=supplier).status_code == 200
+    worker.tick()
+    assert len(transport.sent) == delivered
+    with service.db.transaction() as conn:
+        assert [row["state"] for row in conn.execute(manager_outbox, (released,))] == ["skipped"]
+
     assert handoff(create("revoked")).status_code == 200
     registry.remove_membership(owner, primary, second_id)
     assert client.delete(f"{base}/link", headers=supplier).status_code == 200
     worker.tick()
-    assert len(transport.sent) == 6
+    assert len(transport.sent) == delivered
     link(supplier, 200)
     worker.tick()
     assert handoff(create("disable")).status_code == 200
     assert enable(admin, False).status_code == 200
     assert enable(admin).status_code == 200
     worker.tick()
-    assert len(transport.sent) == 6
+    assert len(transport.sent) == delivered
     assert enable(admin, False).status_code == enable(other_headers, False).status_code == 200
     polls = transport.polls
     assert worker.tick() is False

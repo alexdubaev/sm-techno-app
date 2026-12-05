@@ -152,3 +152,30 @@ it('shows contact phone link, stage, due and manager in the open request header'
   expect(within(detail).getByText(/Просрочено на 5 ч/)).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'Свободные · 1' })).toBeInTheDocument();
 });
+
+it('keeps the queue and the open request on a transient poll failure, clears them when access is lost', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    window.history.replaceState(null, '', '?request=2');
+    let status = 200;
+    server.use(http.get('/api/supply', () => status === 200
+      ? HttpResponse.json({ requests: [card(2, { title: 'Клапан просроченный', contact_name: 'Пётр' })] })
+      : HttpResponse.json({ detail: status === 500 ? 'Сбой сервера' : 'Доска снабжения недоступна.' }, { status })));
+    render(<SupplyWorkspace requestId={2} />);
+    const detail = await screen.findByRole('region', { name: 'Карточка заявки' });
+    expect(await within(detail).findByText('Пётр')).toBeInTheDocument();
+
+    status = 500;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await screen.findByText('Сбой сервера')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Карточка заявки' })).getByText('Пётр')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Свободные · 1' })).toBeInTheDocument();
+
+    status = 403;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await screen.findByText('Доска снабжения недоступна.')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Свободные/ })).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});

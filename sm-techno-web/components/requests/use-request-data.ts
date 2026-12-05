@@ -1,11 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { requestJsonWithInit } from '@/lib/api';
+import { ApiRequestError, requestJsonWithInit } from '@/lib/api';
 
-export type RequestData<T> = { data?: T; error?: string; loading: boolean; stale: boolean };
+/** `errorStatus` — HTTP-статус ошибки (0 — сеть или тайм-аут): 401/403/404 означают потерю доступа. */
+export type RequestData<T> = { data?: T; error?: string; errorStatus?: number; loading: boolean; stale: boolean };
 
-type Loaded<T> = { key: string; path: string; data?: T; error?: string };
+type Loaded<T> = { key: string; path: string; data?: T; error?: string; errorStatus?: number };
+
+/** Ошибка означает потерю доступа к данным, а не временный сбой сети или сервера. */
+export function isAccessLoss(status: number | undefined) {
+  return status === 401 || status === 403 || status === 404;
+}
 
 const POLL_INTERVAL = 15_000;
 
@@ -44,6 +50,7 @@ export function useRequestData<T>(
           if (controller.signal.aborted) return;
           setLoaded((previous) => ({
             key, path, data: previous?.path === path ? previous.data : undefined, error: errorMessage(error),
+            errorStatus: error instanceof ApiRequestError ? error.status : 0,
           }));
         },
       ).finally(() => {
@@ -64,6 +71,7 @@ export function useRequestData<T>(
   return {
     data,
     error: current ? loaded?.error : undefined,
+    errorStatus: current ? loaded?.errorStatus : undefined,
     loading: loaded?.key !== key,
     stale: !current && data !== undefined,
   };

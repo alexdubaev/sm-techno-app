@@ -292,6 +292,80 @@ describe('карточка заявки менеджера', () => {
     expect(calls.due[0].due_at).toBe(tomorrow.toISOString());
   });
 
+  it('временный сбой опроса карточки не стирает ввод в шторке, потеря доступа убирает карточку', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      window.history.replaceState(null, '', '/requests?request=7&tab=card');
+      mockApi({
+        listed: { supply_status: 'answered', answered_at: date },
+        thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, messages: [handoffMessage, answerMessage] }),
+      });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<RequestsWorkspace />);
+      await screen.findByRole('region', { name: 'Ответ снабжения' });
+      await openMenuItem(user, 'Запросить повторно');
+      const sheet = await screen.findByRole('dialog', { name: 'Запросить повторно' });
+      await user.type(within(sheet).getByLabelText('Что уточнить'), 'Нужна цена с доставкой');
+
+      let status = 500;
+      server.use(http.get('/api/requests/7', () => HttpResponse.json({ detail: status === 500 ? 'Сбой сервера' : 'Доступ к заявке прекращён.' }, { status })));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await screen.findByText('Не удалось обновить заявку. Показаны последние данные.')).toBeInTheDocument();
+      const kept = screen.getByRole('dialog', { name: 'Запросить повторно' });
+      expect(within(kept).getByLabelText('Что уточнить')).toHaveValue('Нужна цена с доставкой');
+
+      status = 403;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await screen.findByText('Доступ к заявке прекращён.')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Ответ снабжения' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('повтор отправки восстановленного черновика уходит с тем же ключом операции', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=chat');
+    const calls = mockApi({ thread: () => thread({ supply: sent, can_chat: true, messages: [handoffMessage] }) });
+    let fail = true;
+    server.use(http.post('/api/requests/7/messages', async ({ request: incoming }) => {
+      calls.messagePosts.push(await incoming.text());
+      // Сервер сохранил сообщение, но ответ не дошёл до клиента.
+      return fail ? HttpResponse.json({ detail: 'Нет связи' }, { status: 500 }) : HttpResponse.json({ message_id: 40 });
+    }));
+    const user = userEvent.setup();
+    render(<RequestsWorkspace />);
+    await user.type(await screen.findByRole('textbox', { name: 'Сообщение' }), 'Нужен счёт');
+    await user.click(screen.getByRole('button', { name: 'Отправить сообщение' }));
+    await waitFor(() => expect(calls.messagePosts).toHaveLength(1));
+
+    nav.go('/requests?request=7&tab=card');
+    nav.go('/requests?request=7&tab=chat');
+    expect(await screen.findByRole('textbox', { name: 'Сообщение' })).toHaveValue('Нужен счёт');
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Отправить сообщение' }));
+    await waitFor(() => expect(calls.messagePosts).toHaveLength(2));
+    const key = (body: string) => /name="operation_key"\r\n\r\n([^\r\n]+)/.exec(body)?.[1];
+    expect(key(calls.messagePosts[0])).toBeTruthy();
+    expect(key(calls.messagePosts[1])).toBe(key(calls.messagePosts[0]));
+  });
+
+  it('восстановленный «Через 2 ч» с устаревшим временем показывается как «Свой срок»', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&handoff=1');
+    const stale = new Date(Date.now() + HOUR);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const value = `${stale.getFullYear()}-${pad(stale.getMonth() + 1)}-${pad(stale.getDate())}T${pad(stale.getHours())}:${pad(stale.getMinutes())}`;
+    window.sessionStorage.setItem('request-draft:company:/api/requests/7:handoff',
+      JSON.stringify({ text: 'Старый черновик', due: { preset: '2h', value } }));
+    mockApi({ thread: () => thread({ can_handoff: true }) });
+    render(<RequestsWorkspace />);
+    const sheet = await screen.findByRole('dialog', { name: 'Передача в снабжение' });
+    expect(within(sheet).getByLabelText('Комментарий (необязательно)')).toHaveValue('Старый черновик');
+    expect(within(sheet).getByRole('button', { name: 'Через 2 ч' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(sheet).getByRole('button', { name: 'Свой срок' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(sheet).getByLabelText('Дата и время ответа')).toHaveValue(value);
+    window.sessionStorage.clear();
+  });
+
   it('архивную заявку создатель возвращает из архива', async () => {
     window.history.replaceState(null, '', '/requests?request=7&tab=card&preset=archived');
     const calls = mockApi({ request: { archived_at: date, archive_reason: 'Купил у конкурента', can_write: false } });

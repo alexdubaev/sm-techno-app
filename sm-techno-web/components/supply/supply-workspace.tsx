@@ -59,9 +59,13 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
         }
       } catch (issue) {
         if (!controller.signal.aborted) {
-          setItems(undefined);
+          const lost = issue instanceof ApiRequestError && [401, 403, 404].includes(issue.status);
+          // Временный сбой опроса оставляет прежнюю очередь и данные открытой заявки; потеря доступа их убирает.
+          if (lost) {
+            setItems(undefined);
+            setAccessDenied(true);
+          }
           setError(issue instanceof Error ? issue.message : 'Не удалось открыть список.');
-          if (issue instanceof ApiRequestError && [401, 403, 404].includes(issue.status)) setAccessDenied(true);
         }
       } finally {
         loading = false;

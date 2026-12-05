@@ -80,7 +80,8 @@ def request_was_sent(conn, row):
 def add_supply_state(conn, request_rows, user_id, role=None):
     """Сводка снабжения по заявкам для конкретного сотрудника.
 
-    Сообщение передачи (`handoff`) не считается непрочитанным. Менеджер, который
+    Сообщение передачи (`handoff`) не считается непрочитанным и не бывает первым непрочитанным
+    (иначе переход «к первому непрочитанному» ведёт к передаче, а не к новому сообщению). Менеджер, который
     не создатель и не исполнитель, получает `unread_count = 0`.
     `answer_unread` видит только создатель: последний ответ новее его курсора прочтения.
     """
@@ -102,7 +103,7 @@ def add_supply_state(conn, request_rows, user_id, role=None):
                 SUM(CASE WHEN m.actor_user_id != ? THEN 1 ELSE 0 END) AS personal_message_count,
                 SUM(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ? AND m.kind != 'handoff'
                     THEN 1 ELSE 0 END) AS unread_count,
-                MIN(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ?
+                MIN(CASE WHEN m.id > COALESCE(v.message_id, 0) AND m.actor_user_id != ? AND m.kind != 'handoff'
                     THEN m.id END) AS first_unread_message_id
             FROM request_supply s
             JOIN customer_requests r ON r.id = s.request_id
