@@ -239,15 +239,17 @@ describe('карточка заявки менеджера', () => {
     const event = (id: number, kind: string, body: string) => ({ id, kind, body, actor_name: 'Алексей Менеджеров', created_at: date });
     mockApi({
       events: [
-        event(1, 'lines_added', 'Добавлены позиции: 2'), event(2, 'line_changed', 'Позиция «Фильтр» изменена'),
-        event(3, 'line_removed', 'Позиция «Фильтр» удалена'), event(4, 'offer_created', 'Создано КП КП-1'),
-        event(5, 'offer_sent', 'КП КП-1 отмечено отправленным'),
+        event(1, 'lines_added', '2'), event(2, 'line_changed', '«Фильтр»'),
+        event(3, 'line_removed', '«Фильтр»'), event(4, 'offer_created', 'КП-20261205-0001'),
+        event(5, 'offer_sent', 'КП-20261205-0001'),
       ],
     });
     render(<RequestsWorkspace />);
     const history = (await screen.findByRole('heading', { name: 'История' })).closest('section') as HTMLElement;
-    for (const label of ['Добавлены позиции', 'Изменена позиция', 'Удалена позиция', 'Создано КП', 'КП отмечено отправленным']) {
-      expect(await within(history).findByText(label)).toBeInTheDocument();
+    // Каждая запись называет событие один раз: подпись из словаря и тело события без повтора подписи.
+    for (const line of ['Добавлены позиции · 2', 'Изменена позиция · «Фильтр»', 'Удалена позиция · «Фильтр»',
+      'Создано КП · КП-20261205-0001', 'КП отмечено отправленным · КП-20261205-0001']) {
+      expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeInTheDocument();
     }
     expect(within(history).queryByText('Изменение заявки')).toBeNull();
   });

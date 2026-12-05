@@ -92,7 +92,7 @@ def test_offer_from_request_is_linked_both_ways_idempotent_and_recorded(auth_api
     ]
     detail = ctx.api.get(f"/api/commercial-offers/{offer['id']}", headers=ctx.creator).json()["offer"]
     assert (detail["requestId"], detail["requestNumber"]) == (request_id, request["request_number"])
-    assert _events(ctx, request_id)[-1] == ("offer_created", f"Создано КП {offer['number']}")
+    assert _events(ctx, request_id)[-1] == ("offer_created", offer["number"])
 
     latest = {"id": offer["id"], "number": offer["number"], "status": "Создано", "sent_at": None}
     record = ctx.api.get(f"/api/requests/{request_id}", headers=ctx.creator).json()["request"]
@@ -128,7 +128,7 @@ def test_offer_from_request_is_linked_both_ways_idempotent_and_recorded(auth_api
 
     sent = ctx.api.post(f"/api/commercial-offers/{offer['id']}/mark-sent", headers=ctx.creator, json={"sentTo": "Buyer"})
     assert sent.status_code == 200, sent.text
-    assert _events(ctx, request_id)[-1] == ("offer_sent", f"КП {offer['number']} отмечено отправленным")
+    assert _events(ctx, request_id)[-1] == ("offer_sent", offer["number"])
     record = ctx.api.get(f"/api/requests/{request_id}", headers=ctx.creator).json()["request"]
     assert record["latest_offer"]["status"] == "Отправлено" and record["latest_offer"]["sent_at"]
     assert _stock_snapshot(ctx.db) == stock_before
@@ -139,7 +139,7 @@ def test_offer_from_request_is_linked_both_ways_idempotent_and_recorded(auth_api
     assert (reopened.json()["request"]["offer_count"], reopened.json()["request"]["latest_offer"]) == (0, None)
     assert ctx.api.get(offers_path, headers=ctx.creator).json()["offers"] == []
     assert _count(ctx, "request_offers") == _count(ctx, "commercial_offer_operations") == 0
-    assert ("offer_created", f"Создано КП {offer['number']}") in _events(ctx, request_id)
+    assert ("offer_created", offer["number"]) in _events(ctx, request_id)
 
 
 @COMPANIES

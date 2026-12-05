@@ -137,9 +137,12 @@ function Composer({ mode, actorId, companyId, url, requestId, handoffNote, sent,
   const [draft, setDraft] = useState(() => restoreDraft(key));
   const { text, due, files, attempt } = draft;
   // Ответ снабжения: цены по позициям, которые запросил менеджер (или одна цена по заявке без позиций).
-  const linesData = useRequestData<RequestLines>(mode === 'answer' ? `/api/requests/${requestId}/lines` : null, 0)?.data;
+  // Снабженцу сервер отдаёт только отмеченные строки, поэтому «позиций нет» решает общий `line_count`, а не длина списка:
+  // «Цена по заявке» — только у заявки без позиций; позиции есть, но ни одна не запрошена — блока цен нет.
+  const linesData = useRequestData<RequestLines & { line_count?: number }>(mode === 'answer' ? `/api/requests/${requestId}/lines` : null, 0)?.data;
   const quoteLines = linesData?.lines.filter((line) => line.needs_supply) ?? [];
-  const showQuotes = Boolean(linesData && (!linesData.lines.length || quoteLines.length));
+  const lineCount = linesData ? linesData.line_count ?? linesData.lines.length : null;
+  const showQuotes = lineCount !== null && (lineCount === 0 || quoteLines.length > 0);
   const quotes = draft.quotes ?? {};
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');

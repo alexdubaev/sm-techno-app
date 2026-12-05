@@ -234,7 +234,10 @@ class RequestLines:
             conn.execute("BEGIN")
             row = self.board.require_request(conn, request_id, supply=request_was_sent if supplier else None)
             can_edit = not supplier and row["archived_at"] is None and self.board._can_write(row)
-            return {"lines": self._rows(conn, request_id, supplier=supplier), "can_edit": can_edit}
+            # Общий счёт позиций (и для снабженца, которому видны только отмеченные): форма ответа показывает
+            # «Цену по заявке» только у заявки без позиций.
+            line_count = line_summary(conn, [request_id])[request_id]["line_count"]
+            return {"lines": self._rows(conn, request_id, supplier=supplier), "can_edit": can_edit, "line_count": line_count}
 
     def summary(self, conn, request_ids):
         return line_summary(conn, request_ids)
@@ -281,7 +284,7 @@ class RequestLines:
         ).fetchone()["id"]
         added = [self._insert(conn, request_id, values, now, batch_id=batch_id) for values in resolved]
         self._touch(conn, request_id, now)
-        self.board.add_event(conn, request_id, "lines_added", f"Добавлены позиции: {len(added)}")
+        self.board.add_event(conn, request_id, "lines_added", str(len(added)))
         return added
 
     def _insert(self, conn, request_id, values, now, *, batch_id=None):
@@ -386,7 +389,7 @@ class RequestLines:
                     (*changes.values(), now, line_id),
                 ).fetchone()
                 self._touch(conn, request_id, now)
-                self.board.add_event(conn, request_id, "line_changed", f"Позиция «{line['name']}» изменена")
+                self.board.add_event(conn, request_id, "line_changed", f"«{line['name']}»")
             return {"line": _serialize(line)}
 
     def delete(self, request_id, line_id):
@@ -396,7 +399,7 @@ class RequestLines:
             line = self._line(conn, request_id, line_id)
             conn.execute("DELETE FROM request_lines WHERE id = ?", (line_id,))
             self._touch(conn, request_id, utc_now())
-            self.board.add_event(conn, request_id, "line_removed", f"Позиция «{line['name']}» удалена")
+            self.board.add_event(conn, request_id, "line_removed", f"«{line['name']}»")
             return {"ok": True}
 
     # --- ответ снабжения ----------------------------------------------------------------------
@@ -426,7 +429,7 @@ class RequestLines:
                 "supply_note": quote.note, "supply_answer_message_id": message_id,
             }, now)
             self._touch(conn, request_id, now)
-            self.board.add_event(conn, request_id, "lines_added", "Добавлены позиции: 1")
+            self.board.add_event(conn, request_id, "lines_added", "1")
             return 1
         line_ids = [quote.line_id for quote in quotes]
         if len(set(line_ids)) != len(line_ids):

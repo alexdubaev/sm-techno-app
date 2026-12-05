@@ -213,7 +213,7 @@ def test_server_resolves_price_stock_and_supply_flag(auth_api, monkeypatch, lega
     rejected = _add(ctx, request["id"], [missing], key="add-lines-0002")
     assert rejected.status_code == 422
     assert rejected.json()["detail"] == "Склад позиции не найден"
-    assert _events(ctx, request["id"])[-1] == ("lines_added", f"Добавлены позиции: {len(lines)}")
+    assert _events(ctx, request["id"])[-1] == ("lines_added", str(len(lines)))
     listed = ctx.api.get("/api/requests", headers=ctx.creator).json()["requests"][0]
     detail = ctx.api.get(f"/api/requests/{request['id']}", headers=ctx.creator).json()["request"]
     need_supply = sum(1 for row in expected if row[2])
@@ -293,8 +293,8 @@ def test_line_changes_follow_request_write_rights(auth_api, monkeypatch, legacy)
     assert ctx.api.patch(f"{path}/999999", headers=ctx.creator, json={"qty": 1}).status_code == 404
     assert ctx.api.delete(f"{path}/{added[1]['id']}", headers=ctx.creator).json() == {"ok": True}
     assert [kind_body for kind_body in _events(ctx, request["id"]) if kind_body[0].startswith("line")] == [
-        ("lines_added", "Добавлены позиции: 2"), ("line_changed", "Позиция «First line» изменена"),
-        ("line_changed", "Позиция «First line» изменена"), ("line_removed", "Позиция «Second line» удалена"),
+        ("lines_added", "2"), ("line_changed", "«First line»"),
+        ("line_changed", "«First line»"), ("line_removed", "«Second line»"),
     ]
     archived = ctx.api.post(f"/api/requests/{request['id']}/archive", headers=ctx.creator, json={"reason": "Done"})
     assert archived.status_code == 200
@@ -319,6 +319,8 @@ def test_supplier_reads_only_flagged_lines_without_sale_prices(auth_api, monkeyp
     _hand_off(ctx, request["id"])
     supplier_view = ctx.api.get(path, headers=ctx.supplier).json()
     assert supplier_view["can_edit"] is False
+    # Снабженцу виден общий счёт позиций: по нему форма ответа решает, нужна ли «Цена по заявке».
+    assert supplier_view["line_count"] == 3
     assert [(line["qty"], line["sale_price_vat"], line["price_source"]) for line in supplier_view["lines"]] == [
         (2.0, None, None), (1.0, None, None),
     ]
@@ -372,6 +374,7 @@ def test_answer_without_lines_creates_one_manual_quote_line(auth_api, monkeypatc
     ctx = _setup(auth_api, monkeypatch, legacy)
     request = _create_request(ctx)
     _hand_off(ctx, request["id"])
+    assert ctx.api.get(f"/api/requests/{request['id']}/lines", headers=ctx.supplier).json()["line_count"] == 0
     empty = _answer(ctx, request["id"], "answer-empty", quotes=[
         {"line_id": None, "purchase_price_vat": None, "delivery_time": "", "note": ""},
     ])
@@ -385,7 +388,7 @@ def test_answer_without_lines_creates_one_manual_quote_line(auth_api, monkeypatc
         line["source"], line["name"], line["qty"], line["needs_supply"], line["sale_price_vat"], line["price_source"],
         line["supply_purchase_price_vat"], line["supply_delivery_time"],
     ) for line in lines] == [("manual", "Synthetic request", 1.0, True, None, "none", 990.5, "Неделя")]
-    assert _events(ctx, request["id"])[-1] == ("lines_added", "Добавлены позиции: 1")
+    assert _events(ctx, request["id"])[-1] == ("lines_added", "1")
 
 
 @COMPANIES

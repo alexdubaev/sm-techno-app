@@ -101,7 +101,7 @@ class RequestOfferLink:
             (offer_id, self.request_id, self.board.actor_id, now),
         )
         conn.execute("UPDATE customer_requests SET updated_at = ? WHERE id = ?", (now, self.request_id))
-        self.board.add_event(conn, self.request_id, "offer_created", f"Создано КП {number}")
+        self.board.add_event(conn, self.request_id, "offer_created", number)
         deal = conn.execute(
             """SELECT d.id, d.stage, d.amount FROM request_deals r JOIN crm_deals d ON d.id = r.deal_id
                WHERE r.request_id = ? AND d.offer_id IS NULL AND d.client_id = ?""",
@@ -129,7 +129,7 @@ def record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name):
     conn.execute(
         """INSERT INTO request_events(request_id, kind, body, actor_user_id, actor_name, created_at)
            VALUES (?, 'offer_sent', ?, ?, ?, ?)""",
-        (row["request_id"], f"КП {row['number']} отмечено отправленным", actor_id, actor_name or str(actor_id), now),
+        (row["request_id"], row["number"], actor_id, actor_name or str(actor_id), now),
     )
     conn.execute("UPDATE customer_requests SET updated_at = ? WHERE id = ?", (now, row["request_id"]))
 

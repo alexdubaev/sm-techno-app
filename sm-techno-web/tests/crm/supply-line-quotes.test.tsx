@@ -64,15 +64,21 @@ describe('цены снабжения по строкам: сбор тела lin
   });
 });
 
-function mockSupply(lines: RequestLine[]) {
+const linesLoaded = { count: 0 };
+
+function mockSupply(lines: RequestLine[], lineCount = lines.length) {
   const answers: string[] = [];
+  linesLoaded.count = 0;
   server.use(
     http.get('/api/supply/7/messages', () => HttpResponse.json({
       messages: [], before: null, personal_message_count: null,
       supply: { sent_at: date, due_at: null, assignee_name: 'Борис', claimed_at: date, answered_at: null },
       can_handoff: false, can_chat: true, can_claim: false, can_answer: true, can_read_mark: false, can_release: false, last_answer_id: null,
     })),
-    http.get('/api/requests/7/lines', () => HttpResponse.json({ lines, can_edit: false })),
+    http.get('/api/requests/7/lines', () => {
+      linesLoaded.count += 1;
+      return HttpResponse.json({ lines, can_edit: false, line_count: lineCount });
+    }),
     http.post('/api/supply/7/answer', async ({ request }) => {
       answers.push(await request.text());
       return HttpResponse.json({ message_id: 50 });
@@ -124,6 +130,21 @@ describe('ответ снабженца с ценами', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Отправить менеджеру' }));
     await waitFor(() => expect(answers).toHaveLength(1));
     expect(answers[0]).toContain(JSON.stringify([{ line_id: null, purchase_price_vat: 15000, delivery_time: '', note: '' }]));
+  });
+
+  it('позиции есть, но ни одна не запрошена — блока цен нет, «Цены по заявке» нет, ответ текстом проходит', async () => {
+    // Снабженцу сервер отдаёт только отмеченные строки: пустой список при line_count = 2.
+    const answers = mockSupply([], 2);
+    render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => undefined} />);
+    const user = userEvent.setup();
+    const dialog = await openAnswer(user);
+    await user.type(within(dialog).getByRole('textbox', { name: 'Итоговый ответ' }), 'Цены в файле не нужны');
+    await waitFor(() => expect(linesLoaded.count).toBeGreaterThan(0));
+    await waitFor(() => expect(within(dialog).queryByRole('group', { name: 'Цены и сроки' })).toBeNull());
+    expect(within(dialog).queryByRole('textbox', { name: /Закупочная цена с НДС: заявке/ })).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Отправить менеджеру' }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(answers[0]).not.toContain('name="line_quotes"');
   });
 
   it('пустой ответ по-прежнему не уходит; неверная цена показывает ошибку', async () => {
