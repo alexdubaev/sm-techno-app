@@ -115,7 +115,7 @@ export type DraftLine = {
 
 export type CommercialOfferDraftLine = {
   lineId: string;
-  itemId: number;
+  itemId: number | null;
   article: string;
   name: string;
   brand: string;
@@ -389,6 +389,9 @@ export type CommercialOffer = {
   createdAt: string;
   updatedAt: string;
   hasSourceFile: boolean;
+  /** Заявка, из которой создано КП; у старых КП и КП из Excel — null. */
+  requestId: number | null;
+  requestNumber: string | null;
 };
 
 export type GeneratedDocument = {

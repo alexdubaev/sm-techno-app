@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { LEGACY_COMPANY_ID, withCompanyNavigation } from '@/lib/company-context';
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -17,12 +18,14 @@ import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { DocumentExtractionPanel } from "@/components/crm/document-extraction-panel";
 import { CatalogOfferLines, type EditableOfferLine } from "./catalog-offer-lines";
+import { linesFromRequest, useOfferRequest, type OfferRequestSource } from "./offer-request";
 import {
   createCommercialOfferFromDraft,
   createCommercialOfferFromExcel,
   generateClientArticleOffer,
   fetchClients,
 } from "@/lib/api";
+import { parseServerDate } from "@/components/requests/request-status";
 import type { ArticleOfferResolution, CrmClient, DocumentAssistantJob } from "@/lib/types";
 
 const resolutionLabel: Record<ArticleOfferResolution["status"], string> = {
@@ -48,17 +51,57 @@ export default function NewCommercialOfferPage() {
       </section>
     </AppShell>
   );
-  return <CommercialOfferEditor />;
+  return <Suspense fallback={null}><OfferEditorEntry /></Suspense>;
 }
 
-function CommercialOfferEditor() {
+function OfferEditorEntry() {
+  const { companyId } = useAuth();
+  const raw = useSearchParams().get("request") ?? "";
+  const requestId = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+  const state = useOfferRequest(requestId, companyId);
+  if (requestId === null) return <CommercialOfferEditor source={null} />;
+  const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>;
+  if (state.status !== "ready") {
+    return (
+      <AppShell>
+        <section className="app-surface grid gap-2 rounded-xl p-4">
+          <h1>Создать КП</h1>
+          {state.status === "error" ? <p role="alert">{state.message}</p> : <output>Загружаем заявку…</output>}
+          {back}
+        </section>
+      </AppShell>
+    );
+  }
+  const { request } = state.source;
+  const blocker = request.archived_at ? "Заявка в архиве."
+    : !request.can_write ? "Нет права создавать КП по этой заявке."
+      : !request.client_id ? "Привяжите клиента к заявке, чтобы создать КП." : "";
+  if (blocker) {
+    return (
+      <AppShell>
+        <section className="app-surface grid gap-2 rounded-xl p-4">
+          <h1>Создать КП</h1>
+          <p role="alert">{blocker}</p>
+          {back}
+        </section>
+      </AppShell>
+    );
+  }
+  return <CommercialOfferEditor key={request.id} source={state.source} />;
+}
+
+function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }) {
   const router = useRouter();
   const { companyId, isAdmin } = useAuth();
+  const request = source?.request ?? null;
   const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
   const canUseManualClient = !companyCatalog || isAdmin;
   const [mode, setMode] = useState<"catalog" | "excel">("catalog");
-  const isCatalog = companyCatalog && mode === "catalog";
-  const [offerLines, setOfferLines] = useState<EditableOfferLine[]>([]);
+  const isCatalog = request !== null || mode === "catalog";
+  const [offerLines, setOfferLines] = useState<EditableOfferLine[]>(() => (source ? linesFromRequest(source.lines) : []));
+  const [pricesChecked, setPricesChecked] = useState(false);
+  const submitGuard = useRef(false);
+  const operationKey = useRef<string | null>(null);
   const [resolution, setResolution] = useState<ArticleOfferResolution[]>([]);
   const [isMatching, setIsMatching] = useState(false);
   const requestSelection = useRef(0);
@@ -72,13 +115,14 @@ function CommercialOfferEditor() {
   const [manualClientName, setManualClientName] = useState("");
   const [notes, setNotes] = useState("");
   const [excelFile, setExcelFile] = useState<File | null>(null);
-  const [isLoadingClients, setIsLoadingClients] = useState(true);
+  const [isLoadingClients, setIsLoadingClients] = useState(!source);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const localClient = clients.find((client) => client.source === "local" && buildClientValue(client) === clientValue);
 
   useEffect(() => {
+    if (source) return;
     void fetchClients()
       .then((items) => {
         setClients(items);
@@ -94,7 +138,12 @@ function CommercialOfferEditor() {
         setError(getErrorMessage(requestError, "Не удалось загрузить клиентов."));
       })
       .finally(() => setIsLoadingClients(false));
-  }, [companyId]);
+  }, [companyId, source]);
+
+  const linesReady = offerLines.length > 0 && offerLines.every((line) => line.name.trim() &&
+    line.priceVat.trim() && Number.isFinite(Number(line.priceVat)) && Number(line.priceVat) >= 0 &&
+    line.qty.trim() && Number.isFinite(Number(line.qty)) && Number(line.qty) > 0);
+  const canSaveFromRequest = linesReady && pricesChecked;
 
   const filteredClients = useMemo(() => {
     const query = normalizeClientSearch(clientSearch);
@@ -109,7 +158,10 @@ function CommercialOfferEditor() {
     event.preventDefault();
     setError(null);
 
-    const clientPayload = resolveClientPayload(clientValue, manualClientName, clients);
+    if (submitGuard.current) return;
+    const clientPayload = request
+      ? { clientSource: "local" as const, clientId: request.client_id, clientName: request.client_name ?? "" }
+      : resolveClientPayload(clientValue, manualClientName, clients);
     if (!clientPayload) {
       setError(canUseManualClient ? "Выберите клиента или введите его название." : "Выберите назначенного вам клиента.");
       return;
@@ -120,27 +172,38 @@ function CommercialOfferEditor() {
       return;
     }
 
-    if (isCatalog && (!offerLines.length || offerLines.some((line) => !line.priceVat.trim() ||
-        !Number.isFinite(Number(line.priceVat)) || Number(line.priceVat) < 0 ||
-        !Number.isFinite(Number(line.qty)) || Number(line.qty) <= 0))) {
-      setError("Добавьте позиции, укажите количество больше нуля и цену для каждой строки.");
+    if (isCatalog && !linesReady) {
+      setError("Добавьте позиции, укажите наименование, количество больше нуля и цену для каждой строки.");
+      return;
+    }
+    if (request && !pricesChecked) {
+      setError("Подтвердите, что клиентские цены проверены.");
       return;
     }
 
+    submitGuard.current = true;
     setIsSubmitting(true);
     try {
       const offer = { ...clientPayload, notes: notes.trim() };
-      const result = isCatalog
-        ? await createCommercialOfferFromDraft({
-          ...offer,
-          lines: offerLines.map((line) => ({ ...line, qty: Number(line.qty), priceVat: Number(line.priceVat) })),
-        })
-        : await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
+      let result;
+      if (isCatalog) {
+        const lines = offerLines.map(({ manual: _manual, purchaseHint: _hint, ...line }) => ({
+          ...line, qty: Number(line.qty), priceVat: Number(line.priceVat),
+        }));
+        // Ключ один на всю форму: повтор после сбоя сети не создаст второе КП.
+        operationKey.current ??= crypto.randomUUID();
+        result = await createCommercialOfferFromDraft(request
+          ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current }
+          : { ...offer, lines });
+      } else {
+        result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
+      }
 
-      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}`, companyId));
+      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? "?saved=1" : ""}`, companyId));
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось создать КП."));
     } finally {
+      submitGuard.current = false;
       setIsSubmitting(false);
     }
   }
@@ -243,9 +306,15 @@ function CommercialOfferEditor() {
             </h1>
             <p className="mt-0.5 max-w-[64ch] text-[10px] leading-[14px] text-[var(--text-secondary)]">
               КП создается отдельно от счета: оно не резервирует и не списывает остатки.
+              {request ? ` Заявка ${request.request_number ?? `№${request.id}`}: сохранение не отправляет КП клиенту.` : ""}
             </p>
           </div>
           <div className="flex gap-1">
+            {request ? (
+              <Link href={withCompanyNavigation(`/requests?request=${request.id}`, companyId)} className="app-action-button app-action-button--xs">
+                Вернуться к заявке
+              </Link>
+            ) : null}
             <Link
               href={withCompanyNavigation("/commercial-offers", companyId)}
               className="app-action-button app-action-button--xs"
@@ -254,31 +323,40 @@ function CommercialOfferEditor() {
             </Link>
             <button
               type="submit"
-              disabled={isSubmitting || isMatching}
+              disabled={isSubmitting || isMatching || (request !== null && !canSaveFromRequest)}
               className="app-action-button app-action-button--xs"
             >
-              {isSubmitting ? "Формируем..." : "Сформировать"}
+              {isSubmitting ? "Формируем..." : request ? "Сохранить КП" : "Сформировать"}
             </button>
           </div>
         </header>
 
         {error ? (
-          <div className="rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 py-1.5 text-[10px] text-[var(--stock-empty)]">
+          <div role="alert" className="rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 py-1.5 text-[10px] text-[var(--stock-empty)]">
             {error}
           </div>
         ) : null}
 
-        {companyCatalog ? (
+        {!request ? (
           <fieldset className="flex flex-wrap gap-3 px-2 py-1 text-sm">
             <legend className="sr-only">Источник позиций</legend>
-            <label className="flex items-center gap-2"><input type="radio" name="offer-source" checked={isCatalog} onChange={() => setMode("catalog")} />Из каталога</label>
+            <label className="flex items-center gap-2"><input type="radio" name="offer-source" checked={isCatalog} onChange={() => setMode("catalog")} />Каталог и ручные строки</label>
             <label className="flex items-center gap-2"><input type="radio" name="offer-source" checked={!isCatalog} onChange={() => setMode("excel")} />Из Excel</label>
           </fieldset>
         ) : null}
         <section className="grid gap-2 lg:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.15fr)]">
           <div className="rounded-[14px] border border-[var(--border-color)] bg-[var(--page-bg)] p-2">
             <div className="grid gap-2">
-              <div
+              {request ? (
+                <div>
+                  <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
+                    Клиент (из заявки)
+                  </span>
+                  <p className="min-h-[34px] break-words rounded-[10px] border border-[var(--border-color)] bg-[var(--page-bg)] px-2.5 py-2 text-[11px] font-semibold text-[var(--text-primary)]">
+                    {request.client_name}
+                  </p>
+                </div>
+              ) : <div
                 className="relative"
                 onBlur={(event) => {
                   // Keep the picker open while focus moves inside it (clear
@@ -361,9 +439,9 @@ function CommercialOfferEditor() {
                     )}
                   </div>
                 ) : null}
-              </div>
+              </div>}
 
-              {canUseManualClient && clientValue === MANUAL_CLIENT_VALUE ? (
+              {!request && canUseManualClient && clientValue === MANUAL_CLIENT_VALUE ? (
                 <label>
                   <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
                     Название клиента
@@ -390,6 +468,15 @@ function CommercialOfferEditor() {
                   className="w-full resize-none rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 py-2 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
                 />
               </label>
+
+              {source ? <SupplyAnswer source={source} /> : null}
+              {request ? (
+                <label className="flex items-start gap-2 text-[11px] text-[var(--text-primary)]">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4" checked={pricesChecked}
+                    onChange={(event) => setPricesChecked(event.target.checked)} />
+                  Клиентские цены проверены
+                </label>
+              ) : null}
             </div>
           </div>
 
@@ -430,7 +517,7 @@ function CommercialOfferEditor() {
           </div>}
         </section>
       </form>
-      {isCatalog && localClient ? (
+      {companyCatalog && !request && isCatalog && localClient ? (
         <div className="mt-3 grid gap-2">
           <DocumentExtractionPanel key={localClient.id} clientId={localClient.id} purpose="articles"
             onConfirmed={(job) => void matchRequest(job)} />
@@ -448,6 +535,22 @@ function CommercialOfferEditor() {
         </div>
       ) : null}
     </AppShell>
+  );
+}
+
+function SupplyAnswer({ source }: { source: OfferRequestSource }) {
+  const { answer, answerFailed } = source;
+  if (!answer && !answerFailed) return null;
+  const at = parseServerDate(answer?.created_at);
+  return (
+    <section aria-label="Ответ снабжения" className="rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 py-2 text-[11px]">
+      <h2 className="mb-1 text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
+        Ответ снабжения{at ? ` · ${at.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}` : ""}
+      </h2>
+      {answer ? <p className="whitespace-pre-wrap break-words text-[var(--text-primary)]">{answer.body}</p>
+        : <p className="text-[var(--text-secondary)]">Ответ снабжения не удалось загрузить.</p>}
+      <p className="mt-1 text-[10px] text-[var(--text-secondary)]">Закупочные цены — справка. Клиентскую цену укажите в строках.</p>
+    </section>
   );
 }
 
