@@ -575,10 +575,14 @@ export function StockPage() {
       return;
     }
 
+    // Каталог без складов (SIRNICE): остатка нет, но «В заявку» работает, поэтому количество по умолчанию 1.
     const nextQuantity =
-      getAvailableUnits(selectedWarehouseBalance?.quantity ?? 0) > 0 ? 1 : 0;
+      getAvailableUnits(selectedWarehouseBalance?.quantity ?? 0) > 0 ||
+      selectedWarehouseOptions.length === 0
+        ? 1
+        : 0;
     setSelectedQuantityInput(formatQuantityInput(nextQuantity));
-  }, [selectedDraftLine, selectedItem, selectedWarehouseBalance]);
+  }, [selectedDraftLine, selectedItem, selectedWarehouseBalance, selectedWarehouseOptions.length]);
 
   const vatPercent = useMemo(
     () => parseVatPercent(settings?.vat_percent),
@@ -833,6 +837,29 @@ export function StockPage() {
     setError(null);
     setCommercialOfferNotice(
       `Позиция "${selectedItem.name}" добавлена в выбранные позиции для заявки.`,
+    );
+  };
+
+  // Телефон: «В заявку» в карточке товара. Склад выбирается строкой, у каталога без складов — одна кнопка.
+  const addMobileItemToRequestPicks = (
+    item: StockItem,
+    warehouse: StockItem['warehouses'][number] | null,
+  ) => {
+    addRequestPick({
+      key: pickKey(item.id, warehouse?.warehouseId ?? null),
+      source: warehouse ? 'stock' : 'catalog',
+      itemId: item.id,
+      warehouseId: warehouse?.warehouseId ?? null,
+      warehouseName: warehouse?.warehouseName ?? '',
+      article: item.sku,
+      name: item.name,
+      brand: item.categoryName || item.groupName || '',
+      qty: 1,
+      priceVat: warehouse?.price ?? item.price,
+      stockQty: warehouse ? warehouse.quantity : null,
+    });
+    setCommercialOfferNotice(
+      `Позиция "${item.name}" добавлена в выбранные позиции для заявки.`,
     );
   };
 
@@ -1562,10 +1589,12 @@ export function StockPage() {
                         onBlur={(event) => {
                           setSelectedQuantityInput(
                             formatQuantityInput(
-                              clampQuantity(
-                                event.target.value,
-                                selectedWarehouseBalance?.quantity ?? 0,
-                              ),
+                              selectedWarehouseOptions.length === 0
+                                ? Math.max(1, Number(event.target.value) || 1)
+                                : clampQuantity(
+                                    event.target.value,
+                                    selectedWarehouseBalance?.quantity ?? 0,
+                                  ),
                             ),
                           );
                         }}
@@ -1840,6 +1869,7 @@ export function StockPage() {
       </div>
       <MobileStockDetailSheet
         item={mobileDetailItem}
+        onPick={canPickForRequest ? addMobileItemToRequestPicks : undefined}
         isLoading={isMobileDetailLoading}
         error={mobileDetailError}
         onClose={() => {
@@ -2285,12 +2315,14 @@ function MobileStockSkeleton() {
 
 function MobileStockDetailSheet({
   item,
+  onPick,
   isLoading,
   error,
   onClose,
   onRetry,
 }: {
   item: StockItem | null;
+  onPick?: (item: StockItem, warehouse: StockItem['warehouses'][number] | null) => void;
   isLoading: boolean;
   error: string | null;
   onClose: () => void;
@@ -2386,13 +2418,35 @@ function MobileStockDetailSheet({
                         : 'Нет в наличии'}
                     </span>
                   </div>
+                  {onPick ? (
+                    <button
+                      type="button"
+                      aria-label={`В заявку: ${warehouse.warehouseName}`}
+                      onClick={() => onPick(item, warehouse)}
+                      className="app-action-button app-action-button--md mt-3 w-full"
+                    >
+                      В заявку
+                    </button>
+                  ) : null}
                 </div>
               );
             })
           ) : (
-            <p className="px-4 py-5 text-[14px] text-[var(--text-secondary)]">
-              Остатки по складам пока не распределены.
-            </p>
+            <div className="grid gap-3 px-4 py-5">
+              <p className="text-[14px] text-[var(--text-secondary)]">
+                Остатки по складам пока не распределены.
+              </p>
+              {onPick ? (
+                <button
+                  type="button"
+                  aria-label="В заявку: каталог"
+                  onClick={() => onPick(item, null)}
+                  className="app-action-button app-action-button--md w-full"
+                >
+                  В заявку
+                </button>
+              ) : null}
+            </div>
           )}
         </div>
         <p className="mt-5 text-[15px] font-semibold text-[var(--text-primary)]">
