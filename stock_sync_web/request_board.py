@@ -118,6 +118,8 @@ class CreateRequest(BoardInput):
     title: str = Field(default="", max_length=200)
     client_id: int | None = Field(default=None, gt=0)
     operation_key: str = Field(min_length=1, max_length=100)
+    # Позиции из «Выбранных позиций»: добавляются в той же транзакции, что и заявка.
+    lines: list[Any] | None = Field(default=None, max_length=301)
 
 
 class RequestBoard:
@@ -188,6 +190,18 @@ class RequestBoard:
             "can_write": row["archived_at"] is None and self._can_write(row),
             "can_delete": self.role == "admin",
         }
+
+    def request_extras(self, conn, request_ids):
+        """Сводка позиций и КП для карточек заявок: {id: {line_count, lines_need_supply, offer_count, latest_offer}}."""
+        from stock_sync_web.request_lines import line_summary
+
+        return {
+            request_id: {**summary, "offer_count": 0, "latest_offer": None}
+            for request_id, summary in line_summary(conn, request_ids).items()
+        }
+
+    def full_record(self, conn, row):
+        return {**self.request_record(row), **self.request_extras(conn, [row["id"]])[row["id"]]}
 
     def require_client(self, conn, client_id):
         self.require_creator_role()
@@ -308,6 +322,7 @@ def create_request_board_router(get_requests_context):
                 params,
             ).fetchall()
             supply = add_supply_state(conn, rows, repo.actor_id, repo.role)
+            extras = repo.request_extras(conn, [row["id"] for row in rows])
             term = q.strip().removeprefix("№").strip().casefold()
             return {
                 "requests": [
@@ -323,6 +338,7 @@ def create_request_board_router(get_requests_context):
                         "unread_count": 0,
                         "activity_at": row["updated_at"],
                         **supply.get(row["id"], {}),
+                        **extras[row["id"]],
                     } for row in rows
                     if not term or any(term in (row[key] or "").casefold()
                                        for key in ("title", "contact_name", "contact_phone", "client_name", "request_number"))
@@ -333,7 +349,10 @@ def create_request_board_router(get_requests_context):
 
     @router.post("")
     def create_request(payload: CreateRequest, repo: RequestBoard = Depends(board)):
+        from stock_sync_web.request_lines import OPERATION_KEY, RequestLines, parse_line_inputs
+
         repo.require_creator_role()
+        lines = parse_line_inputs(payload.lines, payload.operation_key, OPERATION_KEY)
         with repo.db.transaction(immediate=True) as conn:
             row = conn.execute(
                 "SELECT * FROM customer_requests WHERE creator_user_id = ? AND operation_key = ?",
@@ -355,12 +374,16 @@ def create_request_board_router(get_requests_context):
                        client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key, request_number)
                        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                     (repo.actor_id, repo.actor_name, payload.client_id, client["name"] if client else None,
-                     contact_name, contact_phone, payload.title, now, now, payload.operation_key, repo.allocate_number(conn)),
+                     contact_name, contact_phone, payload.title or (f"Позиции: {len(lines)} шт." if lines else ""),
+                     now, now, payload.operation_key, repo.allocate_number(conn)),
                 ).fetchone()
                 repo.add_event(conn, row["id"], "created")
                 if client:
                     repo.add_event(conn, row["id"], "client_linked", client["name"])
-            return {"request": repo.request_record(row)}
+                if lines:
+                    RequestLines(repo.db, repo).add_in_tx(conn, row["id"], lines, payload.operation_key)
+                    row = conn.execute("SELECT * FROM customer_requests WHERE id = ?", (row["id"],)).fetchone()
+            return {"request": repo.full_record(conn, row)}
 
     @router.get("/{request_id}")
     def get_request(request_id: int, repo: RequestBoard = Depends(board)):
@@ -368,7 +391,7 @@ def create_request_board_router(get_requests_context):
             conn.execute("BEGIN")
             row = repo.require_request(conn, request_id)
             events = conn.execute("SELECT * FROM request_events WHERE request_id = ? ORDER BY id", (request_id,))
-            return {"request": repo.request_record(row), "events": [dict(event) for event in events]}
+            return {"request": repo.full_record(conn, row), "events": [dict(event) for event in events]}
 
     @router.patch("/{request_id}/stage")
     def move_request(request_id: int, payload: StageMove, repo: RequestBoard = Depends(board)):
@@ -388,7 +411,7 @@ def create_request_board_router(get_requests_context):
                     (payload.stage_id, utc_now(), request_id),
                 ).fetchone()
                 repo.add_event(conn, request_id, "stage_changed", f'{previous["name"]} → {target["name"]}')
-            return {"request": repo.request_record(row)}
+            return {"request": repo.full_record(conn, row)}
 
     @router.patch("/{request_id}/client")
     def link_client(request_id: int, payload: LinkClient, repo: RequestBoard = Depends(board)):
@@ -405,7 +428,7 @@ def create_request_board_router(get_requests_context):
                     (payload.client_id, client["name"], utc_now(), request_id),
                 ).fetchone()
                 repo.add_event(conn, request_id, "client_linked", client["name"])
-            return {"request": repo.request_record(row)}
+            return {"request": repo.full_record(conn, row)}
 
     @router.post("/{request_id}/archive")
     def archive_request(request_id: int, payload: ArchiveRequest, repo: RequestBoard = Depends(board)):
@@ -420,7 +443,7 @@ def create_request_board_router(get_requests_context):
                     (now, payload.reason, now, request_id),
                 ).fetchone()
                 repo.add_event(conn, request_id, "archived", payload.reason)
-            return {"request": repo.request_record(row)}
+            return {"request": repo.full_record(conn, row)}
 
     @router.post("/{request_id}/restore")
     def restore_request(request_id: int, repo: RequestBoard = Depends(board)):
@@ -435,7 +458,7 @@ def create_request_board_router(get_requests_context):
                 (utc_now(), request_id),
             ).fetchone()
             repo.add_event(conn, request_id, "restored")
-            return {"request": repo.request_record(row)}
+            return {"request": repo.full_record(conn, row)}
 
     @router.delete("/{request_id}")
     def delete_request(request_id: int, confirm: bool = False, repo: RequestBoard = Depends(board)):
