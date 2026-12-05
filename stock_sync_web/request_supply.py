@@ -9,10 +9,11 @@ import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
+from typing import Literal
 from urllib.parse import quote
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
@@ -69,6 +70,12 @@ _SCHEMA = (
 def migrate(conn):
     for statement in _SCHEMA:
         conn.execute(statement)
+
+
+def latest_answer_id(conn, request_id):
+    return conn.execute(
+        "SELECT MAX(id) FROM request_messages WHERE request_id = ? AND kind = 'answer'", (request_id,),
+    ).fetchone()[0]
 
 
 def request_was_sent(conn, row):
@@ -197,15 +204,16 @@ async def _upload(request):
     clone = Request(request.scope, receive=_receive_once(raw))
     attachments = []
     size = 0
-    async with clone.form(max_files=MAX_FILES, max_fields=3, max_part_size=32 * 1024) as form:
+    async with clone.form(max_files=MAX_FILES, max_fields=4, max_part_size=32 * 1024) as form:
         operation_key = form.get("operation_key", "")
         body = form.get("body", "")
         due_at = form.get("due_at", "")
+        expected_answer_id = form.get("expected_answer_id")
         if (
             not all(isinstance(value, str) for value in (operation_key, body, due_at))
             or len(body) > 4000 or len(due_at) > 64
             or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", operation_key)
-            or any(len(form.getlist(key)) > 1 for key in ("operation_key", "body", "due_at"))
+            or any(len(form.getlist(key)) > 1 for key in ("operation_key", "body", "due_at", "expected_answer_id"))
             or len(form.getlist("files")) > MAX_FILES
         ):
             raise HTTPException(422, "Проверьте текст сообщения и данные отправки.")
@@ -222,9 +230,16 @@ async def _upload(request):
             if not content or not _supported_file(name, content):
                 raise HTTPException(422, "Проверьте формат вложения.")
             attachments.append((name, content))
-        if any(key not in {"operation_key", "body", "due_at", "files"} for key in form):
+        if expected_answer_id is not None and (
+            not isinstance(expected_answer_id, str)
+            or not re.fullmatch(r"[0-9]{1,19}", expected_answer_id)
+            or int(expected_answer_id) > 2**63 - 1
+        ):
             raise HTTPException(422, "Проверьте данные отправки.")
-    return operation_key, body.strip(), _due_at(due_at.strip()), attachments
+        if any(key not in {"operation_key", "body", "due_at", "files", "expected_answer_id"} for key in form):
+            raise HTTPException(422, "Проверьте данные отправки.")
+    expected_answer = int(expected_answer_id) if expected_answer_id is not None else None
+    return operation_key, body.strip(), _due_at(due_at.strip()), attachments, expected_answer
 
 
 def _receive_once(raw):
@@ -247,6 +262,11 @@ class ReadCursor(BaseModel):
 class ReopenSupply(BoardInput):
     body: str = Field(min_length=1, max_length=4000)
     operation_key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+    expected_answer_id: int | None = Field(default=None, gt=0)
+
+
+class ReleaseSupply(BoardInput):
+    expected_claim_event_id: int | None = Field(default=None, ge=0)
 
 
 class ChangeDue(BoardInput):
@@ -307,6 +327,7 @@ class RequestSupply(RequestBoard):
     def list(self):
         self.require_supply()
         with self.db.transaction() as conn:
+            conn.execute("BEGIN")
             rows = conn.execute("""
                 SELECT r.id, r.title, r.contact_name, r.contact_phone, r.client_name, r.creator_name, r.updated_at,
                     s.sent_at, s.due_at, s.assignee_user_id, s.assignee_name, s.answered_at,
@@ -350,6 +371,8 @@ class RequestSupply(RequestBoard):
                 "messages": list(items.values()), "before": min(items) if len(records) > 50 else None,
                 "personal_message_count": personal_count,
                 "supply": supply_state(state) if state else None,
+                "last_answer_id": latest_answer_id(conn, request_id) if state else None,
+                "claim_event_id": self._claim_event_id(conn, state) if scope == "supply" else None,
                 **self._options(row, state, scope),
             }
 
@@ -403,11 +426,23 @@ class RequestSupply(RequestBoard):
                 self._notify(conn, request_id, None, now, "supply_claimed", row["creator_user_id"])
             return {"ok": True}
 
-    def release(self, request_id):
+    @staticmethod
+    def _claim_event_id(conn, state):
+        if state is None or state["assignee_user_id"] is None:
+            return None
+        # Older assignments may predate the claim event. Any new claim replaces this token.
+        return conn.execute(
+            "SELECT MAX(id) FROM request_events WHERE request_id = ? AND kind = 'claimed'",
+            (state["request_id"],),
+        ).fetchone()[0] or 0
+
+    def release(self, request_id, expected_claim_event_id=None):
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, "supply")
             if row["archived_at"] is not None:
                 raise HTTPException(409, "Заявка в архиве.")
+            if expected_claim_event_id is not None and self._claim_event_id(conn, state) != expected_claim_event_id:
+                raise HTTPException(409, "Назначение заявки уже изменилось.")
             if state["assignee_user_id"] is None:
                 raise HTTPException(409, "Заявку ещё не взяли в работу.")
             if state["assignee_user_id"] != self.actor_id and self.role != "admin":
@@ -430,18 +465,25 @@ class RequestSupply(RequestBoard):
             raise HTTPException(409, "Заявка не передана в снабжение.")
         return row, state
 
-    def reopen(self, request_id, body, operation_key):
+    def reopen(self, request_id, body, operation_key, expected_answer_id=None):
         self.require_creator_role()
+        # Guarded reopens have their own operation keys scoped to the answer they refer to.
+        if expected_answer_id is not None:
+            operation_key = f"reopen:{expected_answer_id}:{operation_key}"
         with self.db.transaction(immediate=True) as conn:
-            row, state = self._manage_supply(conn, request_id)
+            _, state = self._manage_supply(conn, request_id)
             prior = conn.execute("""
-                SELECT id FROM request_messages
+                SELECT body FROM request_messages
                 WHERE request_id = ? AND actor_user_id = ? AND kind = 'message' AND operation_key = ?
                 """, (request_id, self.actor_id, operation_key)).fetchone()
             if prior is not None:
+                if expected_answer_id is not None and prior["body"] != body:
+                    raise HTTPException(409, "Уточнение уже отправлено с другим текстом.")
                 return {"supply": supply_state(state)}
             if state["answered_at"] is None:
                 raise HTTPException(409, "Ответ снабжения ещё не получен.")
+            if expected_answer_id is not None and latest_answer_id(conn, request_id) != expected_answer_id:
+                raise HTTPException(409, "Снабжение уже отправило новый ответ.")
             now = utc_now()
             state = conn.execute(
                 "UPDATE request_supply SET answered_at = NULL WHERE request_id = ? RETURNING *", (request_id,),
@@ -469,15 +511,40 @@ class RequestSupply(RequestBoard):
                 self.add_event(conn, request_id, "due_changed", due_at or "")
             return {"supply": supply_state(state)}
 
+    def _find_operation(self, conn, request_id, kind, operation_key):
+        return conn.execute("""
+            SELECT id, body FROM request_messages
+            WHERE request_id = ? AND actor_user_id = ? AND kind = ? AND operation_key = ?
+            """, (request_id, self.actor_id, kind, operation_key)).fetchone()
+
+    def operation(self, request_id, scope, kind, operation_key):
+        if (kind == "handoff" and scope != "requests") or (kind == "answer" and scope != "supply"):
+            raise HTTPException(404, "Операция недоступна.")
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            self._thread_access(conn, request_id, scope)
+            prior = self._find_operation(conn, request_id, kind, operation_key)
+            return {"message_id": prior["id"] if prior is not None else None}
+
     def send(self, request_id, scope, kind, form):
-        operation_key, body, due_at, attachments = form
+        operation_key, body, due_at, attachments, expected_answer_id = form
+        if expected_answer_id is not None and kind != "answer":
+            raise HTTPException(422, "Проверьте данные отправки.")
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
-            prior = conn.execute("""
-                SELECT id FROM request_messages
-                WHERE request_id = ? AND actor_user_id = ? AND kind = ? AND operation_key = ?
-                """, (request_id, self.actor_id, kind, operation_key)).fetchone()
+            prior = self._find_operation(conn, request_id, kind, operation_key)
             if prior is not None:
+                if expected_answer_id is not None:
+                    prior_cycle = conn.execute("""
+                        SELECT MAX(id) FROM request_messages WHERE request_id = ? AND kind = 'answer' AND id < ?
+                        """, (request_id, prior["id"])).fetchone()[0]
+                    if (prior_cycle or 0) != expected_answer_id:
+                        raise HTTPException(409, "Эта отправка относится к предыдущему ответу.")
+                saved_files = conn.execute("""
+                    SELECT filename, content FROM request_attachments WHERE message_id = ? ORDER BY id
+                    """, (prior["id"],)).fetchall()
+                if prior["body"] != body or [tuple(file) for file in saved_files] != attachments:
+                    raise HTTPException(409, "Под этим ключом уже сохранена другая версия сообщения.")
                 return {"message_id": prior["id"]}
             if row["archived_at"] is not None:
                 raise HTTPException(409, "Заявка в архиве.")
@@ -492,6 +559,8 @@ class RequestSupply(RequestBoard):
                 self.add_event(conn, request_id, "transferred")
                 event = ("supply_requested", None)
             elif kind == "answer":
+                if expected_answer_id is not None and (latest_answer_id(conn, request_id) or 0) != expected_answer_id:
+                    raise HTTPException(409, "Цикл ответа изменился. Обновите заявку.")
                 if not choices["can_answer"]:
                     raise HTTPException(409, "Ответ уже отправлен или заявка закреплена за другим сотрудником.")
                 if not body and not attachments:
@@ -557,12 +626,12 @@ def create_request_supply_router(current_context, queue_notification: Notificati
         return service.claim(request_id)
 
     @router.post("/api/supply/{request_id}/release")
-    def release(request_id: int, service=Depends(repo)):
-        return service.release(request_id)
+    def release(request_id: int, payload: ReleaseSupply | None = None, service=Depends(repo)):
+        return service.release(request_id, payload.expected_claim_event_id if payload else None)
 
     @router.post("/api/requests/{request_id}/supply/reopen")
     def reopen(request_id: int, payload: ReopenSupply, service=Depends(repo)):
-        return service.reopen(request_id, payload.body, payload.operation_key)
+        return service.reopen(request_id, payload.body, payload.operation_key, payload.expected_answer_id)
 
     @router.patch("/api/requests/{request_id}/supply/due")
     def change_due(request_id: int, payload: ChangeDue, service=Depends(repo)):
@@ -582,6 +651,15 @@ def create_request_supply_router(current_context, queue_notification: Notificati
         @router.get(f"{path}/messages")
         def thread(request_id: int, before: int | None = None, service=Depends(repo)):
             return service.thread(request_id, scope, before)
+
+        @router.get(f"{path}/messages/operation")
+        def operation(
+            request_id: int,
+            kind: Literal["handoff", "message", "answer"],
+            operation_key: str = Query(pattern=r"^[a-zA-Z0-9_-]{1,100}$"),
+            service=Depends(repo),
+        ):
+            return service.operation(request_id, scope, kind, operation_key)
 
         @router.post(f"{path}/messages")
         async def message(request_id: int, request: Request, service=Depends(repo)):

@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
 import { CrmFab } from '@/components/crm/crm-fab';
 import { readObservedRequest } from '@/components/supply/supply-api';
+import { ApiRequestError } from '@/lib/api';
 import { getActiveCompanyId, withCompanyContext } from '@/lib/company-context';
 import { mobileRequestTab, requestMessageId, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
@@ -182,14 +183,9 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     setMoveError('');
     setMoveStatus('');
     try {
-      const { request: current } = await requestsApi<Detail>(`/${item.id}`, 'GET', undefined, undefined, companyId);
-      if (getActiveCompanyId() !== companyId) return false;
-      if (!canMove(current) || current.stage_id !== item.stage_id) {
-        reloadAll();
-        setMoveError('Заявка изменилась. Проверьте текущий этап перед переносом.');
-        return false;
-      }
-      await requestsApi(`/${item.id}/stage`, 'PATCH', { stage_id: target.id }, undefined, companyId);
+      await requestsApi(`/${item.id}/stage`, 'PATCH', {
+        stage_id: target.id, expected_stage_id: item.stage_id,
+      }, undefined, companyId);
       if (getActiveCompanyId() !== companyId) return false;
       reloadAll();
       setMoveStatus(`Заявка №${item.id} перемещена в этап «${target.name}».`);
@@ -197,7 +193,9 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     } catch (error) {
       if (getActiveCompanyId() === companyId) {
         reloadAll();
-        setMoveError(requestErrorMessage(error));
+        setMoveError(error instanceof ApiRequestError && error.status === 409
+          ? 'Заявка изменилась. Проверьте текущий этап перед переносом.'
+          : requestErrorMessage(error));
       }
       return false;
     } finally {
@@ -256,7 +254,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
           reload={reloadAll} reloadList={reloadList} onDeleted={() => { reloadAll(); router.replace(withCompanyContext(backPath, companyId)); }}
           backPath={backPath} backLabel={backLabel} query={params.toString()} tab={tab} messageId={requestMessageId(params.get('message'))}
           listed={items.find((item) => item.id === detail.data?.request.id)}
-          unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} {...slots} />
+          unread={items.find((item) => item.id === detail.data?.request.id)?.unread_count} move={move} moving={moving} moveError={moveError} {...slots} />
       </>
       : <output>Загрузка заявки…</output>;
 

@@ -39,9 +39,11 @@ export function useRequestData<T>(
     if (path === null) return;
     const controller = new AbortController();
     let busy = false;
+    let started = false;
     function load() {
       if (busy || path === null || document.visibilityState === 'hidden') return;
       busy = true;
+      started = true;
       void requestJsonWithInit<T>(path, { signal: controller.signal }, 'Не удалось загрузить данные заявок.').then(
         (data) => {
           if (!controller.signal.aborted) setLoaded({ key, path, data });
@@ -57,11 +59,16 @@ export function useRequestData<T>(
         busy = false;
       });
     }
+    function loadDeferred() {
+      if (!started) load();
+    }
+    document.addEventListener('visibilitychange', loadDeferred);
     load();
     const interval = poll ? window.setInterval(load, POLL_INTERVAL) : undefined;
     return () => {
       controller.abort();
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', loadDeferred);
     };
   }, [key, path, poll]);
 

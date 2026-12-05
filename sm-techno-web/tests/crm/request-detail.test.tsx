@@ -7,6 +7,7 @@ import { managerPrimaryAction, requestStep } from '@/components/requests/request
 import { RequestDealDestination } from '@/components/requests/request-deal';
 import { RequestsWorkspace } from '@/components/requests/requests-workspace';
 import { duePresets, RequestChat } from '@/components/supply/request-chat';
+import { clearRequestDrafts, requestDraftKey } from '@/components/supply/request-drafts';
 import { setActiveCompanyId } from '@/lib/company-context';
 import { server } from '../auth/server';
 
@@ -72,7 +73,7 @@ function thread(extra: object = {}) {
 }
 
 type Calls = {
-  stage: unknown[]; reopen: { body: string; operation_key: string }[]; due: { due_at: string | null }[];
+  stage: unknown[]; reopen: { body: string; operation_key: string; expected_answer_id: number }[]; due: { due_at: string | null }[];
   restore: number; detail: number; messages: number; handoff: string[]; messagePosts: string[];
 };
 
@@ -147,7 +148,10 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ViewportObserver);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearRequestDrafts();
+});
 
 describe('степпер и основная кнопка по состоянию (разобрано по спецификации, истории 2 и 16)', () => {
   it('степпер «Создана → Снабжение → Ответ → Сделка»', () => {
@@ -187,7 +191,7 @@ describe('карточка заявки менеджера', () => {
     window.history.replaceState(null, '', '/requests?request=7&tab=card');
     mockApi({
       listed: { supply_status: 'answered', answered_at: date, assignee_name: 'Борис Снабженцев' },
-      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, messages: [handoffMessage, answerMessage] }),
+      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
     });
     render(<RequestsWorkspace />);
     const answer = await screen.findByRole('region', { name: 'Ответ снабжения' });
@@ -225,7 +229,7 @@ describe('карточка заявки менеджера', () => {
     expect(within(sheet).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(sheet).queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument();
     await user.click(within(sheet).getByRole('button', { name: /Уточнение/ }));
-    await waitFor(() => expect(calls.stage).toEqual([{ stage_id: 2 }]));
+    await waitFor(() => expect(calls.stage).toEqual([{ stage_id: 2, expected_stage_id: 1 }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Переместить заявку' })).not.toBeInTheDocument());
   });
 
@@ -238,14 +242,14 @@ describe('карточка заявки менеджера', () => {
     const row = await screen.findByRole('region', { name: 'Этапы заявок' });
     expect(await screen.findByRole('heading', { name: 'Фильтры ТО-500' })).toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: /^Подбор \/ КП/ }));
-    await waitFor(() => expect(calls.stage).toEqual([{ stage_id: 3 }]));
+    await waitFor(() => expect(calls.stage).toEqual([{ stage_id: 3, expected_stage_id: 1 }]));
   });
 
   it('«Запросить повторно» отправляет текст со своим ключом операции и обновляет переписку и историю', async () => {
     window.history.replaceState(null, '', '/requests?request=7&tab=card');
     const calls = mockApi({
       listed: { supply_status: 'answered', answered_at: date },
-      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, messages: [handoffMessage, answerMessage] }),
+      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
     });
     const user = userEvent.setup();
     render(<RequestsWorkspace />);
@@ -258,8 +262,82 @@ describe('карточка заявки менеджера', () => {
     await waitFor(() => expect(calls.reopen).toHaveLength(1));
     expect(calls.reopen[0].body).toBe('Нужна цена с доставкой');
     expect(calls.reopen[0].operation_key).toMatch(/^reopen-/);
+    expect(calls.reopen[0].expected_answer_id).toBe(answerMessage.id);
     await waitFor(() => expect(calls.detail).toBeGreaterThan(before.detail));
     await waitFor(() => expect(calls.messages).toBeGreaterThan(before.messages));
+  });
+
+  it('при конфликте переноса обновляет фактический этап и оставляет выбор открытым', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    const calls = mockApi();
+    let stage = base.stage_id;
+    let detailReads = 0;
+    server.use(
+      http.get('/api/requests/7', () => {
+        detailReads += 1;
+        return HttpResponse.json({ request: { ...base, stage_id: stage }, events: [] });
+      }),
+      http.patch('/api/requests/7/stage', async ({ request }) => {
+        calls.stage.push(await request.json());
+        stage = 3;
+        return HttpResponse.json({ detail: 'Этап заявки уже изменился.' }, { status: 409 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<RequestsWorkspace />);
+    await openMenuItem(user, 'Переместить');
+    const sheet = await screen.findByRole('dialog', { name: 'Переместить заявку' });
+    const initialReads = detailReads;
+    await user.click(within(sheet).getByRole('button', { name: 'Уточнение' }));
+    expect(await within(sheet).findByRole('button', { name: /^Подбор \/ КП/, pressed: true })).toBeInTheDocument();
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('Проверьте текущий этап');
+    expect(calls.stage).toEqual([{ stage_id: 2, expected_stage_id: 1 }]);
+    expect(detailReads).toBe(initialReads + 1);
+    expect(screen.queryByText(/перемещена в этап/)).not.toBeInTheDocument();
+  });
+
+  it('показывает новый ответ при конфликте уточнения и привязывает текст к нему по явному выбору', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    const replacement = { ...answerMessage, id: 13, body: 'Новый ответ с доставкой', files: [] };
+    let currentAnswer = answerMessage;
+    const calls = mockApi({
+      listed: { supply_status: 'answered', answered_at: date },
+      thread: () => thread({
+        supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true,
+        last_answer_id: currentAnswer.id, messages: [handoffMessage, currentAnswer],
+      }),
+    });
+    server.use(http.post('/api/requests/7/supply/reopen', async ({ request }) => {
+      calls.reopen.push(await request.json() as Calls['reopen'][number]);
+      if (calls.reopen.length === 1) {
+        currentAnswer = replacement;
+        return HttpResponse.json({ detail: 'Снабжение уже отправило новый ответ.' }, { status: 409 });
+      }
+      return HttpResponse.json({ supply: sent });
+    }));
+    const user = userEvent.setup();
+    render(<RequestsWorkspace />);
+    await screen.findByRole('region', { name: 'Ответ снабжения' });
+    await openMenuItem(user, 'Запросить повторно');
+    const sheet = await screen.findByRole('dialog', { name: 'Запросить повторно' });
+    const input = within(sheet).getByLabelText('Что уточнить');
+    await user.type(input, 'Уточните срок');
+    const submit = within(sheet).getByRole('button', { name: 'Запросить повторно' });
+    await user.click(submit);
+
+    expect(await within(sheet).findByText(replacement.body)).toBeInTheDocument();
+    expect(input).toHaveValue('Уточните срок');
+    expect(submit).toBeDisabled();
+    expect(calls.reopen).toHaveLength(1);
+    expect(calls.reopen[0].expected_answer_id).toBe(answerMessage.id);
+
+    await user.click(within(sheet).getByRole('button', { name: 'Уточнить новый ответ' }));
+    expect(calls.reopen).toHaveLength(1);
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(calls.reopen).toHaveLength(2));
+    expect(calls.reopen[1]).toMatchObject({ expected_answer_id: replacement.id, body: 'Уточните срок' });
+    expect(calls.reopen[1].operation_key).not.toBe(calls.reopen[0].operation_key);
   });
 
   it('«Изменить срок»: прошедшее время — ошибка до отправки, пресет уходит в API', async () => {
@@ -298,7 +376,7 @@ describe('карточка заявки менеджера', () => {
       window.history.replaceState(null, '', '/requests?request=7&tab=card');
       mockApi({
         listed: { supply_status: 'answered', answered_at: date },
-        thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, messages: [handoffMessage, answerMessage] }),
+        thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, can_reopen: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
       });
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       render(<RequestsWorkspace />);
@@ -349,12 +427,93 @@ describe('карточка заявки менеджера', () => {
     expect(key(calls.messagePosts[1])).toBe(key(calls.messagePosts[0]));
   });
 
+  it('при смене сотрудника не восстанавливает чужой текст, вложение или старый общий черновик', async () => {
+    viewport(false);
+    mockApi({ thread: () => thread({ supply: sent, can_chat: true, messages: [handoffMessage] }) });
+    const user = userEvent.setup();
+    const chat = () => <RequestChat companyId="company" requestId={7} scope="requests" reload={() => {}} />;
+    const { rerender } = render(chat());
+    await user.type(await screen.findByRole('textbox', { name: 'Сообщение' }), 'Личный черновик');
+    await user.upload(screen.getByLabelText('Прикрепить файлы'), new File(['secret'], 'first.txt'));
+    expect(screen.getByText('first.txt')).toBeInTheDocument();
+    window.sessionStorage.setItem('request-draft:company:/api/requests/7:messages', JSON.stringify({ text: 'Общий черновик' }));
+    auth.userId = 3;
+    rerender(chat());
+    expect(await screen.findByRole('textbox', { name: 'Сообщение' })).toHaveValue('');
+    expect(screen.queryByText('first.txt')).not.toBeInTheDocument();
+  });
+
+  it('сверяет потерянное подтверждение и отправляет изменённые текст и вложение под новым ключом', async () => {
+    viewport(false);
+    mockApi({ thread: () => thread({ supply: sent, can_chat: true, messages: [handoffMessage] }) });
+    const posts: string[] = [];
+    const checked: string[] = [];
+    server.use(
+      http.get('/api/requests/7/messages/operation', ({ request }) => {
+        checked.push(new URL(request.url).searchParams.get('operation_key') ?? '');
+        return HttpResponse.json({ message_id: 40 });
+      }),
+      http.post('/api/requests/7/messages', async ({ request }) => {
+        posts.push(await request.text());
+        return posts.length === 1 ? HttpResponse.error() : HttpResponse.json({ message_id: 41 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<RequestChat companyId="company" requestId={7} scope="requests" reload={() => {}} />);
+    const input = await screen.findByRole('textbox', { name: 'Сообщение' });
+    const send = screen.getByRole('button', { name: 'Отправить сообщение' });
+    await user.type(input, 'Первый текст');
+    await user.click(send);
+    await screen.findByRole('alert');
+    expect(input).toHaveValue('Первый текст');
+    await user.clear(input);
+    await user.type(input, 'Исправленный текст');
+    await user.upload(screen.getByLabelText('Прикрепить файлы'), new File(['changed'], 'changed.txt'));
+    await user.click(send);
+    await waitFor(() => expect(input).toHaveValue(''));
+    const key = (body: string) => /name="operation_key"\r\n\r\n([^\r\n]+)/.exec(body)?.[1];
+    expect(checked).toContain(key(posts[0]));
+    expect(posts).toHaveLength(2);
+    expect(key(posts[1])).toBeTruthy();
+    expect(key(posts[1])).not.toBe(key(posts[0]));
+    expect(posts[1]).toContain('Исправленный текст');
+    expect(posts[1]).toContain('name="files"');
+  });
+
+  it('подтверждает передачу после потери HTTP-ответа и обновления переписки', async () => {
+    viewport(false);
+    let committed = false;
+    let checks = 0;
+    mockApi({ thread: () => committed ? thread({ supply: sent, messages: [handoffMessage] }) : thread({ can_handoff: true }) });
+    server.use(
+      http.post('/api/requests/7/handoff', () => {
+        committed = true;
+        return HttpResponse.error();
+      }),
+      http.get('/api/requests/7/messages/operation', () => {
+        checks += 1;
+        return checks === 1 ? HttpResponse.error() : HttpResponse.json({ message_id: 11 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<RequestChat companyId="company" requestId={7} scope="requests" reload={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Отправить в снабжение' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Передача в снабжение' });
+    await user.type(within(sheet).getByLabelText('Комментарий (необязательно)'), handoffMessage.body);
+    await user.click(within(sheet).getByRole('button', { name: 'Отправить в снабжение' }));
+    expect(await within(sheet).findByText('Не удалось проверить результат отправки. Черновик сохранён.')).toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: 'Проверить отправку' }));
+    expect(await screen.findByText(handoffMessage.body)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Передача в снабжение' })).not.toBeInTheDocument());
+    expect(Object.keys(window.sessionStorage).filter((key) => key.endsWith(':handoff'))).toEqual([]);
+  });
+
   it('восстановленный «Через 2 ч» с устаревшим временем показывается как «Свой срок»', async () => {
     window.history.replaceState(null, '', '/requests?request=7&handoff=1');
     const stale = new Date(Date.now() + HOUR);
     const pad = (value: number) => String(value).padStart(2, '0');
     const value = `${stale.getFullYear()}-${pad(stale.getMonth() + 1)}-${pad(stale.getDate())}T${pad(stale.getHours())}:${pad(stale.getMinutes())}`;
-    window.sessionStorage.setItem('request-draft:company:/api/requests/7:handoff',
+    window.sessionStorage.setItem(requestDraftKey(2, 'company', '/api/requests/7', 'handoff'),
       JSON.stringify({ text: 'Старый черновик', due: { preset: '2h', value } }));
     mockApi({ thread: () => thread({ can_handoff: true }) });
     render(<RequestsWorkspace />);
@@ -431,6 +590,110 @@ describe('карточка заявки менеджера', () => {
 });
 
 describe('переписка снабженца', () => {
+  it('после потери подтверждения сохраняет изменённый черновик ответа при обновлении карточки', async () => {
+    viewport(false);
+    auth.role = 'supplier';
+    auth.userId = 9;
+    let updated = false;
+    const messages = [handoffMessage, answerMessage];
+    server.use(
+      http.get('/api/supply/7/messages', () => HttpResponse.json(thread({
+        last_answer_id: updated ? 12 : null, can_answer: !updated,
+        supply: { ...sent, answered_at: updated ? date : null }, messages: updated ? messages : [handoffMessage],
+      }))),
+      http.get('/api/supply/7/messages/operation', () => HttpResponse.json({ message_id: 12 })),
+      http.post('/api/supply/7/answer', () => HttpResponse.error()),
+    );
+    const user = userEvent.setup();
+    render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Отправить ответ' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Ответ менеджеру' });
+    const input = within(sheet).getByLabelText('Итоговый ответ');
+    const submit = within(sheet).getByRole('button', { name: 'Отправить менеджеру' });
+    await user.type(input, answerMessage.body);
+    await user.click(submit);
+    await within(sheet).findByRole('alert');
+    await user.clear(input);
+    await user.type(input, 'Отредактированный ответ');
+    updated = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await within(sheet).findByText('Первая версия сохранена. Изменённый черновик остался в форме.')).toBeInTheDocument();
+    expect(input).toHaveValue('Отредактированный ответ');
+    expect(submit).toBeDisabled();
+  });
+
+  it('передаёт версию из открытого меню снятия назначения, даже если опрос уже показал новую', async () => {
+    viewport(false);
+    auth.role = 'admin';
+    let assignment = 15;
+    let reads = 0;
+    const releases: unknown[] = [];
+    server.use(
+      http.get('/api/supply/7/messages', () => {
+        reads += 1;
+        return HttpResponse.json(thread({
+          claim_event_id: assignment, can_release: true, can_answer: true, messages: [handoffMessage],
+          supply: { ...sent, assignee_name: assignment === 15 ? 'Снабженец А' : 'Снабженец Б' },
+        }));
+      }),
+      http.post('/api/supply/7/release', async ({ request }) => {
+        releases.push(await request.json());
+        return HttpResponse.json({ detail: 'Исполнитель заявки изменился.' }, { status: 409 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Действия по заявке' }));
+    const menu = await screen.findByRole('dialog', { name: 'Действия по заявке' });
+    assignment = 23;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await user.click(within(menu).getByRole('button', { name: 'Снять с себя' }));
+    expect(await within(menu).findByRole('alert')).toHaveTextContent('Исполнитель заявки изменился.');
+    expect(releases).toEqual([{ expected_claim_event_id: 15 }]);
+  });
+
+  it('сверяет сохранённый ответ без вложения и открывает чистую форму для нового цикла', async () => {
+    viewport(false);
+    auth.role = 'supplier';
+    auth.userId = 9;
+    let answered = false;
+    let lastAnswerId: number | null = null;
+    const posts: string[] = [];
+    server.use(
+      http.get('/api/supply/7/messages', () => HttpResponse.json(thread({
+        supply: { ...sent, answered_at: answered ? date : null }, can_answer: !answered, last_answer_id: lastAnswerId,
+        messages: lastAnswerId ? [handoffMessage, { ...answerMessage, files: [] }] : [handoffMessage],
+      }))),
+      http.get('/api/supply/7/messages/operation', () => HttpResponse.json({ message_id: 12 })),
+      http.post('/api/supply/7/answer', async ({ request }) => {
+        posts.push(await request.text());
+        answered = true;
+        lastAnswerId = 12;
+        return posts.length === 1 ? HttpResponse.error() : HttpResponse.json({ message_id: 13 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Отправить ответ' }));
+    let sheet = await screen.findByRole('dialog', { name: 'Ответ менеджеру' });
+    await user.type(within(sheet).getByLabelText('Итоговый ответ'), answerMessage.body);
+    await user.click(within(sheet).getByRole('button', { name: 'Отправить менеджеру' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ответ менеджеру' })).not.toBeInTheDocument());
+    expect(posts[0]).toContain('name="expected_answer_id"\r\n\r\n0');
+    expect(posts[0]).not.toContain('name="files"');
+    answered = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await user.click(await screen.findByRole('button', { name: 'Отправить ответ' }));
+    sheet = await screen.findByRole('dialog', { name: 'Ответ менеджеру' });
+    expect(within(sheet).getByLabelText('Итоговый ответ')).toHaveValue('');
+    await user.type(within(sheet).getByLabelText('Итоговый ответ'), 'Новый ответ');
+    await user.click(within(sheet).getByRole('button', { name: 'Отправить менеджеру' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toContain('name="expected_answer_id"\r\n\r\n12');
+    expect(posts[1]).toContain('Новый ответ');
+  });
+
   it('липкая «Взять в работу», затем «Отправить ответ»; «Снять с себя» в меню; заголовок «Переписка с менеджером»', async () => {
     viewport(false);
     auth.role = 'supplier';

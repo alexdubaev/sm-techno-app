@@ -7,6 +7,7 @@ import { describe, expect, test } from 'vitest';
 import { CompanySwitcher } from '@/components/settings/company-switcher';
 import { useSettingsDirtyState } from '@/components/settings/users/use-settings-dirty-state';
 import { AuthProvider, useAuth } from '@/components/auth-provider';
+import { readRequestDraft, requestDraftKey, writeRequestDraft } from '@/components/supply/request-drafts';
 import { fetchOrderDetails, fetchOrders, requestJsonWithInit } from '@/lib/api';
 import { LEGACY_COMPANY_ID } from '@/lib/company-context';
 import {
@@ -395,6 +396,11 @@ describe('AuthProvider', () => {
       </AuthProvider>,
     );
     await screen.findByText('operator:user');
+    const draftKey = requestDraftKey(operator.id, LEGACY_COMPANY_ID, '/api/requests/7', 'messages');
+    writeRequestDraft(draftKey, {
+      text: 'Частный черновик', due: { preset: 'none', value: '' },
+      files: [new File(['private'], 'private.txt')],
+    });
 
     await user.click(screen.getByRole('button', { name: 'Выйти' }));
 
@@ -402,6 +408,8 @@ describe('AuthProvider', () => {
       await screen.findByRole('button', { name: /^Войти$/ }),
     ).toBeVisible();
     expect(loadAuthSessionFromStorage()).toBeNull();
+    expect(window.sessionStorage.getItem(draftKey)).toBeNull();
+    expect(readRequestDraft(draftKey)).toMatchObject({ text: '', files: [] });
   });
 
   test('an external-tab logout immediately clears the rendered session', async () => {

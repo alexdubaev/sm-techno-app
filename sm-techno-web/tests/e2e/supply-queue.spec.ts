@@ -61,5 +61,16 @@ test('supplier takes a free request from the queue row and finds it under "Мо�
     await expect(page.getByRole('tab', { name: /^Мои · \d+$/ })).toBeVisible();
     await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
+
+    await page.evaluate(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('queue', 'free');
+      window.history.pushState(null, '', url);
+    });
+    await expect(page.getByRole('tab', { name: /^Свободные · \d+$/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('link', { name: 'К списку', exact: true })).toHaveAttribute('href', /queue=free/);
+    await page.goBack();
+    await expect(page.getByRole('tab', { name: /^Мои · \d+$/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('link', { name: 'К списку', exact: true })).toHaveAttribute('href', /queue=mine/);
   }
 });

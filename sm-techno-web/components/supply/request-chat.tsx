@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent,
+  createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, MoreHorizontal, Paperclip, Send } from 'lucide-react';
@@ -12,10 +12,14 @@ import { dueView, managerStatus, supplyStatus } from '@/components/requests/requ
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import {
-  markObservedRequest, readObservedRequest, supplyDate, supplyRequest, type ChatMessage, type Scope, type Thread,
+  lookupRequestOperation, markObservedRequest, readObservedRequest, supplyDate, supplyRequest, type ChatMessage, type Scope, type Thread,
 } from './supply-api';
 
 import { MobileChatAttachment, MobileFileList, MobileSupplySummary, SupplyAnswerCard } from './mobile-request-chat';
+import {
+  clearRequestDraft, emptyRequestDraft, matchesRequestAttempt, readRequestDraft, requestDraftKey, requestDraftSession,
+  writeRequestDraft, type RequestAttempt, type RequestDraft,
+} from './request-drafts';
 import { useVisibleRequestCursor } from './use-visible-request-cursor';
 
 function isAccessLost(issue: unknown) {
@@ -103,60 +107,14 @@ export function DuePicker({ value, onChange, legend, optional = false, disabled 
   </fieldset>;
 }
 
-// ---- Черновики: текст, срок и ключ операции — в sessionStorage (переживают перезагрузку), файлы — в памяти вкладки ----
-
-/**
- * `operation` — ключ идемпотентности первой попытки отправки. Хранится с черновиком: если ответ сервера
- * потерялся, повтор того же черновика после смены вкладки не создаст второе сообщение.
- */
-type Draft = { text: string; due: DueChoice; files: File[]; operation?: string };
-const draftMemory = new Map<string, Draft>();
-const presetKeys: DuePreset[] = ['none', '2h', 'today18', 'tomorrow12', 'custom'];
-
-function draftStorageKey(key: string) {
-  return `request-draft:${key}`;
-}
-
-function readDraft(key: string): Draft {
-  const memory = draftMemory.get(key);
-  try {
-    const raw = window.sessionStorage.getItem(draftStorageKey(key));
-    const saved = raw ? JSON.parse(raw) as { text?: unknown; due?: { preset?: unknown; value?: unknown }; operation?: unknown } : null;
-    const preset = presetKeys.find((item) => item === saved?.due?.preset);
-    const value = typeof saved?.due?.value === 'string' ? saved.due.value : '';
-    // Пресеты сохранены абсолютным временем. Если пресет сейчас означает другое время (прошла минута после
-    // «Через 2 ч», наступил новый день), показываем сохранённое время как «Свой срок»: подпись не врёт о сроке.
-    const current = duePresets().find((item) => item.key === preset);
-    const due: DueChoice = !preset || !value || preset === 'none' ? noDue
-      : preset === 'custom' || current?.value === value ? { preset, value } : { preset: 'custom', value };
-    return {
-      text: typeof saved?.text === 'string' ? saved.text : '',
-      due,
-      files: memory?.files ?? [],
-      operation: typeof saved?.operation === 'string' ? saved.operation : memory?.operation,
-    };
-  } catch {
-    return memory ?? { text: '', due: noDue, files: [] };
-  }
-}
-
-function writeDraft(key: string, draft: Draft) {
-  draftMemory.set(key, draft);
-  try {
-    if (!draft.text && draft.due.preset === 'none' && !draft.operation) window.sessionStorage.removeItem(draftStorageKey(key));
-    else window.sessionStorage.setItem(draftStorageKey(key), JSON.stringify({ text: draft.text, due: draft.due, operation: draft.operation }));
-  } catch {
-    // Хранилище вкладки недоступно: черновик остаётся в памяти.
-  }
-}
-
-function clearDraft(key: string) {
-  draftMemory.delete(key);
-  try {
-    window.sessionStorage.removeItem(draftStorageKey(key));
-  } catch {
-    // Хранилище вкладки недоступно.
-  }
+function restoreDraft(key: string): RequestDraft {
+  const saved = readRequestDraft(key);
+  const { preset, value } = saved.due;
+  // Сохранённый пресет мог сдвинуться. В этом случае показываем исходное абсолютное время.
+  const current = duePresets().find((item) => item.key === preset);
+  const due: DueChoice = !value || preset === 'none' ? noDue
+    : preset === 'custom' || current?.value === value ? { preset, value } : { preset: 'custom', value };
+  return { ...saved, due };
 }
 
 /** Ключ идемпотентности операции. Префикс разводит пространства ключей (например, повторный запрос и сообщения чата). */
@@ -164,24 +122,70 @@ export function operationKey(prefix = '') {
   return prefix + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Форма отправки: передача, сообщение или итоговый ответ. Черновик общий для всех экземпляров одной заявки и режима. */
-export function Composer({ mode, companyId, url, sent, close, compact = false, fileOnly = false, bare = false }: {
-  mode: Mode; companyId: string; url: string; sent: () => void; close?: () => void; compact?: boolean; fileOnly?: boolean;
+/** Форма отправки: передача, сообщение или итоговый ответ. */
+function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerCycle, locked, compact = false, fileOnly = false, bare = false }: {
+  mode: Mode; actorId: number; companyId: string; url: string; sent: () => void; refresh: () => void; close?: () => void;
+  answerCycle?: number; locked?: string; compact?: boolean; fileOnly?: boolean;
   /** Без собственной панели — внутри шторки. */
   bare?: boolean;
 }) {
-  const key = `${companyId}:${url}:${mode}${fileOnly ? ':files' : ''}`;
-  const [draft, setDraft] = useState(() => readDraft(key));
-  const { text, due, files } = draft;
+  const key = requestDraftKey(actorId, companyId, url, `${mode}${fileOnly ? ':files' : ''}${answerCycle === undefined ? '' : `:${answerCycle}`}`);
+  const [draft, setDraft] = useState(() => restoreDraft(key));
+  const { text, due, files, attempt } = draft;
   const [error, setError] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [verification, retryVerification] = useState(0);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const mounted = useRef(false);
+  const [session] = useState(requestDraftSession);
+  const operationKind = mode === 'messages' ? 'message' : mode;
 
-  function update(patch: Partial<Draft>) {
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function update(patch: Partial<RequestDraft>) {
+    if (session !== requestDraftSession()) return;
     const next = { ...draft, ...patch };
-    writeDraft(key, next);
+    writeRequestDraft(key, next);
     setDraft(next);
   }
+
+  function acknowledge(confirmed: RequestAttempt) {
+    if (session !== requestDraftSession()) return;
+    const saved = readRequestDraft(key);
+    if (saved.attempt?.key !== confirmed.key) return;
+    if (!matchesRequestAttempt(saved, confirmed)) {
+      if (mounted.current) {
+        setError('');
+        setConfirmation('Первая версия сохранена. Изменённый черновик остался в форме.');
+      }
+      return;
+    }
+    clearRequestDraft(key);
+    if (mounted.current) {
+      setDraft(emptyRequestDraft());
+      sent();
+    }
+  }
+
+  const confirmLocked = useEffectEvent((messageId: number | null, confirmed: RequestAttempt) => {
+    if (messageId !== null) acknowledge(confirmed);
+    else setError('');
+  });
+
+  useEffect(() => {
+    if (!locked || !attempt || busy) return;
+    const controller = new AbortController();
+    void lookupRequestOperation(companyId, url, operationKind, attempt.key, controller.signal).then(({ message_id }) => {
+      if (!controller.signal.aborted) confirmLocked(message_id, attempt);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('Не удалось проверить результат отправки. Черновик сохранён.');
+    });
+    return () => controller.abort();
+  }, [locked, attempt, busy, companyId, url, operationKind, verification]);
 
   function pick(picked: FileList | null) {
     if (!picked?.length) return;
@@ -197,7 +201,7 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || locked || session !== requestDraftSession()) return;
     if (!files.length && (fileOnly || (mode !== 'handoff' && !text.trim()))) {
       setError(fileOnly ? 'Приложите хотя бы один файл.' : 'Добавьте текст или файл.');
       return;
@@ -210,21 +214,35 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
     submitting.current = true;
     setBusy(true);
     setError('');
-    // Ключ живёт в черновике до успешной отправки: повтор после потерянного ответа сервер узнаёт.
-    const operation = draft.operation ?? operationKey();
-    if (!draft.operation) update({ operation });
     try {
+      let sending = attempt;
+      if (sending && !matchesRequestAttempt(draft, sending)) {
+        const { message_id } = await lookupRequestOperation(companyId, url, operationKind, sending.key);
+        if (!mounted.current || session !== requestDraftSession()) return;
+        if (message_id !== null && mode !== 'messages') {
+          acknowledge(sending);
+          refresh();
+          return;
+        }
+        sending = undefined;
+      }
+      if (!sending) {
+        sending = { key: operationKey(), text, dueValue: due.value, hasFiles: files.length > 0, files };
+        update({ attempt: sending });
+      }
       const form = new FormData();
-      form.set('operation_key', operation);
+      form.set('operation_key', sending.key);
       form.set('body', text);
       if (mode === 'handoff' && due.value) form.set('due_at', new Date(due.value).toISOString());
+      if (mode === 'answer' && answerCycle !== undefined) form.set('expected_answer_id', String(answerCycle));
       for (const file of files) form.append('files', file);
       await supplyRequest(companyId, `${url}/${mode}`, { method: 'POST', body: form });
-      clearDraft(key);
-      setDraft({ text: '', due: noDue, files: [] });
-      sent();
+      acknowledge(sending);
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : 'Не удалось отправить.');
+      if (mounted.current && session === requestDraftSession()) {
+        setError(issue instanceof Error ? issue.message : 'Не удалось отправить.');
+        if (mode !== 'messages') refresh();
+      }
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -235,21 +253,21 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
   return <form className={frame} onSubmit={(event) => void submit(event)}>
     <label className={compact ? "col-start-2 row-start-1" : "grid gap-1 text-sm font-medium"}>
       <span className={compact ? 'sr-only' : undefined}>{mode === 'messages' ? 'Сообщение' : mode === 'handoff' ? 'Комментарий (необязательно)' : 'Итоговый ответ'}</span>
-      <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => update({ text: event.target.value })} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} />
+      <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => update({ text: event.target.value })} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} readOnly={!!locked} />
     </label>
-    {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy}
+    {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy || !!locked}
       onChange={(value) => { setError(''); update({ due: value }); }} />}
     <div className={compact ? "col-start-1 row-start-1 flex gap-1" : "flex flex-wrap gap-2"}>
       <label className={compact ? `${BUTTON} relative w-11 p-0 focus-within:ring-2` : BUTTON}>
         {compact ? <><Paperclip className="size-5" aria-hidden /><span className="sr-only">Прикрепить файлы</span></> : 'Прикрепить файлы'}
-        <input type="file" className="sr-only" multiple accept={FILE_TYPES} disabled={busy} onChange={(event) => {
+        <input type="file" className="sr-only" multiple accept={FILE_TYPES} disabled={busy || !!locked} onChange={(event) => {
           pick(event.currentTarget.files);
           event.currentTarget.value = '';
         }} />
       </label>
       <label className={compact ? `${BUTTON} relative w-11 p-0 focus-within:ring-2` : `${BUTTON} sm:hidden!`}>
         {compact ? <><Camera className="size-5" aria-hidden /><span className="sr-only">Снять фото</span></> : 'Снять фото'}
-        <input type="file" className="sr-only" accept="image/*" capture="environment" disabled={busy} onChange={(event) => {
+        <input type="file" className="sr-only" accept="image/*" capture="environment" disabled={busy || !!locked} onChange={(event) => {
           pick(event.currentTarget.files);
           event.currentTarget.value = '';
         }} />
@@ -259,13 +277,18 @@ export function Composer({ mode, companyId, url, sent, close, compact = false, f
     {!!files.length && <ul className={`col-span-full grid gap-1 text-sm ${compact ? 'max-h-24 overflow-y-auto' : ''}`}>{files.map((file, index) =>
       <li key={index} className="crm-control flex min-w-0 items-center justify-between gap-2 px-2">
         <span className="break-all">{file.name}</span>
-        <button className="min-h-11 px-2 font-medium" type="button" disabled={busy} aria-label={`Убрать ${file.name}`}
+        <button className="min-h-11 px-2 font-medium" type="button" disabled={busy || !!locked} aria-label={`Убрать ${file.name}`}
           onClick={() => update({ files: files.filter((_, position) => position !== index) })}>Убрать</button>
       </li>)}
     </ul>}
+    {locked && <output className="col-span-full text-sm">{locked}</output>}
+    {confirmation && <output className="col-span-full text-sm">{confirmation}</output>}
     {error && <p className="col-span-full text-sm text-red-600" role="alert">{error}</p>}
     <div className={compact ? "col-start-3 row-start-1" : "flex flex-wrap gap-2"}>
-      <button className={compact ? `${PRIMARY} w-11 p-0` : PRIMARY} type="submit" disabled={busy}
+      {locked && attempt && error && <button className={BUTTON} type="button" onClick={() => retryVerification((value) => value + 1)}>
+        Проверить отправку
+      </button>}
+      <button className={compact ? `${PRIMARY} w-11 p-0` : PRIMARY} type="submit" disabled={busy || !!locked}
         aria-label={compact ? MODE_LABELS[mode] : undefined} aria-busy={busy}>
         {compact ? <Send className="size-5" aria-hidden /> : busy ? 'Отправляем…' : fileOnly ? 'Загрузить файл' : MODE_LABELS[mode]}
       </button>
@@ -329,13 +352,14 @@ type RequestChatProps = {
 export function RequestChat(props: RequestChatProps) {
   const { user, company } = useAuth();
   const { companyId, scope, requestId } = props;
-  return <RequestConversation key={`${companyId}:${scope}:${requestId}:${user?.id ?? ''}`} {...props}
-    actorId={user?.id} supplierUserId={company?.role === 'supplier' ? user?.id : undefined} />;
+  if (!user) return null;
+  return <RequestConversation key={`${companyId}:${scope}:${requestId}:${user.id}`} {...props}
+    actorId={user.id} supplierUserId={company?.role === 'supplier' ? user.id : undefined} />;
 }
 
 function RequestConversation({
   companyId, requestId, scope, reload, onAccessLost, mobileTab, messageId, creatorUserId, creatorName, summaryTarget, actorId, supplierUserId,
-}: RequestChatProps & { actorId?: number; supplierUserId?: number }) {
+}: RequestChatProps & { actorId: number; supplierUserId?: number }) {
   const url = `/api/${scope}/${requestId}`;
   const bridge = useContext(RequestChatBridgeContext);
   const [snapshot, setSnapshot] = useState<{
@@ -345,6 +369,8 @@ function RequestConversation({
   const { thread, older } = snapshot ?? {};
   // Шторки переписки: передача (менеджер), итоговый ответ и меню (снабжение).
   const [sheet, setSheet] = useState<'handoff' | 'answer' | 'menu' | null>(null);
+  const [answerSheetCycle, setAnswerSheetCycle] = useState(0);
+  const [releaseVersion, setReleaseVersion] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [sheetError, setSheetError] = useState('');
   const [historyError, setHistoryError] = useState('');
@@ -605,7 +631,10 @@ function RequestConversation({
     setReleasing(true);
     setSheetError('');
     try {
-      await supplyRequest(companyId, `${url}/release`, { method: 'POST' });
+      await supplyRequest(companyId, `${url}/release`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_claim_event_id: releaseVersion }),
+      });
       if (mounted.current) setSheet(null);
     } catch (issue) {
       if (mounted.current) setSheetError(issue instanceof Error ? issue.message : 'Не удалось снять заявку.');
@@ -650,13 +679,21 @@ function RequestConversation({
 
   // Основная кнопка снабженца: «Взять в работу» → «Отправить ответ». Остальное — в меню «⋯».
   const supplyPrimary = scope === 'supply' && thread ? thread.can_claim ? 'claim' : thread.can_answer ? 'answer' : null : null;
+  const answerCycle = thread?.last_answer_id ?? finalAnswer?.id ?? 0;
+  const handoffLocked = !thread?.can_handoff
+    ? thread?.supply ? 'Заявка передана в снабжение.' : 'Передача заявки сейчас недоступна.'
+    : undefined;
+  const answerLocked = thread?.supply?.answered_at ? 'Ответ менеджеру уже отправлен.'
+    : answerCycle !== answerSheetCycle ? 'Открыт новый цикл ответа. Закройте эту форму, чтобы начать новый ответ.'
+      : !thread?.can_answer ? 'Отправка ответа сейчас недоступна.' : undefined;
+  const composerProps = { actorId, companyId, url, sent, refresh };
   const supplyActions = supplyPrimary || thread?.can_release ? <>
     {supplyPrimary === 'claim' && <button className={`${PRIMARY} flex-1`} type="button" disabled={claiming}
       onClick={() => void claim()}>Взять в работу</button>}
     {supplyPrimary === 'answer' && <button className={`${PRIMARY} flex-1`} type="button"
-      onClick={() => setSheet('answer')}>Отправить ответ</button>}
+      onClick={() => { setAnswerSheetCycle(answerCycle); setSheet('answer'); }}>Отправить ответ</button>}
     {thread?.can_release && <button className={`${ICON_BUTTON} ${supplyPrimary ? '' : 'ml-auto'}`} type="button"
-      aria-label="Действия по заявке" onClick={() => setSheet('menu')}>
+      aria-label="Действия по заявке" onClick={() => { setReleaseVersion(thread.claim_event_id ?? null); setSheet('menu'); }}>
       <MoreHorizontal className="size-5" aria-hidden />
     </button>}
   </> : null;
@@ -665,11 +702,11 @@ function RequestConversation({
   const chatTitle = scope === 'supply' ? 'Переписка с менеджером' : 'Переписка со снабжением';
 
   const sheets = <>
-    <CrmSheet open={sheet === 'handoff' && !!thread?.can_handoff} onClose={closeSheet} title="Передача в снабжение">
-      <Composer bare mode="handoff" companyId={companyId} url={url} sent={sent} close={closeSheet} />
+    <CrmSheet open={sheet === 'handoff'} onClose={closeSheet} title="Передача в снабжение">
+      {sheet === 'handoff' && <Composer {...composerProps} bare mode="handoff" locked={handoffLocked} close={closeSheet} />}
     </CrmSheet>
-    <CrmSheet open={sheet === 'answer' && !!thread?.can_answer} onClose={closeSheet} title="Ответ менеджеру">
-      <Composer bare mode="answer" companyId={companyId} url={url} sent={sent} close={closeSheet} />
+    <CrmSheet open={sheet === 'answer'} onClose={closeSheet} title="Ответ менеджеру">
+      {sheet === 'answer' && <Composer {...composerProps} bare mode="answer" answerCycle={answerSheetCycle} locked={answerLocked} close={closeSheet} />}
     </CrmSheet>
     <CrmSheet open={sheet === 'menu'} onClose={closeSheet} title="Действия по заявке">
       <div className="grid gap-2">
@@ -721,7 +758,7 @@ function RequestConversation({
     {thread && mobileTab === 'files' && <>
       <MobileFileList companyId={companyId} messages={messages} url={url} download={download} loading={loadingHistory} complete={!before} />
       {thread.can_chat && (filesComposer
-        ? <Composer fileOnly mode="messages" companyId={companyId} url={url} sent={sent} close={() => setFilesComposer(false)} />
+        ? <Composer {...composerProps} fileOnly mode="messages" close={() => setFilesComposer(false)} />
         : <button type="button" className={`${BUTTON} w-full gap-2`} onClick={() => setFilesComposer(true)}>
           <Paperclip className="size-5" aria-hidden /> Добавить файл
         </button>)}
@@ -757,7 +794,7 @@ function RequestConversation({
       {(thread.can_chat || supplyActions || handoffButton) && <div ref={composer} className="crm-panel crm-sticky sticky bottom-1 z-10 grid gap-2 p-2">
         {supplyActions && <fieldset aria-label="Основное действие" className="flex min-w-0 items-center gap-2">{supplyActions}</fieldset>}
         {handoffButton}
-        {thread.can_chat && <Composer compact mode="messages" companyId={companyId} url={url} sent={sent} />}
+        {thread.can_chat && <Composer {...composerProps} compact mode="messages" />}
       </div>}
       <div ref={chatEnd} />
     </>}
@@ -809,7 +846,7 @@ function RequestConversation({
       {desktopFilesOpen && <MobileFileList companyId={companyId} messages={messages} url={url}
         download={download} loading={loadingHistory} complete={!before} />}
     </details>}
-    {thread?.can_chat && <Composer mode="messages" companyId={companyId} url={url} sent={sent} />}
+    {thread?.can_chat && <Composer {...composerProps} mode="messages" />}
     {!bridge && handoffButton}
     {supplyActions && <RequestActionBar mobile={false}>{supplyActions}</RequestActionBar>}
     {sheets}

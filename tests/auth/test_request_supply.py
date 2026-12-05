@@ -3,6 +3,79 @@ from concurrent.futures import ThreadPoolExecutor
 from tests.auth.conftest import INITIAL_ADMIN_PASSWORD
 
 
+def test_send_reconciles_own_operation_and_rejects_reuse_with_edited_payload(auth_api):
+    api = auth_api.client
+    admin = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    auth_api.service.create_user(username="second", password="synthetic-password", role="user", full_name="Second")
+    second = auth_api.bearer(auth_api.login("second", "synthetic-password"))
+    request_id = api.post("/api/requests", headers=second, json={
+        "contact_name": "Example", "operation_key": "reconcile",
+    }).json()["request"]["id"]
+    crm = f"/api/requests/{request_id}"
+    assert api.post(f"{crm}/handoff", headers=second, data={"operation_key": "handoff"}).status_code == 200
+    lookup = f"{crm}/messages/operation"
+    params = {"kind": "message", "operation_key": "retry"}
+    original = {"operation_key": "retry", "body": "Original"}
+    files = [("files", ("note.txt", b"first", "text/plain"))]
+    sent = api.post(f"{crm}/messages", headers=admin, data=original, files=files)
+    assert sent.status_code == 200, sent.text
+    assert api.get(lookup, headers=admin, params=params).json() == sent.json()
+    assert api.get(lookup, headers=second, params=params).json() == {"message_id": None}
+    repeat = api.post(f"{crm}/messages", headers=admin, data=original, files=files)
+    assert repeat.json() == sent.json()
+    edited = api.post(f"{crm}/messages", headers=admin, data={**original, "body": "Edited"}, files=files)
+    assert edited.status_code == 409
+    same_name = [("files", ("note.txt", b"other", "text/plain"))]
+    assert api.post(f"{crm}/messages", headers=admin, data=original, files=same_name).status_code == 409
+    assert api.post(f"{crm}/messages", headers=admin, data={
+        "operation_key": "edited", "body": "Edited",
+    }, files=same_name).status_code == 200
+    assert [message["body"] for message in api.get(f"{crm}/messages", headers=admin).json()["messages"]] == [
+        "", "Original", "Edited",
+    ]
+
+
+def test_answer_retry_cannot_confirm_or_finalize_a_different_cycle(auth_api):
+    api = auth_api.client
+    admin = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    request_id = api.post("/api/requests", headers=admin, json={
+        "contact_name": "Example", "operation_key": "answer-cycles",
+    }).json()["request"]["id"]
+    crm = f"/api/requests/{request_id}"
+    supply = f"/api/supply/{request_id}"
+    first_handoff = api.post(f"{crm}/handoff", headers=admin, data={"operation_key": "handoff"})
+    assert first_handoff.status_code == 200
+    assert api.get(f"{crm}/messages/operation", headers=admin, params={
+        "kind": "handoff", "operation_key": "handoff",
+    }).json() == first_handoff.json()
+    assert api.post(f"{crm}/handoff", headers=admin, data={"operation_key": "second-handoff"}).status_code == 409
+    assert api.post(f"{supply}/claim", headers=admin).status_code == 200
+
+    def answer(key, body, expected):
+        return api.post(f"{supply}/answer", headers=admin, data={
+            "operation_key": key, "body": body, "expected_answer_id": str(expected),
+        })
+
+    first = answer("first", "First text answer", 0)
+    assert first.status_code == 200, first.text
+    first_id = first.json()["message_id"]
+    assert api.get(f"{supply}/messages/operation", headers=admin, params={
+        "kind": "answer", "operation_key": "first",
+    }).json() == first.json()
+    assert api.post(f"{crm}/supply/reopen", headers=admin, json={
+        "operation_key": "reopen", "body": "Clarification",
+    }).status_code == 200
+    assert answer("first", "First text answer", 0).json() == first.json()
+    assert answer("first", "Changed answer", first_id).status_code == 409
+    assert answer("delayed-old-form", "First text answer", 0).status_code == 409
+    assert api.get(f"{supply}/messages", headers=admin).json()["can_answer"]
+    assert answer("new-cycle", "Second text answer", first_id).status_code == 200
+    assert answer("second-finalization", "Another answer", first_id).status_code == 409
+    assert [m["body"] for m in api.get(f"{supply}/messages", headers=admin).json()["messages"] if m["kind"] == "answer"] == [
+        "First text answer", "Second text answer",
+    ]
+
+
 def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     api = auth_api.client
     service = auth_api.service

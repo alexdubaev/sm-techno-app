@@ -1,7 +1,92 @@
+import sqlite3
 from secrets import token_urlsafe
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
+from stock_sync_web import request_notifications
 from tests.auth.conftest import INITIAL_ADMIN_PASSWORD
+
+
+@pytest.mark.parametrize("failure", ["recipient_lookup", "transport"])
+def test_delivery_retries_only_before_an_unknown_send_outcome(auth_api, monkeypatch, failure):
+    client = auth_api.client
+    service = auth_api.service
+    registry = auth_api.api.get_company_registry()
+    owner = service.db.get_user_by_username("admin")
+    monkeypatch.setenv("SM_TECHNO_OWNER_USER_ID", str(owner["id"]))
+    admin = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    company = auth_api.api.LEGACY_COMPANY_ID
+    supplier_id = service.create_user(
+        username="supplier-retry", password="synthetic-user-password", role="supplier", full_name="Supplier",
+    )
+    registry.set_membership(owner, company, supplier_id, "supplier")
+    supplier = auth_api.bearer(auth_api.login("supplier-retry", "synthetic-user-password"))
+    config = request_notifications.Config("unused", "example_bot", "https://crm.example.test", "synthetic-bot")
+    monkeypatch.setattr(request_notifications, "load_config", lambda: config)
+    clock = [1_000_000_000]
+    monkeypatch.setattr(request_notifications, "_now", lambda: clock[0])
+
+    assert client.put("/api/requests/telegram/settings", headers=admin, json={"enabled": True}).status_code == 200
+    link = client.post("/api/requests/telegram/link", headers=admin)
+    assert link.status_code == 200
+    nonce = parse_qs(urlsplit(link.json()["url"]).query)["start"][0]
+
+    class Fake:
+        def __init__(self):
+            self.updates = [{"update_id": 1, "message": {
+                "chat": {"id": 100, "type": "private"}, "from": {"id": 100, "is_bot": False},
+                "text": f"/start {nonce}",
+            }}]
+            self.sends = []
+
+        def get_updates(self, offset):
+            updates, self.updates = self.updates, []
+            return updates
+
+        def send(self, chat_id, text):
+            self.sends.append((chat_id, text))
+            if failure == "transport" and len(self.sends) == 1:
+                # The provider may already have accepted the send before the response was lost.
+                raise request_notifications.TransportError()
+
+    transport = Fake()
+    worker = request_notifications.TelegramWorker(registry, config, transport)
+    assert worker.tick()
+    assert client.get("/api/requests/telegram/status", headers=admin).json()["linked"]
+    response = client.post("/api/requests", headers=admin, json={
+        "contact_name": "Synthetic contact", "operation_key": "telegram-retry",
+    })
+    assert response.status_code == 200
+    request_id = response.json()["request"]["id"]
+    assert client.post(f"/api/requests/{request_id}/handoff", headers=admin,
+                       data={"operation_key": "handoff"}).status_code == 200
+    assert client.post(f"/api/supply/{request_id}/claim", headers=supplier).status_code == 200
+
+    if failure == "recipient_lookup":
+        def fail_registry_read(*args):
+            raise sqlite3.OperationalError("temporary registry read failure")
+
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(request_notifications, "_link", fail_registry_read)
+            assert worker.tick()
+        assert transport.sends == []
+    else:
+        assert worker.tick()
+        assert len(transport.sends) == 1
+
+    # A new worker claims the expired lease and sees only work safe to replay.
+    clock[0] += 60
+    restarted_worker = request_notifications.TelegramWorker(registry, config, transport)
+    assert restarted_worker.tick()
+    assert restarted_worker.tick()
+    assert transport.sends == [(100, (
+        f"Заявка №{request_id} · заявку взяли в работу\n"
+        f"https://crm.example.test/requests?request={request_id}&companyId={company}"
+    ))]
+    with service.db.transaction() as conn:
+        result = conn.execute("SELECT state, attempts FROM request_telegram_outbox").fetchone()
+    assert tuple(result) == ("sent" if failure == "recipient_lookup" else "uncertain", 1)
 
 
 def test_private_opt_in_and_company_delivery(auth_api, monkeypatch):

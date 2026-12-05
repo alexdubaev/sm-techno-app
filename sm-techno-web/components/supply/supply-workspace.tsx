@@ -34,13 +34,12 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
   const [error, setError] = useState('');
   const [accessDenied, setAccessDenied] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [pickedTab, setPickedTab] = useState<QueueTab | null>(() => queueTab(params.get('queue')));
   const [claimingId, setClaimingId] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   const selected = items?.find((item) => item.id === requestId);
   // Вкладка из ссылки, иначе та, где лежит открытая заявка, иначе «Свободные».
-  const tab = pickedTab ?? (selected ? tabOfCard(selected, user?.id) : 'free');
+  const tab = queueTab(params.get('queue')) ?? (selected ? tabOfCard(selected, user?.id) : 'free');
   const backPath = fromCrm ? '/crm' : `/supply?queue=${tab}`;
   const backLabel = fromCrm ? 'К ближайшим событиям' : 'К списку';
 
@@ -77,11 +76,10 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
   }, [companyId, revision]);
 
   function selectTab(next: QueueTab) {
-    setPickedTab(next);
     setNotice('');
     const url = new URL(window.location.href);
     url.searchParams.set('queue', next);
-    window.history.replaceState(window.history.state, '', url);
+    window.history.replaceState(null, '', url);
   }
 
   async function claim(card: SupplyCard) {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +71,30 @@ async function openFromClient(button: string) {
 }
 
 describe('создание из карточки клиента на доске заявок', () => {
+  it('после активации фоновой вкладки загружает доску и подставляет клиента', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    let stageLoads = 0;
+    server.use(http.get('/api/requests/stages', () => {
+      stageLoads += 1;
+      return HttpResponse.json({ stages: [{ id: 1, name: 'Новые' }] });
+    }));
+    nav.go('/requests?client=12&new=1&from=client');
+    render(<RequestBoard />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(stageLoads).toBe(0);
+
+    act(() => {
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Клиент из CRM')).toBeInTheDocument();
+    await waitFor(() => expect(stageLoads).toBe(1));
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(stageLoads).toBe(1);
+  });
+
   it('шторка открывается поверх списка: клиент и телефон подставлены, список остаётся', async () => {
     await openFromClient('Создать заявку');
     const dialog = screen.getByRole('dialog');
