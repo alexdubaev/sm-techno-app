@@ -163,7 +163,7 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   }));
   for (const value of overflow) expect(value).toBeLessThanOrEqual(0);
   const sections = page.getByRole('navigation', { name: 'Разделы CRM' });
-  await expect(sections.getByRole('link', { name: 'Заявки', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(sections.locator('[aria-current="page"]')).toHaveCount(0);
   await expect(sections.getByRole('link', { name: 'Заявки', exact: true }))
     .toHaveAttribute('href', `/requests?companyId=${legacyId}`);
   await expect(sections.getByRole('link', { name: 'Снабжение', exact: true }))

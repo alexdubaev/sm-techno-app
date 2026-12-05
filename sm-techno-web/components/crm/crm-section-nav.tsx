@@ -21,8 +21,8 @@ export function CrmSectionNav() {
   const mobile = useMobileRequestViewport();
   const area = pathname.split('/')[1];
   const clients = area === 'crm' && (mobile === false || params.has('client') || params.has('documents') || params.get('view') === 'clients');
-  // Телефонная главная /crm — «Требуют внимания» по заявкам, поэтому подсвечен раздел «Заявки».
-  const active = clients ? 'clients' : area === 'crm' && mobile ? 'requests' : area;
+  // Телефонная главная /crm («Требуют внимания») не совпадает ни с одним разделом — ничего не подсвечено.
+  const active = clients ? 'clients' : area;
   if (!company || !companyId) return null;
   const visible = sections.filter(({ id }) =>
     id === 'supply' ? company.role === 'admin' || company.role === 'supplier' : company.role !== 'supplier'

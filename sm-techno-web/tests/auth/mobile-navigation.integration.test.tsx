@@ -69,6 +69,9 @@ describe('responsive AppShell navigation', () => {
     expect(
       within(navigation).getByRole('link', { name: 'CRM' }),
     ).toHaveAttribute('aria-current', 'page');
+    expect(
+      within(navigation).getByRole('link', { name: 'CRM' }).getAttribute('href'),
+    ).toMatch(/^\/requests(?:\?|$)/);
     expect(navigation).toHaveAttribute('data-item-count', '5');
   });
 
@@ -103,6 +106,8 @@ describe('responsive AppShell navigation', () => {
     ['/manager', 'Ещё'],
     ['/stock', 'Остатки'],
     ['/crm', 'CRM'],
+    ['/requests', 'CRM'],
+    ['/supply', 'CRM'],
     ['/settings', 'Настройки'],
     ['/orders/42', 'Ещё'],
   ])('marks %s as %s', (pathname, expectedLabel) => {

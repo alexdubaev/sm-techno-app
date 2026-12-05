@@ -15,12 +15,12 @@ test('CRM keeps the same section menu when changing lists and using Back', async
     const links = sidebar.locator(`[id="${await group.getAttribute('aria-controls')}"]`);
     await links.getByRole('link', { name: 'Клиенты', exact: true }).click();
   }
-  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  // «CRM» в доке открывает сразу список заявок; пункт «Клиенты» в боковом меню — клиентов.
+  const viaDock = page.viewportSize()!.width < 1280;
+  await expect(page).toHaveURL(viaDock ? /\/requests(?:\?|$)/ : /\/crm(?:\?|$)/);
   const menu = page.getByRole('navigation', { name: 'Разделы CRM' });
   await expect(menu.getByRole('link', { name: 'Клиенты' })).toBeVisible();
-  // Телефонная главная CRM — «Требуют внимания» по заявкам: подсвечен раздел «Заявки».
-  const home = page.viewportSize()!.width < 768 ? 'Заявки' : 'Клиенты';
-  await expect(menu.locator('[aria-current="page"]')).toHaveText(home);
+  await expect(menu.locator('[aria-current="page"]')).toHaveText(viaDock ? 'Заявки' : 'Клиенты');
   const original = await menu.elementHandle();
   const position = await menu.boundingBox();
   for (const section of ['Клиенты', 'Заявки', 'Снабжение', 'Клиенты']) {

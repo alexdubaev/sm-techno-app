@@ -20,10 +20,10 @@ beforeEach(() => {
   Object.assign(state, { role: 'manager', path: '/crm', query: '', mobile: true });
 });
 
-it('на телефонной главной CRM подсвечивает раздел «Заявки»', () => {
+it('на телефонной главной CRM («Требуют внимания») не подсвечивает ни один раздел', () => {
   render(<CrmSectionNav />);
   const nav = screen.getByRole('navigation', { name: 'Разделы CRM' });
-  expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('Заявки');
+  expect(nav.querySelector('[aria-current="page"]')).toBeNull();
 });
 
 it('на десктопе /crm остаётся разделом «Клиенты»', () => {
