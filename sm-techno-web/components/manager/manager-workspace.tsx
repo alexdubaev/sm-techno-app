@@ -71,7 +71,7 @@ export function ManagerWorkspace({ initialManagerId, initialMonth }: {
   }, [canViewAdminData, user.id, managerRetry]);
   return (
     <div className={styles.workspace}>
-      <CompanySwitcher />
+      <CompanySwitcher className={styles.companySwitcher} />
       <header className={`${styles.cabinetHeader} app-surface`}>
         <h1>{isObserver ? 'Продажи сотрудников' : 'Мои продажи'}</h1>
         <fieldset className={styles.toolbar} aria-label="Управление кабинетом">

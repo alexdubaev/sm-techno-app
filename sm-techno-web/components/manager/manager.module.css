@@ -798,6 +798,24 @@
   }
 }
 @media (max-width: 600px) {
+  .companySwitcher {
+    flex-wrap: nowrap;
+    column-gap: 8px;
+    margin-bottom: 12px;
+  }
+  .companySwitcher > label {
+    flex: 1 1 0;
+    max-width: 18rem;
+  }
+  .companySwitcher select,
+  .companySwitcher > a {
+    min-height: 44px;
+    padding-inline: 12px;
+    border-radius: var(--app-control-radius);
+  }
+  .companySwitcher > a {
+    flex-shrink: 0;
+  }
   .invoiceFields {
     grid-template-columns: minmax(0, 1fr);
   }
