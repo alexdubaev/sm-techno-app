@@ -56,7 +56,7 @@ export function KanbanRequestCard({ request, href, now, onDragStart, onDragEnd }
         ${due?.tone === 'overdue' ? 'before:bg-[var(--crm-overdue-mark)]' : 'before:bg-[var(--brand-yellow)]'}
         ${onDragStart ? 'cursor-grab active:cursor-grabbing' : ''}`}>
       <span className="flex items-start justify-between gap-2">
-        <strong className="min-w-0 text-[15px] leading-snug [overflow-wrap:anywhere]">№{request.id} · {title}</strong>
+        <strong className="min-w-0 text-[15px] leading-snug [overflow-wrap:anywhere]">№{request.request_number ?? request.id} · {title}</strong>
         {unread > 0 && <span aria-label={`Непрочитанные · ${unread}`}
           className="crm-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold">
           <MessageCircle size={13} aria-hidden="true" /> {unread}

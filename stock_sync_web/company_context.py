@@ -68,6 +68,7 @@ class CompanyContext:
     timezone: ZoneInfo
     capabilities: CompanyCapabilities
     can_view_colleague_requests: bool = True
+    company_name: str = ""
 
 
 class CompanyRegistry:
@@ -260,6 +261,7 @@ class CompanyRegistry:
         return CompanyContext(
             selected, scoped_actor, service, COMPANY_TIMEZONE, CompanyCapabilities(legacy and role != "supplier"),
             can_view_colleague_requests=can_view_colleagues,
+            company_name=company["name"],
         )
 
     @staticmethod

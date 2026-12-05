@@ -35,10 +35,11 @@ const tabs = [
   { id: 'files', label: 'Файлы', Icon: Files },
 ] as const;
 
-export function MobileRequestHeader({ companyId, route, requestId, title, client, phone, backPath, backLabel, tab, query, unread = 0, actions }: {
+export function MobileRequestHeader({ companyId, route, requestId, requestNumber, title, client, phone, backPath, backLabel, tab, query, unread = 0, actions }: {
   companyId: string;
   route: '/requests' | '/supply';
   requestId: number;
+  requestNumber?: string | null;
   title: string;
   client?: string | null;
   phone?: string | null;
@@ -72,7 +73,7 @@ export function MobileRequestHeader({ companyId, route, requestId, title, client
         <ArrowLeft size={20} aria-hidden="true" />
       </Link>
       <div className="min-w-0 flex-1">
-        <h2 className={`font-bold leading-tight ${tab === 'card' ? '[overflow-wrap:anywhere]' : 'truncate'}`}>№{requestId} · {title}</h2>
+        <h2 className={`font-bold leading-tight ${tab === 'card' ? '[overflow-wrap:anywhere]' : 'truncate'}`}>№{requestNumber ?? requestId} · {title}</h2>
         {client && !compact && <p className="flex min-w-0 items-center gap-1.5 text-sm text-[var(--text-secondary)]">
           <Building2 size={15} className="shrink-0" aria-hidden="true" /> <span className="truncate">{client}</span>
         </p>}

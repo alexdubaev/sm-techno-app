@@ -516,6 +516,7 @@ class WebDatabase(Database):
         ("2026-12-03-request-deals-v1", "_add_request_deals"),
         ("2026-12-03-request-telegram-v1", "_add_request_telegram"),
         ("2026-12-04-request-notice-kinds-v1", "_add_request_notice_kinds"),
+        ("2026-12-05-request-number-v1", "_add_request_numbers"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -572,6 +573,11 @@ class WebDatabase(Database):
     def _add_request_supply(conn: sqlite3.Connection) -> None:
         from stock_sync_web.request_supply import migrate
         migrate(conn)
+
+    @staticmethod
+    def _add_request_numbers(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_board import migrate_numbers
+        migrate_numbers(conn)
 
     def initialize(self) -> None:
         super().initialize()
@@ -675,6 +681,9 @@ class WebDatabase(Database):
         if version == "2026-12-03-request-supply-v1":
             tables = {"request_supply", "request_messages", "request_attachments", "request_reads", "request_notification_events"}
             return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if version == "2026-12-05-request-number-v1":
+            from stock_sync_web.request_board import numbers_migration_present
+            return numbers_migration_present(conn)
         if version == "2026-12-03-request-board-v1":
             tables = {"request_stages", "customer_requests", "request_events"}
             return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

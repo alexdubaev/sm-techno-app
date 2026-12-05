@@ -32,7 +32,7 @@ export function RequestListItem({ request, href, now, stage, selected, onDragSta
       onDragStart={onDragStart} onDragEnd={onDragEnd} data-request-id={request.id}
       className={`crm-panel crm-card grid min-h-11 min-w-0 gap-1.5 p-3 text-sm ${onDragStart ? 'cursor-grab active:cursor-grabbing' : ''}`}>
       <span className="flex min-w-0 items-start justify-between gap-2">
-        <strong className="line-clamp-2 min-w-0 text-[15px] leading-snug [overflow-wrap:anywhere]">№{request.id} · {title}</strong>
+        <strong className="line-clamp-2 min-w-0 text-[15px] leading-snug [overflow-wrap:anywhere]">№{request.request_number ?? request.id} · {title}</strong>
         {unread > 0 && <span aria-label={`Непрочитанные · ${unread}`}
           className="crm-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold">
           <MessageCircle size={13} aria-hidden="true" /> {unread}

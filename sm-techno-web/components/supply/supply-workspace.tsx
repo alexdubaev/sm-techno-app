@@ -87,7 +87,7 @@ function SupplyBoard({ companyId, requestId }: { companyId: string; requestId?: 
     setNotice('');
     try {
       await supplyRequest(companyId, `/api/supply/${card.id}/claim`, { method: 'POST' });
-      setNotice(`Заявка №${card.id} взята в работу. Она во вкладке «Мои».`);
+      setNotice(`Заявка №${card.request_number ?? card.id} взята в работу. Она во вкладке «Мои».`);
     } catch (issue) {
       const fallback = issue instanceof Error ? issue.message : 'Не удалось взять заявку.';
       if (issue instanceof ApiRequestError && issue.status === 409) {
@@ -179,7 +179,7 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
     {back}
   </div>;
   return <article className="crm-panel crm-desktop-panel grid min-w-0 gap-3 md:p-4">
-    <MobileRequestHeader companyId={companyId} route="/supply" requestId={requestId}
+    <MobileRequestHeader companyId={companyId} route="/supply" requestId={requestId} requestNumber={selected?.request_number}
       title={title || 'Заявка'} client={selected?.client_name || selected?.contact_name} phone={phone}
       backPath={backPath} backLabel={backLabel} tab={tab} query={query} unread={selected?.unread_count} />
     <div className="hidden min-w-0 gap-2 md:grid">
@@ -188,7 +188,7 @@ function SupplyRequestDetail({ companyId, requestId, selected, currentUserId, ba
         {back}
       </div>
       {selected && <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
-        <span>Заявка №{requestId}</span>
+        <span>Заявка №{selected.request_number ?? requestId}</span>
         <RequestStatusChip view={supplyStatus(selected, currentUserId)} />
       </p>}
     </div>

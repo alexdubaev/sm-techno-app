@@ -329,7 +329,7 @@ class RequestSupply(RequestBoard):
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
             rows = conn.execute("""
-                SELECT r.id, r.title, r.contact_name, r.contact_phone, r.client_name, r.creator_name, r.updated_at,
+                SELECT r.id, r.request_number, r.title, r.contact_name, r.contact_phone, r.client_name, r.creator_name, r.updated_at,
                     s.sent_at, s.due_at, s.assignee_user_id, s.assignee_name, s.answered_at,
                     COALESCE(st.name, '') AS stage_name
                 FROM request_supply s JOIN customer_requests r ON r.id = s.request_id

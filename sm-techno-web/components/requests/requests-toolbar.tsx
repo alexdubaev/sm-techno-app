@@ -174,7 +174,7 @@ function PresetChips({ filters, setFilters, presetCounts }: RequestsToolbarProps
 }
 
 /** Поиск при вводе (300 мс) по всем этапам; Enter применяет сразу. */
-function SearchField({ value, onCommit, className = '', placeholder = 'Тема, клиент, телефон' }: {
+function SearchField({ value, onCommit, className = '', placeholder = 'Номер, тема, клиент, телефон' }: {
   value: string; onCommit: (q: string) => void; className?: string; placeholder?: string;
 }) {
   const [draft, setDraft] = useState(value);

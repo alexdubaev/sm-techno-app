@@ -37,6 +37,7 @@ test('manager creates, moves and archives a request from the board', async ({ pa
   await sheet.getByLabel('Имя контакта').fill(contactName);
   await sheet.getByRole('button', { name: 'Создать заявку' }).click();
   await expect(board.getByRole('heading', { name: contactName })).toBeVisible();
+  await expect(board.getByText(/№CMT-\d{4,}/).filter({ visible: true }).first()).toBeVisible();
   if (mobile) {
     await expect(board.getByRole('link', { name: 'Карточка' })).toHaveCSS('color', 'rgb(255, 255, 255)');
     await page.screenshot({ path: testInfo.outputPath('mobile-request.png') });

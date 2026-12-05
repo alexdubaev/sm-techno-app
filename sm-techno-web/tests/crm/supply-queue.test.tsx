@@ -112,6 +112,16 @@ it('filters the queue by client and by number as you type', async () => {
   expect(within(rows[0]).getByText(/Насос обычный/)).toBeInTheDocument();
 });
 
+it('finds a request by its company number, keeping the internal link ID', async () => {
+  serveQueue([card(42, { request_number: 'SRN-0012', title: 'Насос' }), card(12, { title: 'Другая заявка' })]);
+  const user = userEvent.setup();
+  render(<SupplyWorkspace />);
+  await user.type(await screen.findByRole('searchbox', { name: 'Поиск по очереди' }), '№srn-0012');
+  const row = screen.getByRole('link', { name: /SRN-0012 · Насос/ });
+  expect(row.getAttribute('href')).toContain('request=42');
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+});
+
 it('claims from the row without opening the request', async () => {
   let claimed = false;
   server.use(

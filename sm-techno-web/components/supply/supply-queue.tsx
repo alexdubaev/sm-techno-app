@@ -40,7 +40,7 @@ function matches(card: SupplyCard, query: string) {
   const text = query.trim().toLowerCase().replace(/^[№#]\s*/, '');
   if (!text) return true;
   if (/^\d+$/.test(text) && String(card.id) === text) return true;
-  return [card.title, card.client_name, card.contact_name, String(card.id)]
+  return [card.title, card.client_name, card.contact_name, card.request_number, String(card.id)]
     .some((part) => (part ?? '').toLowerCase().includes(text));
 }
 
@@ -116,7 +116,7 @@ export function SupplyQueue({
       return <li key={card.id} className="crm-control crm-card flex min-w-0 items-stretch gap-2 p-0" aria-current={card.id === selectedId ? 'true' : undefined}>
         <Link href={withCompanyContext(hrefFor(card.id), companyId)} className="grid min-w-0 flex-1 content-start gap-1.5 rounded-[inherit] p-3 text-sm">
           <span className="flex min-w-0 items-baseline justify-between gap-2">
-            <strong className="min-w-0 [overflow-wrap:anywhere]">№{card.id} · {subject}</strong>
+            <strong className="min-w-0 [overflow-wrap:anywhere]">№{card.request_number ?? card.id} · {subject}</strong>
             {card.unread_count > 0 && <span aria-label={`Непрочитанные · ${card.unread_count}`}
               className="crm-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold">
               <MessageCircle size={13} aria-hidden="true" /> {card.unread_count}
@@ -135,7 +135,7 @@ export function SupplyQueue({
           </span>
         </Link>
         {card.supply_status === 'pending' && <button type="button" disabled={claimingId !== null}
-          aria-label={`Взять заявку №${card.id}`} onClick={() => onClaim(card)}
+          aria-label={`Взять заявку №${card.request_number ?? card.id}`} onClick={() => onClaim(card)}
           className="app-action-button m-2 min-h-11 shrink-0 self-center px-4">Взять</button>}
       </li>;
     })}</ul>}
