@@ -41,7 +41,7 @@ for (const company of companies) {
     await expect(row).toHaveCount(1);
 
     if (mobile) {
-      // Телефон: меню «…» в широкой таблице закрывается прокруткой, поэтому у строки своя кнопка.
+      // Телефон: «…» в конце широкой таблицы, поэтому у строки ещё и своя кнопка.
       const add = row.getByRole('button', { name: `В заявку: ${name}`, exact: true });
       // Кнопка видна без горизонтальной прокрутки таблицы.
       const box = await add.boundingBox();
@@ -60,3 +60,40 @@ for (const company of companies) {
     expect(errors).toEqual([]);
   });
 }
+
+test('row actions menu stays open after it opens', async ({ page, request }, info) => {
+  const width = info.project.use.viewport?.width ?? 1280;
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const companyId = await companyIdByName(request, companies[0].label);
+  const name = `${companies[0].prefix} позиция с ценой`;
+
+  await login(page, 'admin', 'admin-e2e-password');
+  await page.goto(`/work-with-price?companyId=${companyId}`);
+  await page.getByPlaceholder('Поиск по артикулу или названию').fill(name);
+  const row = page.getByRole('row').filter({ hasText: name });
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole('button', { name: new RegExp(`быстрые действия для ${name}`) }).click();
+  const menu = page.locator('body > [data-row-actions-root="true"]');
+  await expect(menu).toBeVisible();
+  // Небольшая прокрутка после открытия (на телефоне — инерция или скрытие адресной строки)
+  // не закрывает меню: оно остаётся у кнопки.
+  await page.evaluate(() => window.scrollBy({ top: 40, behavior: 'instant' }));
+  await page.waitForTimeout(500);
+  await expect(menu).toBeVisible();
+
+  const box = await menu.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+
+  const pick = menu.getByRole('button', { name: 'В заявку', exact: true });
+  await expect(pick).toBeVisible();
+  await expect(pick).toBeEnabled();
+  await pick.click({ trial: true });
+
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

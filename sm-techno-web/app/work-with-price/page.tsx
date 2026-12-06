@@ -79,6 +79,30 @@ type RowMenuState = {
   openUpward: boolean;
 };
 
+const ROW_MENU_GAP = 6;
+const ROW_MENU_VIEWPORT_PADDING = 12;
+const ROW_MENU_MIN_WIDTH = 208;
+const ROW_MENU_ESTIMATED_HEIGHT = 252;
+
+// Позиция меню строки у кнопки «…»: реальные размеры меню, если оно уже отрисовано,
+// и меню целиком в пределах вьюпорта (на 390 px не уходит за левый край и вниз).
+function getRowMenuPosition(trigger: HTMLElement, menu: HTMLElement | null): Omit<RowMenuState, "rowKey"> {
+  const rect = trigger.getBoundingClientRect();
+  const width = menu?.offsetWidth || ROW_MENU_MIN_WIDTH;
+  const height = menu?.offsetHeight || ROW_MENU_ESTIMATED_HEIGHT;
+  const maxRight = Math.max(ROW_MENU_VIEWPORT_PADDING, window.innerWidth - ROW_MENU_VIEWPORT_PADDING - width);
+  const right = Math.min(maxRight, Math.max(ROW_MENU_VIEWPORT_PADDING, window.innerWidth - rect.right));
+  const fitsBelow = rect.bottom + ROW_MENU_GAP + height <= window.innerHeight - ROW_MENU_VIEWPORT_PADDING;
+  const openUpward = !fitsBelow && rect.top - ROW_MENU_GAP - height >= ROW_MENU_VIEWPORT_PADDING;
+  const top = openUpward
+    ? rect.top - ROW_MENU_GAP
+    : Math.max(
+        ROW_MENU_VIEWPORT_PADDING,
+        Math.min(rect.bottom + ROW_MENU_GAP, window.innerHeight - ROW_MENU_VIEWPORT_PADDING - height),
+      );
+  return { top, right, openUpward };
+}
+
 const EMPTY_FORM: ItemFormState = {
   sku: "",
   name: "",
@@ -157,6 +181,9 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   const [isCreateExpanded, setIsCreateExpanded] = useState(false);
   const [isWarehouseSettingsExpanded, setIsWarehouseSettingsExpanded] = useState(false);
   const [activeRowMenu, setActiveRowMenu] = useState<RowMenuState | null>(null);
+  const rowMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  const openRowMenuKey = activeRowMenu?.rowKey ?? null;
   const [stockAction, setStockAction] = useState<StockActionState | null>(null);
   const [stockActionForm, setStockActionForm] = useState<StockActionFormState>({
     warehouseId: "",
@@ -210,11 +237,38 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   }, [searchInput]);
 
   useEffect(() => {
-    if (activeRowMenu === null) {
+    if (openRowMenuKey === null) {
       return;
     }
 
     const closeMenu = () => setActiveRowMenu(null);
+
+    // Прокрутка и resize не закрывают меню, а переносят его за кнопкой «…»: на телефоне
+    // инерционная прокрутка и скрытие адресной строки иначе закрывают меню сразу после открытия.
+    // Меню закрывается, только если кнопка исчезла или ушла за верх/низ экрана.
+    const followTrigger = () => {
+      const trigger = rowMenuTriggerRef.current;
+      if (!trigger?.isConnected) {
+        closeMenu();
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        closeMenu();
+        return;
+      }
+      const position = getRowMenuPosition(trigger, rowMenuRef.current);
+      setActiveRowMenu((current) =>
+        current &&
+        (current.top !== position.top ||
+          current.right !== position.right ||
+          current.openUpward !== position.openUpward)
+          ? { ...current, ...position }
+          : current,
+      );
+    };
+    // Первый кадр после открытия: пересчёт по реальному размеру меню.
+    const frameId = window.requestAnimationFrame(followTrigger);
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
@@ -238,16 +292,17 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", closeMenu);
-    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", followTrigger);
+    window.addEventListener("scroll", followTrigger, true);
 
     return () => {
+      window.cancelAnimationFrame(frameId);
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", closeMenu);
-      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", followTrigger);
+      window.removeEventListener("scroll", followTrigger, true);
     };
-  }, [activeRowMenu]);
+  }, [openRowMenuKey]);
 
   useEffect(() => {
     if (activeRowMenu && !items.some((item) => getCatalogRowKey(item) === activeRowMenu.rowKey)) {
@@ -856,24 +911,10 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   };
 
   const handleToggleRowMenu = useCallback((rowKey: string, trigger: HTMLButtonElement) => {
-    const rect = trigger.getBoundingClientRect();
-    const viewportPadding = 12;
-    const estimatedHeight = 196;
-    const nextRight = Math.max(viewportPadding, window.innerWidth - rect.right);
-    const openUpward =
-      rect.bottom + 6 + estimatedHeight > window.innerHeight - viewportPadding &&
-      rect.top - 6 - estimatedHeight > viewportPadding;
+    rowMenuTriggerRef.current = trigger;
+    const position = getRowMenuPosition(trigger, null);
 
-    setActiveRowMenu((current) =>
-      current?.rowKey === rowKey
-        ? null
-        : {
-            rowKey,
-            top: openUpward ? rect.top - 6 : rect.bottom + 6,
-            right: nextRight,
-            openUpward,
-          },
-    );
+    setActiveRowMenu((current) => (current?.rowKey === rowKey ? null : { rowKey, ...position }));
   }, []);
 
   const handleAddRequestPick = (item: StockItem) => {
@@ -886,13 +927,13 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
       warehouseId,
       warehouseName: warehouseId === null ? "" : item.rowWarehouseName || "",
       article: item.sku,
-      name: item.name,
+      name: item.printName || item.name,
       brand: item.categoryName || item.groupName || "",
       qty: 1,
       priceVat: price > 0 ? price : null,
       stockQty: warehouseId === null ? null : item.rowQuantity,
     });
-    setMessage(`Позиция «${item.name}» добавлена в выбранные позиции для заявки.`);
+    setMessage(`Позиция «${item.printName || item.name}» добавлена в выбранные позиции для заявки.`);
     setActiveRowMenu(null);
   };
 
@@ -1257,7 +1298,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                               <div className="app-table-item-name max-w-full line-clamp-3 [overflow-wrap:anywhere] font-medium" title={item.name || "-"}>
                                 {item.name}
                               </div>
-                              {/* Телефон: меню «…» в конце широкой таблицы закрывается прокруткой, поэтому «В заявку» — отдельной кнопкой. */}
+                              {/* Телефон: «…» в конце широкой таблицы, поэтому «В заявку» ещё и отдельной кнопкой у названия. */}
                               {canPick && (
                                 <button
                                   type="button"
@@ -1385,6 +1426,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
           {activeRowMenu && activeRowMenuItem
             ? createPortal(
                 <div
+                  ref={rowMenuRef}
                   data-row-actions-root="true"
                   className="app-dense-surface fixed z-30 min-w-[208px] rounded-[12px] border border-[var(--border-color)] bg-white p-1 shadow-[0_18px_36px_rgba(7,22,46,0.14)]"
                   style={{
