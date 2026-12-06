@@ -47,8 +47,12 @@ export default defineConfig({
       },
     },
   ],
-  projects: [390, 1280, 1600].map((width) => ({
-    name: `chromium-${width}`,
-    use: { ...devices["Desktop Chrome"], viewport: { width, height: 900 } },
-  })),
+  projects: [
+    ...[390, 1280, 1600].map((width) => ({
+      name: `chromium-${width}`,
+      use: { ...devices["Desktop Chrome"], viewport: { width, height: 900 } },
+    })),
+    // Эмуляция iPhone в WebKit (устройство не физическое).
+    { name: "webkit-iphone", use: { ...devices["iPhone 13"] } },
+  ],
 });

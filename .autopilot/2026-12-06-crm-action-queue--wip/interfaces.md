@@ -275,3 +275,8 @@ export function formatMoscowDateTime(value: string|null): string;   // чере�
 
 ### Таск 06 (готов)
 - `action_queue.QUEUE_HORIZON_DAYS = 30`; граница включительная, точка отсчёта — `now` в `build`. Контракт API прежний. `_instant` разбирает наивную строку как UTC. `answer_no_offer` считает горизонт по первому ответу снабжения (иначе `answered_at`).
+
+### Таск 03 (готов)
+- `components/offers/offer-journal-cards.tsx`: `OfferJournalCards({offers, companyId, onDownload})`, `OfferStageBadge({offer})`, `offerRequestLabel`, `formatOfferMoney`. Ключ ширин колонок журнала — `sm-techno-commercial-offers-table-widths-v3` (добавлена колонка «Следующий шаг»).
+- Карточка КП: блок «Следующий шаг» со шторками F1; прежняя форма «Отметить отправленным» в боковой панели заменена шторкой. После close/reopen карточка перезагружает данные: `lib/api.ts` типизирует их ответ как `CommercialOfferDetails`, а сервер отдаёт `{offer}` — тип чинит таск 05. У admin на карточке нет выбора исполнителя перезвона (по умолчанию автор КП).
+- Playwright-проект `webkit-iphone` = `devices["iPhone 13"]` (эмуляция). E2E `action-queue.spec.ts` (16/16/14+2 skip). Скриншоты — `.autopilot/<dir>/screenshots/`.

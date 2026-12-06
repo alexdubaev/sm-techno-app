@@ -4,13 +4,18 @@ import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
 
-function requestLabel(offer: { requestId: number | null; requestNumber: string | null }) {
-  return offer.requestNumber || (offer.requestId ? `№${offer.requestId}` : "");
-}
 import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
+import {
+  OfferJournalCards,
+  OfferStageBadge,
+  formatOfferMoney as formatMoney,
+  offerRequestLabel as requestLabel,
+} from "@/components/offers/offer-journal-cards";
+import { formatMoscowDateTime, offerNextStep, offerStageView, type OfferStage } from "@/components/offers/offer-status";
+import { useMobileRequestViewport } from "@/components/requests/mobile-request-header";
 import {
   ResizableTableHeader,
   useResizableColumns,
@@ -25,11 +30,20 @@ const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
   { key: "date", width: 98, minWidth: 86, maxWidth: 140 },
   { key: "client", width: 310, minWidth: 220, maxWidth: 520 },
   { key: "status", width: 110, minWidth: 92, maxWidth: 160 },
+  { key: "next", width: 150, minWidth: 120, maxWidth: 240 },
   { key: "lines", width: 84, minWidth: 70, maxWidth: 120 },
   { key: "amount", width: 124, minWidth: 104, maxWidth: 180 },
   { key: "author", width: 156, minWidth: 120, maxWidth: 240 },
   { key: "created", width: 124, minWidth: 106, maxWidth: 180 },
   { key: "actions", width: 220, minWidth: 174, maxWidth: 280 },
+];
+
+const STAGE_FILTERS: { value: "all" | OfferStage; label: string }[] = [
+  { value: "all", label: "Все" },
+  { value: "draft", label: offerStageView({ stage: "draft" }).label },
+  { value: "sent", label: offerStageView({ stage: "sent" }).label },
+  { value: "accepted", label: offerStageView({ stage: "accepted" }).label },
+  { value: "closed", label: "Закрыто" },
 ];
 
 export default function CommercialOffersPage() {
@@ -38,8 +52,11 @@ export default function CommercialOffersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [deletingOfferId, setDeletingOfferId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stageFilter, setStageFilter] = useState<"all" | OfferStage>("all");
+  const [query, setQuery] = useState("");
+  const isMobile = useMobileRequestViewport() === true;
   const { containerRef, getWidth, onResizeStart, tableWidth } = useResizableColumns(
-    "sm-techno-commercial-offers-table-widths-v2",
+    "sm-techno-commercial-offers-table-widths-v3",
     OFFERS_TABLE_COLUMNS,
   );
 
@@ -48,11 +65,20 @@ export default function CommercialOffersPage() {
   }, []);
 
   const summary = useMemo(() => {
-    const sent = offers.filter((offer) => offer.status === "sent" || Boolean(offer.sentAt)).length;
-    const draft = offers.length - sent;
+    const draft = offers.filter((offer) => offerStageView(offer).stage === "draft").length;
+    const sent = offers.filter((offer) => ["sent", "accepted"].includes(offerStageView(offer).stage)).length;
     const amount = offers.reduce((sum, offer) => sum + offer.totalAmount, 0);
     return { total: offers.length, sent, draft, amount };
   }, [offers]);
+
+  const visibleOffers = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return offers.filter((offer) => {
+      if (stageFilter !== "all" && offerStageView(offer).stage !== stageFilter) return false;
+      if (!needle) return true;
+      return [offer.number, offer.clientName, offer.requestNumber ?? ""].some((value) => value.toLowerCase().includes(needle));
+    });
+  }, [offers, query, stageFilter]);
 
   async function loadOffers() {
     setIsLoading(true);
@@ -129,6 +155,31 @@ export default function CommercialOffersPage() {
           </div>
         </header>
 
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <fieldset className="flex min-w-0 flex-wrap gap-1">
+            <legend className="sr-only">Статус КП</legend>
+            {STAGE_FILTERS.map((filter) => (
+              <button
+                key={filter.value}
+                type="button"
+                aria-pressed={stageFilter === filter.value}
+                onClick={() => setStageFilter(filter.value)}
+                className={`app-action-button app-action-button--touch ${stageFilter === filter.value ? "" : "app-action-button--secondary"}`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </fieldset>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Поиск по номеру КП, клиенту или заявке"
+            placeholder="Номер, клиент, заявка"
+            className="h-11 min-w-0 flex-1 rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 text-[12px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)] sm:max-w-[320px]"
+          />
+        </div>
+
         {error ? (
           <div className="rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 py-1.5 text-[10px] text-[var(--stock-empty)]">
             {error}
@@ -140,6 +191,14 @@ export default function CommercialOffersPage() {
             {offers.length === 0 && !isLoading ? (
               <div className="px-3 py-5 text-[11px] leading-4 text-[var(--text-secondary)]">
                 Журнал пока пуст. Создайте КП из Excel или из черновика прайса.
+              </div>
+            ) : visibleOffers.length === 0 && !isLoading ? (
+              <div className="px-3 py-5 text-[11px] leading-4 text-[var(--text-secondary)]">
+                Нет КП по выбранным условиям.
+              </div>
+            ) : isMobile ? (
+              <div className="p-1.5">
+                <OfferJournalCards offers={visibleOffers} companyId={companyId} onDownload={(id) => void handleDownload(id, "output")} />
               </div>
             ) : (
               <div ref={containerRef} className="max-h-[calc(100dvh-8rem)] overflow-auto">
@@ -156,6 +215,7 @@ export default function CommercialOffersPage() {
                       <ResizableTableHeader columnKey="date" label="Дата" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="client" label="Клиент" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="status" label="Статус" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
+                      <ResizableTableHeader columnKey="next" label="Следующий шаг" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="lines" label="Строк" onResizeStart={onResizeStart} className="px-3 py-2 text-right font-semibold" />
                       <ResizableTableHeader columnKey="amount" label="Сумма" onResizeStart={onResizeStart} className="px-3 py-2 text-right font-semibold" />
                       <ResizableTableHeader columnKey="author" label="Автор" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
@@ -164,7 +224,7 @@ export default function CommercialOffersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {offers.map((offer) => (
+                    {visibleOffers.map((offer) => (
                       <tr key={offer.id} className="border-t border-[var(--border-color)] text-[10px] text-[var(--text-primary)]">
                         <td className="px-3 py-1.5 font-semibold tabular-nums">
                           <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="transition-colors hover:text-[var(--brand-dark)]">
@@ -195,12 +255,13 @@ export default function CommercialOffersPage() {
                           ) : null}
                         </td>
                         <td className="px-3 py-1.5">
-                          <StatusBadge status={offer.status} sentAt={offer.sentAt} />
+                          <OfferStageBadge offer={offer} />
                         </td>
+                        <td className="px-3 py-1.5 text-[var(--text-secondary)]">{offerNextStep(offer)}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{offer.lineCount}</td>
                         <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{formatMoney(offer.totalAmount)}</td>
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{offer.createdByName || offer.createdByUsername || "-"}</td>
-                        <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatDateTime(offer.createdAt)}</td>
+                        <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatMoscowDateTime(offer.createdAt, { year: true })}</td>
                         <td className="px-3 py-1.5">
                           <div className="flex justify-center gap-1">
                             <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="app-action-button app-action-button--xs app-action-button--secondary">
@@ -247,24 +308,6 @@ function MetricChip({ label, value }: { label: string; value: string }) {
   );
 }
 
-function StatusBadge({ sentAt, status }: { sentAt: string; status: string }) {
-  const sent = status === "sent" || Boolean(sentAt);
-  return (
-    <span className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-semibold ${sent ? "bg-[#DCFCE7] text-[#166534]" : "bg-[var(--brand-light)] text-[var(--brand-dark)]"}`}>
-      {sent ? "Отправлено" : "Черновик"}
-    </span>
-  );
-}
-
-function formatMoney(value: number) {
-  return new Intl.NumberFormat("ru-RU", {
-    currency: "RUB",
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-    style: "currency",
-  }).format(Number.isFinite(value) ? value : 0);
-}
-
 function formatShortDate(value: string) {
   if (!value) {
     return "-";
@@ -274,23 +317,6 @@ function formatShortDate(value: string) {
     return value;
   }
   return new Intl.DateTimeFormat("ru-RU").format(date);
-}
-
-function formatDateTime(value: string) {
-  if (!value) {
-    return "-";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  }).format(date);
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
