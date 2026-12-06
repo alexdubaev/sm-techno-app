@@ -37,23 +37,31 @@ for (const company of companies) {
 
     await login(page, 'operator', 'operator-e2e-password');
     await page.goto(`/stock?companyId=${companyId}`);
-    for (const name of [priced, unpriced]) {
+    const search = page.getByRole('textbox', { name: 'Поиск по артикулу или названию' });
+    for (const [index, name] of [priced, unpriced].entries()) {
+      if (mobile) await search.fill(name);
       await page.getByText(name, { exact: true }).filter({ visible: true }).first().click();
       if (mobile) {
-        // Телефон: «В заявку» в карточке товара, по складу или «каталог» (SIRNICE).
         const dialog = page.getByRole('dialog', { name: 'Остатки по складам' });
-        await dialog.getByRole('button', { name: /^В заявку: / }).first().click();
+        await dialog.getByRole('button', { name: /^В заявку: / }).first().dblclick();
+        await expect(dialog.getByRole('status')).toContainText('Выбрано: ' + (index + 1));
+        await expect(dialog.getByRole('button', { name: /^Добавлено: / }).first()).toBeDisabled();
+        await expect(page.getByRole('dialog', { name: 'Выбранные позиции' })).toHaveCount(0);
+        await expect(page).toHaveURL(/\/stock\?/);
         await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
+        await expect(search).toHaveValue(name);
+        await expect(page.getByRole('button', { name: 'Выбрано: ' + (index + 1), exact: true })).toBeVisible();
       } else {
         const add = page.locator('button[data-app-action="secondary"]').filter({ hasText: 'В заявку' }).first();
         await expect(add).toBeEnabled();
         await add.click();
       }
     }
-    await page.getByRole('button', { name: 'В заявку · 2', exact: true }).click();
+    await page.getByRole('button', { name: mobile ? 'Выбрано: 2' : 'В заявку · 2', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'Выбранные позиции' });
     await expect(sheet.getByText('Цены нет — уйдёт в снабжение')).toHaveCount(1);
     await expect(sheet.getByText('Наличие не резервируется и подтверждается отдельно.')).toBeVisible();
+    await expect(sheet.getByLabel('Количество: ' + priced, { exact: true })).toHaveValue('1');
     await sheet.getByLabel('Клиент CRM').fill(company.client);
     await sheet.getByRole('button', { name: company.client }).click();
     await sheet.getByRole('button', { name: 'Добавить в заявку', exact: true }).click();
