@@ -27,6 +27,17 @@ from stock_sync_web.shortcut_routes import bounded_body
 from stock_sync_web.stock_valuation import PrivateRoute
 
 LOGGER = logging.getLogger(__name__)
+# A colon cannot occur in a client operation key. Older rows with no reliable
+# evidence of their origin stay private in the manager's view.
+REQUEST_MESSAGE_PREFIX = "requests:"
+SUPPLY_MESSAGE_PREFIX = "supply:"
+MANAGER_MESSAGE = """(
+    m.kind = 'handoff' OR (m.kind = 'message' AND (
+        m.operation_key GLOB 'requests:*' OR m.operation_key GLOB 'reopen:*'
+        OR EXISTS (SELECT 1 FROM request_notification_events n
+                   WHERE n.message_id = m.id AND n.kind = 'manager_message')
+    ))
+)"""
 MAX_FILES = 5
 FILE_LIMIT = 8 * 1024 * 1024
 TOTAL_LIMIT = 24 * 1024 * 1024
@@ -80,6 +91,15 @@ def latest_answer_id(conn, request_id):
     return conn.execute(
         "SELECT MAX(id) FROM request_messages WHERE request_id = ? AND kind = 'answer'", (request_id,),
     ).fetchone()[0]
+
+
+def answer_workbooks(conn, answer_id):
+    if answer_id is None:
+        return []
+    return [row["id"] for row in conn.execute(
+        """SELECT id FROM request_attachments WHERE message_id = ? AND lower(filename) GLOB '*.xlsx' ORDER BY id""",
+        (answer_id,),
+    )]
 
 
 def request_was_sent(conn, row):
@@ -356,19 +376,28 @@ class RequestSupply(RequestBoard):
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
             row, state = self._thread_access(conn, request_id, scope)
-            records = conn.execute("""
-                SELECT id, kind, body, actor_user_id, actor_name, created_at
-                FROM request_messages WHERE request_id = ? AND (? IS NULL OR id < ?)
-                ORDER BY id DESC LIMIT 51
+            records = conn.execute(f"""
+                SELECT m.id, m.kind, m.body, m.actor_user_id, m.actor_name, m.created_at,
+                    {MANAGER_MESSAGE} AS manager_message
+                FROM request_messages m WHERE m.request_id = ? AND (? IS NULL OR m.id < ?)
+                ORDER BY m.id DESC LIMIT 51
                 """, (request_id, before, before)).fetchall()
             items = {}
+            visible_files = []
             for record in reversed(records[:50]):
-                items[record["id"]] = {**dict(record), "files": []}
-            if items:
-                params = ", ".join("?" for _ in items)
+                item = dict(record)
+                if item.pop("manager_message") or scope == "supply":
+                    visible_files.append(item["id"])
+                else:
+                    item["body"] = (
+                        "Ответ снабжения получен." if item["kind"] == "answer" else "Внутреннее сообщение."
+                    )
+                items[item["id"]] = {**item, "files": []}
+            if visible_files:
+                params = ", ".join("?" for _ in visible_files)
                 for file in conn.execute(
                     f"SELECT id, message_id, filename, size FROM request_attachments WHERE message_id IN ({params}) ORDER BY id",
-                    tuple(items),
+                    visible_files,
                 ):
                     items[file["message_id"]]["files"].append({
                         "id": file["id"], "filename": file["filename"], "size": file["size"],
@@ -390,16 +419,56 @@ class RequestSupply(RequestBoard):
     def file(self, request_id, file_id, scope):
         with self.db.transaction() as conn:
             self._thread_access(conn, request_id, scope)
-            file = conn.execute("""
+            file = conn.execute(f"""
                 SELECT a.filename, a.content FROM request_attachments a
                 JOIN request_messages m ON m.id = a.message_id WHERE m.request_id = ? AND a.id = ?
-                """, (request_id, file_id)).fetchone()
+                AND (? = 'supply' OR {MANAGER_MESSAGE})
+                """, (request_id, file_id, scope)).fetchone()
             if file is None:
                 raise HTTPException(404, "Файл не найден.")
             return Response(file["content"], media_type="application/octet-stream", headers={
                 "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["filename"], safe=""),
                 "X-Content-Type-Options": "nosniff",
             })
+
+    def offer_excel(self, request_id, scope):
+        from stock_sync_web.request_offer_excel import deepseek_layout, prepare_workbook
+        from stock_sync_web.request_offers import create_blocker
+
+        def snapshot(conn):
+            row, state = self._thread_access(conn, request_id, scope, write=scope == "requests")
+            if scope == "requests" and create_blocker(self, conn, row) is not None:
+                raise HTTPException(403, "Подготовка КП по заявке недоступна.")
+            if scope == "supply" and self.role != "admin" and state["assignee_user_id"] != self.actor_id:
+                raise HTTPException(403, "Проверка Excel доступна исполнителю заявки.")
+            if state is None or (scope == "requests" and state["answered_at"] is None):
+                return None, [], []
+            answer_id = latest_answer_id(conn, request_id)
+            files = answer_workbooks(conn, answer_id)
+            lines = [dict(line) for line in conn.execute(
+                """SELECT id, position, item_id, article, name, brand, qty, warehouse_id, warehouse_name
+                   FROM request_lines WHERE request_id = ? ORDER BY position, id""",
+                (request_id,),
+            )] if len(files) == 1 else []
+            return answer_id, files, lines
+
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            answer_id, files, lines = snapshot(conn)
+            if not files:
+                return {"status": "absent"}
+            if len(files) > 1:
+                return {"status": "clarify", "answerId": answer_id, "issues": ["Приложите к ответу один файл Excel с позициями."]}
+            content = conn.execute("SELECT content FROM request_attachments WHERE id = ?", (files[0],)).fetchone()[0]
+
+        preview = prepare_workbook(content, lines, infer=deepseek_layout(self.db))
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            if snapshot(conn) != (answer_id, files, lines):
+                return {"status": "retry", "issues": ["Заявка или ответ изменились. Откройте черновик заново."]}
+        if scope == "supply":
+            preview.pop("lines", None)
+        return {**preview, "answerId": answer_id}
 
     def mark_read(self, request_id, scope, cursor):
         with self.db.transaction(immediate=True) as conn:
@@ -481,12 +550,13 @@ class RequestSupply(RequestBoard):
         # Guarded reopens have their own operation keys scoped to the answer they refer to.
         if expected_answer_id is not None:
             operation_key = f"reopen:{expected_answer_id}:{operation_key}"
+        stored_key = self._scoped_key("requests", "message", operation_key) if expected_answer_id is None else operation_key
         with self.db.transaction(immediate=True) as conn:
             _, state = self._manage_supply(conn, request_id)
             prior = conn.execute("""
                 SELECT body FROM request_messages
-                WHERE request_id = ? AND actor_user_id = ? AND kind = 'message' AND operation_key = ?
-                """, (request_id, self.actor_id, operation_key)).fetchone()
+                WHERE request_id = ? AND actor_user_id = ? AND kind = 'message' AND operation_key IN (?, ?)
+                """, (request_id, self.actor_id, stored_key, operation_key)).fetchone()
             if prior is not None:
                 if expected_answer_id is not None and prior["body"] != body:
                     raise HTTPException(409, "Уточнение уже отправлено с другим текстом.")
@@ -502,7 +572,7 @@ class RequestSupply(RequestBoard):
             message_id = conn.execute("""
                 INSERT INTO request_messages(request_id, kind, body, actor_user_id, actor_name, operation_key, created_at)
                 VALUES (?, 'message', ?, ?, ?, ?, ?) RETURNING id
-                """, (request_id, body, self.actor_id, self.actor_name, operation_key, now)).fetchone()["id"]
+                """, (request_id, body, self.actor_id, self.actor_name, stored_key, now)).fetchone()["id"]
             self.add_event(conn, request_id, "reopened")
             if state["assignee_user_id"] not in (None, self.actor_id):
                 self._notify(conn, request_id, message_id, now, "manager_message", state["assignee_user_id"])
@@ -522,11 +592,21 @@ class RequestSupply(RequestBoard):
                 self.add_event(conn, request_id, "due_changed", due_at or "")
             return {"supply": supply_state(state)}
 
-    def _find_operation(self, conn, request_id, kind, operation_key):
-        return conn.execute("""
-            SELECT id, body FROM request_messages
-            WHERE request_id = ? AND actor_user_id = ? AND kind = ? AND operation_key = ?
-            """, (request_id, self.actor_id, kind, operation_key)).fetchone()
+    def _find_operation(self, conn, request_id, scope, kind, operation_key):
+        scoped_key = self._scoped_key(scope, kind, operation_key)
+        return conn.execute(f"""
+            SELECT m.id, m.body FROM request_messages m
+            WHERE m.request_id = ? AND m.actor_user_id = ? AND m.kind = ?
+                AND (m.operation_key = ? OR (m.operation_key = ? AND (? = {MANAGER_MESSAGE})))
+            ORDER BY operation_key = ? DESC LIMIT 1
+            """, (request_id, self.actor_id, kind, scoped_key, operation_key, scope == "requests", scoped_key)).fetchone()
+
+    @staticmethod
+    def _scoped_key(scope, kind, operation_key):
+        if kind != "message":
+            return operation_key
+        prefix = REQUEST_MESSAGE_PREFIX if scope == "requests" else SUPPLY_MESSAGE_PREFIX
+        return prefix + operation_key
 
     def operation(self, request_id, scope, kind, operation_key):
         if (kind == "handoff" and scope != "requests") or (kind == "answer" and scope != "supply"):
@@ -534,7 +614,7 @@ class RequestSupply(RequestBoard):
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
             self._thread_access(conn, request_id, scope)
-            prior = self._find_operation(conn, request_id, kind, operation_key)
+            prior = self._find_operation(conn, request_id, scope, kind, operation_key)
             return {"message_id": prior["id"] if prior is not None else None}
 
     def send(self, request_id, scope, kind, form):
@@ -548,7 +628,7 @@ class RequestSupply(RequestBoard):
             body = QUOTES_BODY
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
-            prior = self._find_operation(conn, request_id, kind, operation_key)
+            prior = self._find_operation(conn, request_id, scope, kind, operation_key)
             if prior is not None:
                 if expected_answer_id is not None:
                     prior_cycle = conn.execute("""
@@ -600,7 +680,8 @@ class RequestSupply(RequestBoard):
             message_id = conn.execute("""
                 INSERT INTO request_messages(request_id, kind, body, actor_user_id, actor_name, operation_key, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
-                """, (request_id, kind, body, self.actor_id, self.actor_name, operation_key, now)).fetchone()["id"]
+                """, (request_id, kind, body, self.actor_id, self.actor_name,
+                      self._scoped_key(scope, kind, operation_key), now)).fetchone()["id"]
             conn.executemany("INSERT INTO request_attachments(message_id, filename, size, content) VALUES (?, ?, ?, ?)", [
                 (message_id, name, len(content), content) for name, content in attachments
             ])
@@ -693,6 +774,10 @@ def create_request_supply_router(current_context, queue_notification: Notificati
         @router.get(f"{path}/files/{{file_id}}")
         def file(request_id: int, file_id: int, service=Depends(repo)):
             return service.file(request_id, file_id, scope)
+
+        @router.get(f"{path}/offer-excel")
+        def offer_excel(request_id: int, service=Depends(repo)):
+            return service.offer_excel(request_id, scope)
 
     thread_routes("requests")
     thread_routes("supply")

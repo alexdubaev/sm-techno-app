@@ -279,6 +279,10 @@ function Composer({ mode, actorId, companyId, url, requestId, handoffNote, sent,
     {mode === 'handoff' && handoffNote && <p className="text-sm font-medium">{handoffNote}</p>}
     {mode === 'answer' && showQuotes && <SupplyLineQuotes lines={quoteLines} value={quotes} disabled={busy || !!locked}
       onChange={(next) => { setError(''); update({ quotes: next }); }} />}
+    {mode === 'answer' && files.some((file) => /\.xlsx$/i.test(file.name)) && <p className="text-xs text-[var(--text-secondary)]">
+      Для черновика КП приложите один Excel. Назовите столбец с подтверждённой ценой за единицу «Цена клиенту, руб. с НДС».
+      Доступное количество укажите отдельно от запрошенного.
+    </p>}
     {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy || !!locked}
       onChange={(value) => { setError(''); update({ due: value }); }} />}
     <div className={compact ? "col-start-1 row-start-1 flex gap-1" : "flex flex-wrap gap-2"}>
@@ -755,7 +759,10 @@ function RequestConversation({
   const summary = thread && <>
     <MobileSupplySummary thread={thread} messages={messages} creatorUserId={creatorUserId}
       creatorName={creatorName} assigneeUserId={assigneeUserId} loading={loadingHistory} />
-    {scope === 'supply' && finalAnswer && <SupplyAnswerCard message={finalAnswer} companyId={companyId} url={url} download={download} />}
+    {scope === 'supply' && finalAnswer && <SupplyAnswerCard message={finalAnswer} companyId={companyId} url={url} download={download}>
+      {thread.can_chat && finalAnswer.id === answerCycle && finalAnswer.files.some((file) => /\.xlsx$/i.test(file.filename)) &&
+        <SupplyExcelReview key={answerCycle} companyId={companyId} url={url} answerId={answerCycle} />}
+    </SupplyAnswerCard>}
   </>;
 
   const targetMissing = chatLink !== undefined && !loadingHistory && !historyError && !targetFound;
@@ -879,4 +886,34 @@ function RequestConversation({
     {supplyActions && <RequestActionBar mobile={false}>{supplyActions}</RequestActionBar>}
     {sheets}
   </section>;
+}
+
+function SupplyExcelReview({ companyId, url, answerId }: { companyId: string; url: string; answerId: number }) {
+  const [busy, setBusy] = useState(false);
+  const [issues, setIssues] = useState<string[]>([]);
+
+  async function check() {
+    setBusy(true);
+    try {
+      const result = await supplyRequest<{ status: string; answerId?: number; issues?: string[] }>(companyId, `${url}/offer-excel`);
+      if (result.answerId !== undefined && result.answerId !== answerId) {
+        setIssues(['Появился новый ответ. Обновите заявку.']);
+      } else {
+        setIssues(result.issues ?? [result.status === 'ready' ? 'Excel готов для черновика КП.' : 'В ответе нет файла Excel.']);
+      }
+    } catch (failure) {
+      setIssues([failure instanceof Error ? failure.message : 'Не удалось проверить Excel.']);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button className={BUTTON} type="button" disabled={busy} onClick={() => void check()}>
+      {busy ? 'Проверяем Excel…' : 'Проверить Excel для КП'}
+    </button>
+    {!!issues.length && <ul aria-live="polite" className="list-disc pl-5 text-sm">
+      {issues.map((issue, index) => <li key={index}>{issue}</li>)}
+    </ul>}
+  </>;
 }

@@ -360,9 +360,11 @@ def test_supply_answer_records_purchase_quotes_once(auth_api, monkeypatch, legac
     assert [
         (line["sale_price_vat"], line["supply_purchase_price_vat"], line["supply_delivery_time"], line["supply_note"])
         for line in after
-    ] == [(120.0, None, "", ""), (None, 12500.0, "5 дней", "Под заказ")]
+    ] == [(120.0, None, "", ""), (None, None, "5 дней", "")]
+    supply_line, = ctx.api.get(path, headers=ctx.supplier).json()["lines"]
+    assert (supply_line["supply_purchase_price_vat"], supply_line["supply_note"]) == (12500.0, "Под заказ")
     thread = ctx.api.get(f"/api/requests/{request['id']}/messages", headers=ctx.creator).json()["messages"]
-    assert [(message["kind"], message["body"]) for message in thread] == [("handoff", ""), ("answer", "Цены по позициям")]
+    assert [(message["kind"], message["body"]) for message in thread] == [("handoff", ""), ("answer", "Ответ снабжения получен.")]
     assert _answer(ctx, request["id"], "answer-quotes", quotes=quotes).json() == answered.json()
     assert ctx.api.get(path, headers=ctx.creator).json()["lines"] == after
     changed = _answer(ctx, request["id"], "answer-quotes", quotes=[{**quotes[0], "purchase_price_vat": 1}])
@@ -389,7 +391,7 @@ def test_answer_without_lines_creates_one_manual_quote_line(auth_api, monkeypatc
     assert [(
         line["source"], line["name"], line["qty"], line["needs_supply"], line["sale_price_vat"], line["price_source"],
         line["supply_purchase_price_vat"], line["supply_delivery_time"],
-    ) for line in lines] == [("manual", "Synthetic request", 1.0, True, None, "none", 990.5, "Неделя")]
+    ) for line in lines] == [("manual", "Synthetic request", 1.0, True, None, "none", None, "Неделя")]
     assert _events(ctx, request["id"])[-1] == ("lines_added", "1")
 
 

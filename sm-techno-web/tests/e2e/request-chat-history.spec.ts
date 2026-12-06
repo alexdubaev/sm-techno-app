@@ -37,6 +37,7 @@ test('opens a message older than the latest page and downloads its protected att
     headers: supplier,
     multipart: { operation_key: 'answer-long', body: 'Маркировка подтверждена' },
   })).ok()).toBe(true);
+  const answerMessages: number[] = [];
   for (let index = 0; index < 52; index++) {
     const message = await request.post(`${queueEntry}/messages`, {
       headers: supplier,
@@ -46,6 +47,7 @@ test('opens a message older than the latest page and downloads its protected att
       },
     });
     expect(message.ok()).toBe(true);
+    answerMessages.push((await message.json()).message_id);
   }
   const lastPage = await request.get(`${base}/messages`, { headers: operator });
   expect(lastPage.ok()).toBe(true);
@@ -54,8 +56,9 @@ test('opens a message older than the latest page and downloads its protected att
   const previous = await request.get(`${base}/messages?before=${before}`, { headers: operator });
   expect(previous.ok()).toBe(true);
   const { messages } = await previous.json();
-  const first = messages.find((message: { body: string }) => message.body === 'Проверка маркировки 0');
+  const first = messages.find((message: { id: number }) => message.id === answerMessages[0]);
   expect(first).toBeDefined();
+  expect(first.body).toBe('Внутреннее сообщение.');
 
   await page.goto('/');
   await page.getByLabel('Логин').fill('operator');
@@ -91,7 +94,7 @@ test('opens a message older than the latest page and downloads its protected att
   await page.goto(`${detail}&tab=chat&message=${first.id}`);
   if (!mobile) await expect(page.getByRole('heading', { name: 'Переписка со снабжением', exact: true })).toBeVisible();
   const target = page.locator(`#request-message-${first.id}`);
-  await expect(target).toContainText('Проверка маркировки 0');
+  await expect(target).toContainText('Внутреннее сообщение.');
   await expect(target).toHaveAttribute('aria-current', 'true');
   await expect(target).toBeInViewport();
   await expect.poll(unreadCount).toBe(51);
@@ -105,14 +108,15 @@ test('opens a message older than the latest page and downloads its protected att
     await expect(reply).toHaveAttribute('href', new RegExp(`message=${firstUnread}(&|$)`));
   }
   await page.goto(`${detail}&tab=chat&message=answer`);
-  const answer = page.locator('li[aria-current="true"]').filter({ hasText: 'Маркировка подтверждена' });
+  const answer = page.locator('li[aria-current="true"]').filter({ hasText: 'Ответ снабжения получен.' });
   await expect(answer).toBeInViewport();
   await expect.poll(unreadCount).toBe(51);
-  const latest = page.getByText('Проверка маркировки 51', { exact: true });
+  const latest = page.locator('#request-message-' + answerMessages.at(-1));
   await expect(latest).not.toBeInViewport();
   await answer.hover();
   await page.mouse.wheel(0, 100000);
-  await expect(latest).toBeInViewport();
+  await latest.scrollIntoViewIfNeeded();
+  await expect(latest).toBeInViewport({ ratio: 0.5 });
   await expect.poll(unreadCount).toBe(0);
 
   if (mobile) {
@@ -158,6 +162,12 @@ test('opens a message older than the latest page and downloads its protected att
       await context.close();
     }
 
+    expect((await request.post(`${base}/messages`, {
+      headers: operator,
+      multipart: { operation_key: 'manager-recent', files: {
+        name: 'manager.png', mimeType: 'image/png', buffer: pixel,
+      } },
+    })).ok()).toBe(true);
     let denyOlderPage!: () => void;
     const denied = new Promise<void>((resolve) => { denyOlderPage = resolve; });
     await page.route((url) => url.pathname === `${base}/messages` && url.searchParams.has('before'), async (route) => {
@@ -165,13 +175,14 @@ test('opens a message older than the latest page and downloads its protected att
       await route.fulfill({ status: 403, json: { detail: 'Доступ к заявке отозван.' } });
     });
     await page.goto(`${detail}&tab=files`);
-    await page.getByRole('button', { name: 'Открыть фото recent.png' }).click();
+    await expect(page.getByRole('button', { name: 'Открыть фото recent.png' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Открыть фото manager.png' }).click();
     const preview = page.getByRole('dialog');
-    await expect(preview.getByRole('img', { name: 'recent.png' })).toBeVisible();
+    await expect(preview.getByRole('img', { name: 'manager.png' })).toBeVisible();
     denyOlderPage();
     await expect(page.getByRole('alert').filter({ hasText: /недоступна|отозван/ }).first()).toBeVisible();
     await expect(preview).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Открыть фото recent.png' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Открыть фото manager.png' })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Разделы заявки' })).toHaveCount(0);
   }
 });

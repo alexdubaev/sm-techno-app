@@ -75,11 +75,13 @@ def require_client_prices(raw_lines):
 class RequestOfferLink:
     """Заявка, к которой привязывается сохраняемое КП, и проверки «можно ли»."""
 
-    def __init__(self, board: RequestBoard, request_id: int, client_source: str, client_id: int | None):
+    def __init__(self, board: RequestBoard, request_id: int, client_source: str, client_id: int | None,
+                 supply_answer_id: int | None = None):
         self.board = board
         self.request_id = request_id
         self.client_source = str(client_source or "").strip().lower()
         self.client_id = client_id
+        self.supply_answer_id = supply_answer_id
 
     def check(self, conn):
         self.board.require_creator_role()
@@ -90,6 +92,15 @@ class RequestOfferLink:
             raise HTTPException(409, "Привяжите клиента к заявке.")
         if self.client_source != "local" or self.client_id != row["client_id"]:
             raise HTTPException(409, "Клиент КП должен совпадать с клиентом заявки.")
+        if self.supply_answer_id is not None:
+            from stock_sync_web.request_supply import answer_workbooks, latest_answer_id
+
+            answered = conn.execute(
+                "SELECT 1 FROM request_supply WHERE request_id = ? AND answered_at IS NOT NULL", (self.request_id,),
+            ).fetchone()
+            if (answered is None or latest_answer_id(conn, self.request_id) != self.supply_answer_id
+                    or len(answer_workbooks(conn, self.supply_answer_id)) != 1):
+                raise HTTPException(409, "Ответ снабжения изменился. Откройте черновик из Excel заново.")
         return row
 
     def link_in_tx(self, conn, offer_id, number):
@@ -202,6 +213,8 @@ def create_request_offers_router(get_requests_context):
 
     @router.get("/{request_id}/offers")
     def list_offers(request_id: int, context: CompanyContext = Depends(get_requests_context)):
+        from stock_sync_web.request_supply import answer_workbooks, latest_answer_id
+
         board = RequestBoard(context)
         if board.role == "supplier":
             raise HTTPException(403, "КП заявки недоступны.")
@@ -217,6 +230,12 @@ def create_request_offers_router(get_requests_context):
                 (request_id,),
             )]
             blocker = create_blocker(board, conn, row)
+            answered = conn.execute(
+                "SELECT 1 FROM request_supply WHERE request_id = ? AND answered_at IS NOT NULL", (request_id,),
+            ).fetchone()
+            supply_excel = blocker is None and answered is not None and bool(
+                answer_workbooks(conn, latest_answer_id(conn, request_id))
+            )
         service, actor = context.service, context.actor
         is_admin = can_view_admin_data(actor)
         for offer in offers:
@@ -229,6 +248,7 @@ def create_request_offers_router(get_requests_context):
             offer["sent_at"] = offer["sent_at"] or None
             offer["total_amount"] = float(offer["total_amount"] or 0)
             offer["line_count"] = int(offer["line_count"] or 0)
-        return {"offers": offers, "can_create": blocker is None, "create_blocker": blocker}
+        return {"offers": offers, "can_create": blocker is None, "create_blocker": blocker,
+                **({"supply_excel": True} if supply_excel else {})}
 
     return router

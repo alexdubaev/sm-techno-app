@@ -155,9 +155,14 @@ def test_supply_lifecycle_acceptance_and_private_thread(auth_api, monkeypatch):
     row = api.get("/api/requests", headers=creator).json()["requests"][0]
     assert row["unread_count"] == 1
     assert row["first_unread_message_id"] == thread["messages"][-1]["id"]
-    file_url = f'{crm}/files/{thread["messages"][-1]["files"][0]["id"]}'
-    downloaded = api.get(file_url, headers=observer)
-    assert downloaded.content == pdf, ascii(downloaded.text)
+    assert thread["messages"][-1]["body"] == "Ответ снабжения получен."
+    assert thread["messages"][-1]["files"] == []
+    assert api.get(f'{crm}/files/{thread["messages"][0]["files"][0]["id"]}', headers=creator).content == pdf
+    private_thread = api.get(f"{supply}/messages", headers=admin).json()
+    private_file = private_thread["messages"][-1]["files"][0]["id"]
+    assert api.get(f"{supply}/files/{private_file}", headers=admin).content == pdf
+    file_url = f"{crm}/files/{private_file}"
+    assert api.get(file_url, headers=observer).status_code == 404
     assert api.get(file_url, headers=winner).status_code == 403
     assert api.get(file_url, headers={"X-Company-Id": "invalid", **creator}).status_code == 403
     last_id = thread["messages"][-1]["id"]
@@ -202,5 +207,5 @@ def test_supply_handoff_and_text_answer_without_attachments(auth_api):
     thread = api.get(f"{crm}/messages", headers=admin).json()
     assert thread["supply"]["due_at"] is None
     assert [(message["kind"], message["body"], message["files"]) for message in thread["messages"]] == [
-        ("handoff", "", []), ("answer", "Result", []),
+        ("handoff", "", []), ("answer", "Ответ снабжения получен.", []),
     ]

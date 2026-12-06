@@ -2612,6 +2612,9 @@ def create_commercial_offer_from_draft(
     operation_key = payload.get("operationKey")
     request_link = None
     request_id = payload.get("requestId")
+    supply_answer_id = payload.get("supplyAnswerId")
+    if supply_answer_id is not None and (request_id is None or type(supply_answer_id) is not int or supply_answer_id <= 0):
+        raise HTTPException(status_code=422, detail="Некорректный ответ снабжения.")
     if request_id is not None:
         if type(request_id) is not int or request_id <= 0:
             raise HTTPException(status_code=422, detail="Некорректная заявка.")
@@ -2620,7 +2623,7 @@ def create_commercial_offer_from_draft(
         context = _selected_context.get()
         if context is None:
             raise HTTPException(status_code=404, detail="Заявка не найдена.")
-        request_link = RequestOfferLink(RequestBoard(context), request_id, client_source, client_id)
+        request_link = RequestOfferLink(RequestBoard(context), request_id, client_source, client_id, supply_answer_id)
     try:
         bundle = _company_service().create_commercial_offer_from_draft(
             client_source=client_source,

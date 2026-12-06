@@ -84,7 +84,7 @@ for (const company of companies) {
     await create.click();
     await expect(page).toHaveURL(/\/commercial-offers\/new\?(.*&)?request=\d+/);
     await expect(page.getByText(company.client).first()).toBeVisible();
-    await expect(page.getByText(/Закупка \(снабжение\):.*12.?500/)).toBeVisible();
+    await expect(page.getByText(/Закупка \(снабжение\):.*12.?500/)).toHaveCount(0);
     const price = page.getByLabel('Цена с НДС, строка 1');
     await expect(price).toHaveValue('');
     const save = page.getByRole('button', { name: 'Сохранить КП', exact: true });

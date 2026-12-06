@@ -70,6 +70,7 @@ export type RequestOffers = {
   offers: RequestOffer[];
   can_create: boolean;
   create_blocker: OfferCreateBlocker | null;
+  supply_excel?: boolean;
 };
 
 export type OfferCreateBlocker = 'no_client' | 'archived' | 'read_only' | 'no_client_access' | 'client_archived';

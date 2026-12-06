@@ -22,9 +22,6 @@ export type OfferRequestLine = {
   price_source: 'warehouse' | 'catalog' | 'none' | null;
   needs_supply: boolean;
   note: string;
-  supply_purchase_price_vat: number | null;
-  supply_delivery_time: string;
-  supply_note: string;
 };
 
 export type OfferRequest = {
@@ -39,11 +36,19 @@ export type OfferRequest = {
 
 type AnswerMessage = { id: number; kind: string; body: string; created_at: string };
 
+export type ExcelOfferLine = Omit<EditableOfferLine, 'note'> & { requestedQty: string; requestLineId: number | null };
+export type ExcelOffer =
+  | { status: 'ready'; answerId: number; lines: ExcelOfferLine[] }
+  | { status: 'clarify'; answerId: number; issues: string[] }
+  | { status: 'retry'; issues: string[] }
+  | { status: 'absent' };
+
 export type OfferRequestSource = {
   request: OfferRequest;
   lines: OfferRequestLine[];
   answer: AnswerMessage | null;
   answerFailed: boolean;
+  excel: ExcelOffer | null;
 };
 
 export type OfferRequestState =
@@ -51,17 +56,6 @@ export type OfferRequestState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'ready'; source: OfferRequestSource };
-
-const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
-
-/** Закупка от снабжения — только справка рядом с полем цены, в цену она не попадает. */
-export function purchaseHint(line: OfferRequestLine) {
-  const parts: string[] = [];
-  if (line.supply_purchase_price_vat !== null) parts.push(rubles.format(line.supply_purchase_price_vat));
-  if (line.supply_delivery_time.trim()) parts.push(`срок ${line.supply_delivery_time.trim()}`);
-  if (line.supply_note.trim()) parts.push(line.supply_note.trim());
-  return parts.length ? `Закупка (снабжение): ${parts.join(' · ')}` : '';
-}
 
 export function linesFromRequest(lines: OfferRequestLine[]): EditableOfferLine[] {
   return [...lines].sort((a, b) => a.position - b.position || a.id - b.id).map((line) => ({
@@ -76,7 +70,6 @@ export function linesFromRequest(lines: OfferRequestLine[]): EditableOfferLine[]
     warehouseName: line.warehouse_name,
     deliveryTime: '',
     note: '',
-    purchaseHint: purchaseHint(line),
   }));
 }
 
@@ -101,9 +94,9 @@ async function findLatestAnswer(requestId: number, signal: AbortSignal, company?
   return null;
 }
 
-export function useOfferRequest(requestId: number | null, companyId: string | null): OfferRequestState {
+export function useOfferRequest(requestId: number | null, companyId: string | null, fromExcel = false): OfferRequestState {
   const [state, setState] = useState<OfferRequestState & { key?: string }>({ status: 'idle' });
-  const key = requestId === null ? '' : `${companyId ?? ''}:${requestId}`;
+  const key = requestId === null ? '' : `${companyId ?? ''}:${requestId}:${fromExcel}`;
 
   useEffect(() => {
     if (requestId === null) return;
@@ -112,6 +105,16 @@ export function useOfferRequest(requestId: number | null, companyId: string | nu
     void (async () => {
       try {
         const detail = await requestsApi<{ request: OfferRequest }>(`/${requestId}`, 'GET', undefined, controller.signal, company);
+        if (fromExcel) {
+          const { request } = detail;
+          const excel = request.can_write && !request.archived_at && request.client_id
+            ? await requestsApi<ExcelOffer>(`/${requestId}/offer-excel`, 'GET', undefined, controller.signal, company)
+            : null;
+          if (!controller.signal.aborted) setState({ key, status: 'ready', source: {
+            request, lines: [], answer: null, answerFailed: false, excel,
+          } });
+          return;
+        }
         const { lines } = await requestsApi<{ lines: OfferRequestLine[] }>(`/${requestId}/lines`, 'GET', undefined, controller.signal, company);
         let answer: AnswerMessage | null = null;
         let answerFailed = false;
@@ -122,14 +125,14 @@ export function useOfferRequest(requestId: number | null, companyId: string | nu
           answerFailed = true;
         }
         if (controller.signal.aborted) return;
-        setState({ key, status: 'ready', source: { request: detail.request, lines, answer, answerFailed } });
+        setState({ key, status: 'ready', source: { request: detail.request, lines, answer, answerFailed, excel: null } });
       } catch (failure) {
         if (controller.signal.aborted) return;
         setState({ key, status: 'error', message: requestErrorMessage(failure) });
       }
     })();
     return () => controller.abort();
-  }, [requestId, companyId, key]);
+  }, [requestId, companyId, fromExcel, key]);
 
   if (requestId === null) return { status: 'idle' };
   return state.key === key ? state : { status: 'loading' };

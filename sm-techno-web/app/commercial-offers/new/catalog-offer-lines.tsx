@@ -13,8 +13,6 @@ export type EditableOfferLine = Omit<CommercialOfferDraftLine, "qty" | "priceVat
   priceVat: string;
   /** Строка без товара из каталога: название и артикул вводит менеджер. */
   manual?: boolean;
-  /** Справка о закупке от снабжения. Только подпись, в цену не попадает. */
-  purchaseHint?: string;
 };
 
 type Props = {
@@ -132,7 +130,6 @@ export function CatalogOfferLines({ companyId, lines, onChange }: Props) {
                   maxLength={120} onChange={(event) => edit(line.lineId, "article", event.target.value)} />
               </label>
             </> : null}
-            {line.purchaseHint ? <p className="rounded-lg bg-[var(--page-bg)] px-2 py-1 text-xs text-[var(--text-secondary)] sm:col-span-2">{line.purchaseHint}</p> : null}
             <label className={fieldLabel}>Количество
               <input aria-label={`Количество, строка ${index + 1}`} className={control} type="number" step="any"
                 value={line.qty} onChange={(event) => edit(line.lineId, "qty", event.target.value)} required />
