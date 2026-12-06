@@ -19,6 +19,9 @@ from stock_sync_web.request_board import RequestBoard
 
 ACTION_BUCKETS = ("answer_no_offer", "offer_not_sent", "contact_due", "accepted_no_invoice")
 BUCKET_LIMIT = 200
+# Свежесть записей: ответы снабжения, черновики и отправки старше этого срока остаются только в журнале.
+# Активный перезвон и согласие видны при любой давности.
+QUEUE_HORIZON_DAYS = 30
 _STAGE_BUCKET = {"draft": "offer_not_sent", "sent": "contact_due", "accepted": "accepted_no_invoice"}
 _PRIMARY = {
     "answer_no_offer": "create_offer", "offer_not_sent": "mark_sent", "accepted_no_invoice": "check_invoice",
@@ -27,7 +30,14 @@ _CLIENT_SOURCES = {"local", "onec", "manual"}
 
 
 def _instant(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if moment.tzinfo is None:  # время в базе — наивная UTC-строка
+        return moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _fresh(value: str | None, cutoff: datetime) -> bool:
+    return bool(value) and _instant(value) >= cutoff
 
 
 def _since(value: str | None) -> str:
@@ -50,7 +60,7 @@ class ActionQueue:
 
     # --- записи -----------------------------------------------------------------------------------
 
-    def _request_items(self, conn) -> list[dict[str, Any]]:
+    def _request_items(self, conn, cutoff: datetime) -> list[dict[str, Any]]:
         conditions = ["r.archived_at IS NULL", "s.answered_at IS NOT NULL",
                       "NOT EXISTS (SELECT 1 FROM request_offers o WHERE o.request_id = r.id)"]
         params: list[Any] = []
@@ -69,6 +79,7 @@ class ActionQueue:
                 WHERE {' AND '.join(conditions)}""",
             params,
         ).fetchall()
+        rows = [row for row in rows if _fresh(row["first_answer_at"] or row["answered_at"], cutoff)]
         return [
             {
                 "key": f"request:{row['id']}",
@@ -92,7 +103,7 @@ class ActionQueue:
             for row in rows
         ]
 
-    def _offer_items(self, conn, now: datetime, day_end: datetime) -> list[dict[str, Any]]:
+    def _offer_items(self, conn, now: datetime, day_end: datetime, cutoff: datetime) -> list[dict[str, Any]]:
         rows = self.service.list_commercial_offers_for_user(
             user_id=self.actor_id, is_admin=can_view_admin_data(self.actor),
         )
@@ -109,6 +120,10 @@ class ActionQueue:
                 continue
             callback = state["callback"]
             first_sent_at = row.get("first_sent_at") or row.get("sent_at") or None
+            if bucket == "offer_not_sent" and not _fresh(row.get("created_at"), cutoff):
+                continue
+            if bucket == "contact_due" and callback is None and not _fresh(first_sent_at, cutoff):
+                continue
             due_at = callback["dueAt"] if callback else None
             overdue = bool(due_at) and _instant(due_at) < now
             if bucket == "contact_due":
@@ -180,8 +195,9 @@ class ActionQueue:
         local_today = now.astimezone(zone).date()
         day_end = datetime.combine(local_today + timedelta(days=1), time.min, zone).astimezone(timezone.utc) \
             - timedelta(microseconds=1)
+        cutoff = now - timedelta(days=QUEUE_HORIZON_DAYS)
         with self.db.connect() as conn:
-            items = self._request_items(conn) + self._offer_items(conn, now, day_end)
+            items = self._request_items(conn, cutoff) + self._offer_items(conn, now, day_end, cutoff)
         responsibles = sorted(
             {item["responsible"]["user_id"]: item["responsible"]["name"]
              for item in items if item["responsible"]["user_id"] is not None}.items(),

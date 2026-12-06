@@ -168,6 +168,9 @@ def test_contact_due_today_ends_at_moscow_midnight(auth_api, monkeypatch, legacy
     offers = {name: _plain_offer(ctx) for name in ("overdue", "no_date", "today", "after_midnight")}
     for offer in offers.values():
         _mark_sent(ctx, offer["id"])
+    with ctx.db.transaction() as conn:
+        # Первая отправка «в тот же день», что и условное «сейчас» теста: иначе она вне горизонта 30 дней.
+        conn.execute("UPDATE commercial_offers SET first_sent_at = '2030-01-14T09:00:00', sent_at = '2030-01-14T09:00:00'")
     due = {
         "overdue": "2030-01-15T08:00:00Z",
         "today": "2030-01-15T20:59:00Z",          # 23:59 МСК
@@ -189,3 +192,64 @@ def test_contact_due_today_ends_at_moscow_midnight(auth_api, monkeypatch, legacy
     assert {item["key"] for item in stuck["items"]} == {
         f"offer:{offers['overdue']['id']}", f"offer:{offers['no_date']['id']}",
     }
+
+
+def _naive(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+@COMPANIES
+def test_queue_horizon_is_thirty_days_except_callback_and_acceptance(auth_api, monkeypatch, legacy):
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    inside, outside = timedelta(days=30) - timedelta(minutes=1), timedelta(days=30) + timedelta(minutes=1)
+
+    old_request, edge_request, new_request = (_answered_request(ctx, f"horizon-answer-{n}") for n in "abc")
+    names = ("draft_old", "draft_edge", "draft_new", "sent_old", "sent_edge_out", "sent_edge_in", "sent_new",
+             "sent_old_callback", "accepted_old")
+    offers = {name: _plain_offer(ctx) for name in names}
+    for name, offer in offers.items():
+        if name.startswith(("sent", "accepted")):
+            _mark_sent(ctx, offer["id"])
+    assert _schedule(ctx, offers["sent_old_callback"]["id"], _iso(timedelta(days=2)), key="horizon-callback-1").status_code == 200
+    _accept(ctx, offers["accepted_old"]["id"])
+
+    age = {"draft_old": outside * 2, "draft_edge": inside, "draft_new": timedelta(days=1), "sent_old": outside * 2,
+           "sent_edge_out": outside, "sent_edge_in": inside, "sent_new": timedelta(days=1),
+           "sent_old_callback": outside * 3, "accepted_old": outside * 3}
+    with ctx.db.transaction() as conn:
+        for name, delta in age.items():
+            stamp = _naive(now - delta)
+            if name.startswith("draft"):
+                conn.execute("UPDATE commercial_offers SET created_at = ? WHERE id = ?", (stamp, offers[name]["id"]))
+            else:
+                conn.execute("UPDATE commercial_offers SET first_sent_at = ?, sent_at = ? WHERE id = ?",
+                             (stamp, stamp, offers[name]["id"]))
+        conn.execute("UPDATE commercial_offers SET created_at = ? WHERE id = ?",
+                     (_naive(now - outside * 3), offers["accepted_old"]["id"]))
+        for request, delta in ((old_request, outside), (edge_request, outside), (new_request, timedelta(days=1))):
+            stamp = _naive(now - delta)
+            conn.execute("UPDATE request_messages SET created_at = ? WHERE request_id = ? AND kind = 'answer'",
+                         (stamp, request["id"]))
+            conn.execute("UPDATE request_supply SET answered_at = ? WHERE request_id = ?", (stamp, request["id"]))
+        # Граница: ответ ровно внутри горизонта виден, на минуту старше — нет.
+        stamp = _naive(now - inside)
+        conn.execute("UPDATE request_messages SET created_at = ? WHERE request_id = ? AND kind = 'answer'",
+                     (stamp, edge_request["id"]))
+        conn.execute("UPDATE request_supply SET answered_at = ? WHERE request_id = ?", (stamp, edge_request["id"]))
+
+    context = ctx.registry.resolve(ctx.owner, ctx.company)
+    queue = ActionQueue(context).build(now=now)
+    keys = {item["key"] for item in queue["items"]}
+    assert keys == {
+        f"request:{edge_request['id']}", f"request:{new_request['id']}",
+        f"offer:{offers['draft_edge']['id']}", f"offer:{offers['draft_new']['id']}",
+        f"offer:{offers['sent_edge_in']['id']}", f"offer:{offers['sent_new']['id']}",
+        f"offer:{offers['sent_old_callback']['id']}", f"offer:{offers['accepted_old']['id']}",
+    }
+    assert queue["counts"] == {"answer_no_offer": 2, "offer_not_sent": 2, "contact_due": 3, "accepted_no_invoice": 1,
+                               "contact_due_urgent": 2}
+    # Застрявшие: оба ответа, оба черновика и две отправки без срока; перезвон через 2 дня — не застрял.
+    assert queue["stuck_count"] == 6
+    assert queue["items"] and {item["key"] for item in ActionQueue(context).build(only_stuck=True, now=now)["items"]} \
+        == keys - {f"offer:{offers['sent_old_callback']['id']}", f"offer:{offers['accepted_old']['id']}"}
