@@ -2407,9 +2407,9 @@ function MobileStockDetailSheet({
           </div>
         ) : null}
         {onPick && (
-          <p role="status" className="mt-1 text-[13px] font-semibold text-[var(--text-secondary)]">
+          <output className="mt-1 block text-[13px] font-semibold text-[var(--text-secondary)]">
             Выбрано: {picks.length}
-          </p>
+          </output>
         )}
         <div className="mt-3 divide-y divide-[var(--border-color)] rounded-[16px] border border-[var(--border-color)]">
           {item.warehouses.length > 0 ? (
