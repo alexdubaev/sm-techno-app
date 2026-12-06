@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
+import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
 import { CrmFab } from '@/components/crm/crm-fab';
 import type { RequestRecord } from '@/components/requests/request-board';
 import { dueView, managerStatus, sortByUrgency, urgencyRank } from '@/components/requests/request-status';
@@ -111,6 +112,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
   }
 
   return <div className={`crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full min-w-0 max-w-xl flex-col gap-3 ${canCreate ? 'pb-20' : ''}`}>
+    <ActionQueuePanel companyId={companyId} />
     <section className="crm-panel min-w-0 flex-1 p-3" aria-labelledby="crm-attention-title" aria-busy={refreshing}>
       <div className="flex items-center justify-between gap-2">
         <h1 id="crm-attention-title" className="min-w-0 px-1 text-[1.38rem] font-extrabold leading-tight">Требуют внимания</h1>

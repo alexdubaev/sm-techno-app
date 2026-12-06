@@ -1,0 +1,128 @@
+'use client';
+
+import { Download } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+
+import { useAuth } from '@/components/auth-provider';
+import {
+  CallbackSheet, CloseOfferSheet, CompleteCallbackSheet, MarkSentSheet,
+} from '@/components/crm/action-queue/offer-action-sheets';
+import { BUCKET_LABELS, formatMoscowDateTime, sinceLabel } from '@/components/offers/offer-status';
+import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
+import type { DueView } from '@/components/requests/request-status';
+import { DueBadge } from '@/components/requests/request-status-chip';
+import { downloadCommercialOfferFile } from '@/lib/api';
+import { withCompanyNavigation } from '@/lib/company-context';
+import type { ActionItem } from '@/lib/types';
+
+type SheetName = 'mark' | 'callback' | 'complete' | 'close';
+
+const primary = `${requestUi.primary} w-full sm:w-auto`;
+const secondary = `${requestUi.button} w-full sm:w-auto`;
+
+export function recordHref(item: ActionItem, companyId: string) {
+  const path = item.offer ? `/commercial-offers/${item.offer.id}` : `/requests?request=${item.request?.id}&from=crm`;
+  return withCompanyNavigation(path, companyId);
+}
+
+function dueView(item: ActionItem): DueView {
+  if (item.bucket !== 'contact_due') return null;
+  if (!item.due_at) return { tone: 'soon', label: 'Дата не назначена', title: 'Перезвон по КП не назначен' };
+  const when = formatMoscowDateTime(item.due_at);
+  return {
+    tone: item.overdue ? 'overdue' : item.urgent ? 'soon' : 'normal',
+    label: item.overdue ? `Просрочено · ${when}` : `Перезвон ${when}`,
+    title: `Перезвон ${when} (МСК)`,
+  };
+}
+
+/** Карточка очереди: что делать, по какой записи, кто отвечает и к какому сроку, плюс одно основное действие. */
+export function ActionCard({ item, companyId, assignees, onDone }: {
+  item: ActionItem;
+  companyId: string;
+  /** Исполнители перезвона на выбор; предлагаются только администратору. */
+  assignees?: { id: number; name: string }[];
+  onDone: () => void;
+}) {
+  const { company } = useAuth();
+  const [sheet, setSheet] = useState<SheetName | null>(null);
+  const [error, setError] = useState('');
+  const { offer, request, callback } = item;
+  const canAct = item.can_write;
+  const chooseAssignee = company?.role === 'admin' ? assignees : undefined;
+  const numbers = [request ? `Заявка ${request.number}` : '', offer ? `КП ${offer.number}` : ''].filter(Boolean).join(' · ');
+  const since = sinceLabel(item.bucket, item.since);
+  const close = () => setSheet(null);
+  const done = () => { setError(''); onDone(); };
+
+  async function download() {
+    if (!offer) return;
+    setError('');
+    try {
+      await downloadCommercialOfferFile(offer.id, 'output');
+    } catch (failure) {
+      setError(requestErrorMessage(failure));
+    }
+  }
+
+  function action() {
+    switch (item.primary_action) {
+      case 'create_offer':
+        return request
+          ? <Link className={primary} href={withCompanyNavigation(`/commercial-offers/new?request=${request.id}`, companyId)}>Создать КП</Link>
+          : null;
+      case 'mark_sent':
+        return <>
+          <button type="button" className={primary} onClick={() => setSheet('mark')}>Отметить отправку</button>
+          <button type="button" className={secondary} onClick={() => void download()}>
+            <Download className="size-4" aria-hidden="true" />Скачать Excel
+          </button>
+        </>;
+      case 'schedule_callback':
+        return <button type="button" className={primary} onClick={() => setSheet('callback')}>Назначить перезвон</button>;
+      case 'callback':
+        // Срок сегодня или прошёл: «Перезвон» с результатом. Срок позже: только перенос.
+        return item.urgent && callback
+          ? <button type="button" className={primary} onClick={() => setSheet('complete')}>Перезвон</button>
+          : <button type="button" className={primary} onClick={() => setSheet('callback')}>Перенести перезвон</button>;
+      case 'check_invoice':
+        return offer
+          ? <Link className={primary} href={withCompanyNavigation(`/commercial-offers/${offer.id}?check=1`, companyId)}>Проверить перед счётом</Link>
+          : null;
+    }
+  }
+
+  const canClose = canAct && offer && (item.bucket === 'offer_not_sent' || item.bucket === 'contact_due');
+
+  return <article className="crm-panel crm-card grid min-w-0 gap-2 p-3" aria-label={`${BUCKET_LABELS[item.bucket]}: ${numbers}`}
+    data-bucket={item.bucket} data-overdue={item.overdue || undefined}>
+    <Link href={recordHref(item, companyId)} className="grid min-w-0 gap-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className="crm-badge crm-badge--neutral inline-flex min-h-6 items-center rounded-full px-2 py-0.5 text-xs font-semibold">
+          {BUCKET_LABELS[item.bucket]}
+        </span>
+        <DueBadge view={dueView(item)} />
+      </span>
+      <strong className="min-w-0 break-words text-sm">{numbers}</strong>
+      <span className="min-w-0 break-words text-sm">{item.client.name || 'Клиент не указан'}</span>
+      <span className="min-w-0 break-words text-xs text-[var(--text-secondary)]">
+        Отвечает: {item.responsible.name || 'не назначен'}{since ? ` · ${since}` : ''}
+      </span>
+    </Link>
+    {error && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text)]">{error}</p>}
+    {canAct && <div className="flex flex-wrap gap-2">
+      {action()}
+      {canClose && <button type="button" className={secondary} onClick={() => setSheet('close')}>Закрыть КП</button>}
+    </div>}
+    {offer && sheet === 'mark' && <MarkSentSheet open onClose={close} offerId={offer.id} offerNumber={offer.number}
+      companyId={companyId} onDone={done} />}
+    {offer && sheet === 'callback' && <CallbackSheet open onClose={close} offerId={offer.id} offerNumber={offer.number}
+      companyId={companyId} current={callback} assignees={chooseAssignee} onDone={done} />}
+    {offer && callback && sheet === 'complete' && <CompleteCallbackSheet open onClose={close} offerId={offer.id}
+      offerNumber={offer.number} companyId={companyId} callback={callback} onDone={done}
+      onReschedule={() => setSheet('callback')} />}
+    {offer && sheet === 'close' && <CloseOfferSheet open onClose={close} offerId={offer.id} offerNumber={offer.number}
+      companyId={companyId} onDone={done} />}
+  </article>;
+}

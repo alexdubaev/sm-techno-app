@@ -392,6 +392,60 @@ export type CommercialOffer = {
   /** Заявка, из которой создано КП; у старых КП и КП из Excel — null. */
   requestId: number | null;
   requestNumber: string | null;
+  /** Поля действий по КП (сервер: offer_actions). Нет у ответов старого сервера. */
+  stage?: OfferStage;
+  firstSentAt?: string | null;
+  closure?: OfferClosure | null;
+  callback?: OfferCallback | null;
+  acceptedAt?: string | null;
+  canWrite?: boolean;
+};
+
+export type OfferStage = "draft" | "sent" | "accepted" | "closed";
+export type CloseReason = "price" | "deadline" | "no_part" | "no_answer" | "not_fit";
+export type ActionBucket = "answer_no_offer" | "offer_not_sent" | "contact_due" | "accepted_no_invoice";
+
+/** Активный или завершённый перезвон по КП. dueAt — UTC с Z, updatedAt — наивная UTC-строка. */
+export type OfferCallback = {
+  id: number;
+  offerId: number | null;
+  dueAt: string;
+  assigneeId: number;
+  assigneeName: string;
+  status: "active" | "completed" | "cancelled";
+  result: string;
+  updatedAt: string;
+  history: { oldDueAt: string; newDueAt: string; createdAt: string }[];
+};
+
+export type OfferClosure = { reason: CloseReason; note: string; closedAt: string; closedByName: string };
+
+/** Карточка очереди «Требует действия». Ответ /api/crm/action-queue — snake_case. */
+export type ActionItem = {
+  key: string;
+  bucket: ActionBucket;
+  request: { id: number; number: string } | null;
+  offer: {
+    id: number; number: string; total_amount: number; stage: "draft" | "sent" | "accepted"; first_sent_at: string | null;
+  } | null;
+  client: { id: number | null; name: string; source: "local" | "onec" | "manual" };
+  responsible: { user_id: number | null; name: string };
+  due_at: string | null;
+  overdue: boolean;
+  urgent: boolean;
+  since: string;
+  callback: OfferCallback | null;
+  primary_action: "create_offer" | "mark_sent" | "schedule_callback" | "callback" | "check_invoice";
+  can_write: boolean;
+};
+
+export type ActionQueue = {
+  items: ActionItem[];
+  counts: Record<ActionBucket, number> & { contact_due_urgent: number };
+  stuck_count: number;
+  responsibles: { user_id: number; name: string }[];
+  can_filter_responsible: boolean;
+  generated_at: string;
 };
 
 export type GeneratedDocument = {

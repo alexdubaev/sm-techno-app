@@ -31,7 +31,7 @@ describe('блок КП в карточке заявки', () => {
     const link = await screen.findByRole('link', { name: 'КП-20261205-101500' });
     expect(link).toHaveAttribute('href', '/commercial-offers/41');
     const first = link.closest('li') as HTMLElement;
-    expect(within(first).getByText('Создано')).toBeInTheDocument();
+    expect(within(first).getByText('Черновик')).toBeInTheDocument();
     expect(first.textContent).toMatch(/12\s?450,50\s?₽/);
     expect(first.textContent).toContain('Алексей Менеджеров');
     const second = screen.getByText('КП-2').closest('li') as HTMLElement;

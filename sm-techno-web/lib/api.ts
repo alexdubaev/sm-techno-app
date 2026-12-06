@@ -1,7 +1,11 @@
 import type {
   AppMeta,
   AppUser,
+  ActionBucket,
+  ActionQueue,
+  CloseReason,
   CommercialOffer,
+  OfferCallback,
   CommercialOfferDetails,
   CommercialOfferDraftLine,
   Contract,
@@ -1478,20 +1482,86 @@ export async function createCommercialOfferFromExcel(payload: {
   return result;
 }
 
+function offerActionHeaders(companyId?: string): Record<string, string> {
+  return { "Content-Type": "application/json", ...(companyId ? { "X-Company-Id": companyId } : {}) };
+}
+
 export async function markCommercialOfferSent(
   offerId: number,
   payload: { sentTo: string; notes: string },
+  companyId?: string,
 ): Promise<CommercialOfferDetails> {
   return requestJsonWithInit<CommercialOfferDetails>(
     `/api/commercial-offers/${offerId}/mark-sent`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: offerActionHeaders(companyId),
       body: JSON.stringify(payload),
     },
     "Не удалось отметить КП отправленным.",
+  );
+}
+
+/** Назначить или перенести перезвон по КП. dueAt — ISO с зоной; operationKey стабилен, пока шторка открыта. */
+export async function scheduleOfferCallback(
+  offerId: number,
+  payload: { dueAt: string; assigneeId?: number | null; operationKey: string },
+  companyId?: string,
+): Promise<{ callback: OfferCallback }> {
+  return requestJsonWithInit<{ callback: OfferCallback }>(
+    `/api/commercial-offers/${offerId}/callback`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось назначить перезвон.",
+  );
+}
+
+export async function completeOfferCallback(
+  offerId: number,
+  payload: { result: string; expectedUpdatedAt: string },
+  companyId?: string,
+): Promise<{ callback: OfferCallback }> {
+  return requestJsonWithInit<{ callback: OfferCallback }>(
+    `/api/commercial-offers/${offerId}/callback/complete`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось завершить перезвон.",
+  );
+}
+
+export async function closeCommercialOffer(
+  offerId: number,
+  payload: { reason: CloseReason; note?: string },
+  companyId?: string,
+): Promise<CommercialOfferDetails> {
+  return requestJsonWithInit<CommercialOfferDetails>(
+    `/api/commercial-offers/${offerId}/close`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось закрыть КП.",
+  );
+}
+
+export async function reopenCommercialOffer(offerId: number, companyId?: string): Promise<CommercialOfferDetails> {
+  return requestJsonWithInit<CommercialOfferDetails>(
+    `/api/commercial-offers/${offerId}/reopen`,
+    { method: "POST", headers: offerActionHeaders(companyId) },
+    "Не удалось вернуть КП в работу.",
+  );
+}
+
+/** Очередь «Требует действия». Фильтры уходят параметрами запроса; компания — заголовком. */
+export async function fetchActionQueue(
+  companyId: string,
+  filters: { bucket?: ActionBucket | null; responsibleId?: number | null; onlyStuck?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<ActionQueue> {
+  const query = new URLSearchParams();
+  if (filters.bucket) query.set("bucket", filters.bucket);
+  if (filters.responsibleId) query.set("responsible_id", String(filters.responsibleId));
+  if (filters.onlyStuck) query.set("only_stuck", "1");
+  const suffix = query.size ? `?${query}` : "";
+  return requestJsonWithInit<ActionQueue>(
+    `/api/crm/action-queue${suffix}`,
+    { headers: { "X-Company-Id": companyId }, signal },
+    "Не удалось загрузить очередь действий.",
   );
 }
 

@@ -108,6 +108,7 @@ async function workspaceHarness(t, { localGate, cached = false } = {}) {
         // Presentational children are outside the lifecycle under test. The desktop cards render normally.
         if (name === "@/components/crm/mobile/mobile-crm-workspace") return { MobileCrmWorkspace: () => null };
         if (name === "@/components/crm/client-deals-panel") return { ClientDealsPanel: () => null };
+        if (name === "@/components/crm/action-queue/action-queue-panel") return { ActionQueuePanel: () => null };
         if (name === "@/components/crm/use-crm-client-detail") return {};
         if (name === "@/components/ui/alert-dialog") return new Proxy({}, { get: () => () => null });
         if (name === "@/lib/storage") return { loadAuthTokenFromStorage: () => null };

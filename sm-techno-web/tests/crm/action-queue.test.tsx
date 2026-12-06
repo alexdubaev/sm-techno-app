@@ -1,0 +1,286 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ActionQueuePage } from '@/components/crm/action-queue/action-queue-page';
+import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
+import { DuePicker, noDue } from '@/components/supply/request-chat';
+import {
+  closeCommercialOffer, completeOfferCallback, fetchActionQueue, markCommercialOfferSent, scheduleOfferCallback,
+} from '@/lib/api';
+import type { ActionItem, ActionQueue } from '@/lib/types';
+
+const LEGACY = '00000000000000000000000000000001';
+const SIRNICE = '00000000000000000000000000000002';
+const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }));
+const auth = vi.hoisted(() => ({ companyId: '', role: 'manager' }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/crm/actions',
+  useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(nav.search),
+}));
+vi.mock('@/components/auth-provider', () => ({
+  useAuth: () => ({ companyId: auth.companyId, company: { role: auth.role }, user: { id: 5 }, isObserver: auth.role === 'observer' }),
+}));
+vi.mock('@/components/requests/mobile-request-header', () => ({ useMobileRequestViewport: () => true }));
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<typeof import('@/lib/api')>()),
+  fetchActionQueue: vi.fn(),
+  markCommercialOfferSent: vi.fn(),
+  scheduleOfferCallback: vi.fn(),
+  completeOfferCallback: vi.fn(),
+  closeCommercialOffer: vi.fn(),
+}));
+
+const NOW = new Date('2026-12-06T09:00:00Z');
+const callback = (over: Record<string, unknown> = {}) => ({
+  id: 9, offerId: 34, dueAt: '2026-12-06T07:00:00Z', assigneeId: 5, assigneeName: 'Менеджер', status: 'active' as const,
+  result: '', updatedAt: '2026-12-05T10:00:00', history: [], ...over,
+});
+const item = (over: Partial<ActionItem> = {}): ActionItem => ({
+  key: 'offer:34', bucket: 'offer_not_sent',
+  request: { id: 12, number: 'SRN-0012' },
+  offer: { id: 34, number: 'КП-20261205-101500', total_amount: 1000, stage: 'draft', first_sent_at: null },
+  client: { id: 7, name: 'ООО Ромашка', source: 'local' },
+  responsible: { user_id: 5, name: 'Менеджер' },
+  due_at: null, overdue: false, urgent: true, since: '2026-12-06T07:00:00', callback: null,
+  primary_action: 'mark_sent', can_write: true, ...over,
+});
+const queue = (items: ActionItem[], over: Partial<ActionQueue> = {}): ActionQueue => ({
+  items,
+  counts: { answer_no_offer: 0, offer_not_sent: 0, contact_due: 0, accepted_no_invoice: 0, contact_due_urgent: 0 },
+  stuck_count: 0, responsibles: [], can_filter_responsible: false, generated_at: '2026-12-06T09:00:00', ...over,
+});
+const counted = (items: ActionItem[], over: Partial<ActionQueue> = {}) => {
+  const counts = { answer_no_offer: 0, offer_not_sent: 0, contact_due: 0, accepted_no_invoice: 0, contact_due_urgent: 0 };
+  for (const entry of items) counts[entry.bucket] += 1;
+  counts.contact_due_urgent = items.filter((entry) => entry.bucket === 'contact_due' && entry.urgent).length;
+  return queue(items, { counts, ...over });
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  nav.search = '';
+  nav.replace.mockReset();
+  auth.companyId = SIRNICE;
+  auth.role = 'manager';
+  vi.mocked(fetchActionQueue).mockResolvedValue(counted([]));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.mocked(fetchActionQueue).mockReset();
+  vi.mocked(markCommercialOfferSent).mockReset();
+  vi.mocked(scheduleOfferCallback).mockReset();
+  vi.mocked(completeOfferCallback).mockReset();
+  vi.mocked(closeCommercialOffer).mockReset();
+});
+
+describe('блок «Требует действия» на главной CRM', () => {
+  it('показывает 4 счётчика-ссылки, срочные у «пора связаться» и до 5 карточек', async () => {
+    const many = Array.from({ length: 7 }, (_, index) => item({ key: `offer:${index}`, offer: { ...item().offer!, id: index, number: `КП-${index}` } }));
+    const contact = item({ key: 'offer:90', bucket: 'contact_due', primary_action: 'schedule_callback', urgent: true,
+      offer: { ...item().offer!, id: 90, number: 'КП-90', stage: 'sent' } });
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([...many, contact]));
+    render(<ActionQueuePanel companyId={SIRNICE} />);
+    const region = within(await screen.findByRole('region', { name: 'Требует действия' }));
+    expect(await region.findAllByRole('article')).toHaveLength(5);
+    const groups = within(region.getByRole('list', { name: 'Группы действий' })).getAllByRole('link');
+    expect(groups.map((link) => link.getAttribute('href'))).toEqual([
+      `/crm/actions?bucket=answer_no_offer&companyId=${SIRNICE}`, `/crm/actions?bucket=offer_not_sent&companyId=${SIRNICE}`,
+      `/crm/actions?bucket=contact_due&companyId=${SIRNICE}`, `/crm/actions?bucket=accepted_no_invoice&companyId=${SIRNICE}`,
+    ]);
+    expect(groups[2]).toHaveTextContent('срочных: 1');
+    expect(groups[1]).toHaveTextContent('7');
+    expect(region.getByRole('link', { name: 'Все действия' })).toHaveAttribute('href', `/crm/actions?companyId=${SIRNICE}`);
+  });
+
+  it('при пустой очереди говорит, что делать нечего', async () => {
+    render(<ActionQueuePanel companyId={LEGACY} />);
+    expect(await screen.findByText(/Действий нет — все КП и ответы снабжения обработаны/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Все действия' })).toHaveAttribute('href', '/crm/actions');
+  });
+
+  it('при ошибке показывает «Повторить» и перезагружает', async () => {
+    vi.mocked(fetchActionQueue).mockRejectedValueOnce(new Error('Сервер недоступен'));
+    render(<ActionQueuePanel companyId={LEGACY} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Сервер недоступен');
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => expect(fetchActionQueue).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+});
+
+describe('страница /crm/actions', () => {
+  it('читает группу, ответственного и «застрявшее» из адреса', async () => {
+    nav.search = `bucket=contact_due&responsible=6&stuck=1&companyId=${SIRNICE}`;
+    auth.role = 'admin';
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([
+      item({ key: 'offer:1', bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, id: 1, number: 'КП-1', stage: 'sent' } }),
+      item({ key: 'offer:2' }),
+    ], { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }, { user_id: 6, name: 'Второй' }] }));
+    render(<ActionQueuePage />);
+    expect(await screen.findAllByRole('article')).toHaveLength(1);
+    expect(vi.mocked(fetchActionQueue).mock.calls[0][1]).toEqual({ bucket: undefined, responsibleId: 6, onlyStuck: true });
+    expect(screen.getByRole('button', { name: /Отправлено, пора связаться/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: 'Ответственный' })).toHaveValue('6');
+  });
+
+  it('пишет фильтры в адрес, сохраняя компанию', async () => {
+    nav.search = `companyId=${SIRNICE}`;
+    auth.role = 'admin';
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([item()], { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }] }));
+    render(<ActionQueuePage />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(await screen.findByRole('button', { name: /КП готово, не отправлено/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&bucket=offer_not_sent`);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Ответственный' }), '5');
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&responsible=5`);
+    await user.click(screen.getByRole('button', { name: /Только просроченные и без шага/ }));
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&stuck=1`);
+  });
+
+  it('у менеджера нет фильтра по ответственному', async () => {
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([item()]));
+    render(<ActionQueuePage />);
+    await screen.findAllByRole('article');
+    expect(screen.queryByRole('combobox', { name: 'Ответственный' })).toBeNull();
+  });
+
+  it('у наблюдателя карточки без кнопок действий, но со ссылкой в запись', async () => {
+    auth.role = 'observer';
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([item({ can_write: false })], { can_filter_responsible: true }));
+    render(<ActionQueuePage />);
+    const card = within(await screen.findByRole('article'));
+    expect(card.queryByRole('button')).toBeNull();
+    expect(card.getByRole('link', { name: /КП-20261205-101500/ })).toHaveAttribute('href', `/commercial-offers/34?companyId=${SIRNICE}`);
+  });
+});
+
+describe('карточка очереди', () => {
+  async function open(entry: ActionItem, companyId = SIRNICE) {
+    auth.companyId = companyId;
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted([entry]));
+    render(<ActionQueuePage />);
+    return within(await screen.findByRole('article'));
+  }
+
+  it('показывает группу, номера, клиента, ответственного, давность и «Дата не назначена»', async () => {
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'schedule_callback', since: '2026-12-03T09:00:00',
+      offer: { ...item().offer!, stage: 'sent' } }));
+    expect(card.getAllByText('Отправлено, пора связаться').length).toBeGreaterThan(0);
+    expect(card.getByText('Заявка SRN-0012 · КП КП-20261205-101500')).toBeInTheDocument();
+    expect(card.getByText('ООО Ромашка')).toBeInTheDocument();
+    expect(card.getByText(/Отвечает: Менеджер · отправлено 3 дн назад/)).toBeInTheDocument();
+    expect(card.getByText('Дата не назначена')).toBeInTheDocument();
+  });
+
+  it('просроченный перезвон показан тоном «просрочено» по московскому времени', async () => {
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'callback', due_at: '2026-12-06T07:00:00Z', overdue: true,
+      callback: callback(), offer: { ...item().offer!, stage: 'sent' } }));
+    expect(card.getByText('Просрочено · 06.12 10:00').closest('[data-due]')).toHaveAttribute('data-due', 'overdue');
+    expect(card.getByRole('button', { name: 'Перезвон' })).toBeInTheDocument();
+  });
+
+  it('основное действие следует состоянию', async () => {
+    const card = await open(item({ bucket: 'answer_no_offer', offer: null, primary_action: 'create_offer', key: 'request:12' }), LEGACY);
+    expect(card.getByRole('link', { name: 'Создать КП' })).toHaveAttribute('href', '/commercial-offers/new?request=12');
+    expect(card.getByRole('link', { name: /Заявка SRN-0012/ })).toHaveAttribute('href', '/requests?request=12&from=crm');
+    expect(card.queryByRole('button', { name: 'Закрыть КП' })).toBeNull();
+  });
+
+  it('у SIRNICE ссылки в заявку, КП и проверку несут компанию', async () => {
+    const card = await open(item({ bucket: 'answer_no_offer', offer: null, primary_action: 'create_offer', key: 'request:12' }));
+    expect(card.getByRole('link', { name: 'Создать КП' })).toHaveAttribute('href', `/commercial-offers/new?request=12&companyId=${SIRNICE}`);
+    expect(card.getByRole('link', { name: /Заявка SRN-0012/ })).toHaveAttribute('href', `/requests?request=12&from=crm&companyId=${SIRNICE}`);
+  });
+
+  it('согласованное КП ведёт на проверку перед счётом', async () => {
+    const card = await open(item({ bucket: 'accepted_no_invoice', primary_action: 'check_invoice', offer: { ...item().offer!, stage: 'accepted' } }));
+    expect(card.getByRole('link', { name: 'Проверить перед счётом' })).toHaveAttribute('href', `/commercial-offers/34?check=1&companyId=${SIRNICE}`);
+  });
+
+  it('отметка отправки: двойное нажатие шлёт один запрос, затем очередь перезагружается', async () => {
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(markCommercialOfferSent).mockReturnValue(new Promise((resolve) => { finish = resolve; }) as never);
+    const card = await open(item());
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(card.getByRole('button', { name: 'Отметить отправку' }));
+    await user.type(screen.getByRole('textbox', { name: /Кому/ }), 'Иван');
+    const submit = screen.getByRole('button', { name: 'Отметить отправленным' });
+    await user.dblClick(submit);
+    expect(markCommercialOfferSent).toHaveBeenCalledTimes(1);
+    expect(markCommercialOfferSent).toHaveBeenCalledWith(34, { sentTo: 'Иван', notes: '' }, SIRNICE);
+    expect(screen.getByRole('button', { name: 'Сохраняем…' })).toBeDisabled();
+    finish({});
+    await waitFor(() => expect(fetchActionQueue).toHaveBeenCalledTimes(2));
+  });
+
+  it('перезвон: ключ операции стабилен при повторе после ошибки, время уходит как МСК→UTC', async () => {
+    vi.mocked(scheduleOfferCallback).mockRejectedValueOnce(new Error('Обрыв связи')).mockResolvedValueOnce({ callback: callback() });
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, stage: 'sent' } }));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(card.getByRole('button', { name: 'Назначить перезвон' }));
+    await user.click(screen.getByRole('button', { name: 'Завтра в 10:00' }));
+    await user.click(screen.getByRole('button', { name: 'Назначить перезвон' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Обрыв связи');
+    await user.click(screen.getByRole('button', { name: 'Назначить перезвон' }));
+    await waitFor(() => expect(scheduleOfferCallback).toHaveBeenCalledTimes(2));
+    const [first, second] = vi.mocked(scheduleOfferCallback).mock.calls;
+    expect(first[1].operationKey).toBe(second[1].operationKey);
+    expect(first[1].operationKey).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    expect(first[1].dueAt).toBe('2026-12-07T07:00:00.000Z');
+    expect(first[1]).not.toHaveProperty('assigneeId');
+  });
+
+  it('администратор выбирает исполнителя перезвона', async () => {
+    auth.role = 'admin';
+    vi.mocked(scheduleOfferCallback).mockResolvedValue({ callback: callback() });
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted(
+      [item({ bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, stage: 'sent' } })],
+      { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }, { user_id: 6, name: 'Второй' }] },
+    ));
+    render(<ActionQueuePage />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(await screen.findByRole('button', { name: 'Назначить перезвон' }));
+    await user.click(screen.getByRole('button', { name: 'Через 3 дня в 10:00' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Исполнитель' }), '6');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Назначить перезвон' }));
+    await waitFor(() => expect(scheduleOfferCallback).toHaveBeenCalled());
+    expect(vi.mocked(scheduleOfferCallback).mock.calls[0][1].assigneeId).toBe(6);
+  });
+
+  it('завершение перезвона требует результат и шлёт версию записи', async () => {
+    vi.mocked(completeOfferCallback).mockResolvedValue({ callback: callback({ status: 'completed' }) });
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'callback', due_at: '2026-12-06T07:00:00Z', overdue: true,
+      callback: callback(), offer: { ...item().offer!, stage: 'sent' } }));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(card.getByRole('button', { name: 'Перезвон' }));
+    expect(screen.getByRole('button', { name: 'Выполнено' })).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Результат звонка' }), 'Ждёт счёт');
+    await user.click(screen.getByRole('button', { name: 'Выполнено' }));
+    await waitFor(() => expect(completeOfferCallback).toHaveBeenCalledWith(34, { result: 'Ждёт счёт', expectedUpdatedAt: '2026-12-05T10:00:00' }, SIRNICE));
+  });
+
+  it('закрытие КП требует причину и шлёт её с комментарием', async () => {
+    vi.mocked(closeCommercialOffer).mockResolvedValue({} as never);
+    const card = await open(item());
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(card.getByRole('button', { name: 'Закрыть КП' }));
+    const submit = within(screen.getByRole('dialog')).getByRole('button', { name: 'Закрыть КП' });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Цена' }));
+    await user.type(screen.getByRole('textbox', { name: /Комментарий/ }), 'Дорого');
+    await user.click(submit);
+    await waitFor(() => expect(closeCommercialOffer).toHaveBeenCalledWith(34, { reason: 'price', note: 'Дорого' }, SIRNICE));
+  });
+});
+
+describe('срок при передаче в снабжение', () => {
+  it('по умолчанию выбрано «Без срока», срок не подставляется', () => {
+    render(<DuePicker optional legend="Срок ответа" value={noDue} onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Без срока' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/Ответить до/)).toBeNull();
+  });
+});

@@ -1,3 +1,5 @@
+import { offerStageView } from '@/components/offers/offer-status';
+
 // Типы и подписи позиций заявки и КП заявки (контракт B2/B4 из interfaces.md). Ответы /api/requests — snake_case.
 
 export type RequestLineSource = 'stock' | 'catalog' | 'price' | 'valuation' | 'manual';
@@ -90,6 +92,7 @@ export function priceSourceLabel(line: Pick<RequestLine, 'price_source' | 'sale_
   return 'Прайс';
 }
 
+/** Подпись стадии КП заявки: единый модуль подписей offer-status.ts. */
 export function offerStatusLabel(offer: Pick<RequestOffer, 'status' | 'sent_at'>) {
-  return offer.sent_at || offer.status === 'Отправлено' ? 'Отправлено' : 'Создано';
+  return offerStageView({ sentAt: offer.sent_at || (offer.status === 'Отправлено' ? offer.status : null) }).label;
 }
