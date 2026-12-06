@@ -26,7 +26,7 @@ function workbook(finalPrice: boolean) {
     'sys.stdout.buffer.write(output.getvalue())',
   ].join('\n');
   const result = spawnSync(process.env.SM_TECHNO_TEST_PYTHON || 'python', [
-    '-X', 'utf8', '-c', program, finalPrice ? 'Цена клиенту, руб. с НДС' : 'Цена',
+    '-X', 'utf8', '-c', program, finalPrice ? 'Цена клиенту за единицу, руб. с НДС' : 'Цена',
   ]);
   if (result.status !== 0) throw new Error(result.stderr?.toString() || String(result.error));
   return result.stdout;
@@ -90,7 +90,7 @@ for (const company of companies) {
     const draft = page.getByRole('link', { name: 'Черновик КП из Excel' });
     await draft.click();
     await expect(page.getByRole('heading', { name: 'Черновик КП из Excel' })).toBeVisible();
-    await expect(page.getByText(/Укажите столбец «Цена клиенту»/)).toBeVisible();
+    await expect(page.getByText(/Укажите столбец «Цена клиенту за единицу/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Сохранить КП' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Вернуть на уточнение в снабжение' }).click();
     await expect(page.getByRole('status')).toContainText('Уточнение отправлено');

@@ -6,6 +6,7 @@ import logging
 import math
 import mimetypes
 import os
+import re
 import sqlite3
 import tempfile
 from contextlib import asynccontextmanager
@@ -2613,8 +2614,11 @@ def create_commercial_offer_from_draft(
     request_link = None
     request_id = payload.get("requestId")
     supply_answer_id = payload.get("supplyAnswerId")
-    if supply_answer_id is not None and (request_id is None or type(supply_answer_id) is not int or supply_answer_id <= 0):
-        raise HTTPException(status_code=422, detail="Некорректный ответ снабжения.")
+    supply_snapshot_key = payload.get("supplySnapshotKey")
+    if supply_answer_id is not None or supply_snapshot_key is not None:
+        if (request_id is None or type(supply_answer_id) is not int or supply_answer_id <= 0
+                or not isinstance(supply_snapshot_key, str) or re.fullmatch(r"[0-9a-f]{64}", supply_snapshot_key) is None):
+            raise HTTPException(status_code=422, detail="Некорректные данные предпросмотра Excel.")
     if request_id is not None:
         if type(request_id) is not int or request_id <= 0:
             raise HTTPException(status_code=422, detail="Некорректная заявка.")
@@ -2623,7 +2627,9 @@ def create_commercial_offer_from_draft(
         context = _selected_context.get()
         if context is None:
             raise HTTPException(status_code=404, detail="Заявка не найдена.")
-        request_link = RequestOfferLink(RequestBoard(context), request_id, client_source, client_id, supply_answer_id)
+        request_link = RequestOfferLink(
+            RequestBoard(context), request_id, client_source, client_id, supply_answer_id, supply_snapshot_key,
+        )
     try:
         bundle = _company_service().create_commercial_offer_from_draft(
             client_source=client_source,

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import logging
 import re
 import sqlite3
@@ -100,6 +102,33 @@ def answer_workbooks(conn, answer_id):
         """SELECT id FROM request_attachments WHERE message_id = ? AND lower(filename) GLOB '*.xlsx' ORDER BY id""",
         (answer_id,),
     )]
+
+
+def offer_excel_sources(conn, request_id):
+    answer_id = latest_answer_id(conn, request_id)
+    files = answer_workbooks(conn, answer_id)
+    if len(files) != 1:
+        return answer_id, files, [], []
+    rows = conn.execute(
+        """SELECT id, position, item_id, article, name, brand, qty, warehouse_id, warehouse_name,
+                  source, needs_supply, sale_price_vat, supply_answer_message_id
+           FROM request_lines WHERE request_id = ? ORDER BY position, id""",
+        (request_id,),
+    ).fetchall()
+    handoff = conn.execute(
+        "SELECT id FROM request_messages WHERE request_id = ? AND kind = 'handoff' ORDER BY id LIMIT 1", (request_id,),
+    ).fetchone()
+    originals = answer_workbooks(conn, handoff["id"] if handoff else None)
+    if (len(originals) == 1 and len(rows) == 1 and rows[0]["source"] == "manual"
+            and rows[0]["supply_answer_message_id"] is not None and not rows[0]["article"]):
+        # A purchase quote at request level can create a placeholder without a product identity.
+        rows = []
+    return answer_id, files, [dict(row) for row in rows], ([] if rows else originals)
+
+
+def offer_excel_snapshot_key(company_id, request_id, sources):
+    encoded = json.dumps([company_id, request_id, sources], ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def request_was_sent(conn, row):
@@ -442,32 +471,29 @@ class RequestSupply(RequestBoard):
             if scope == "supply" and self.role != "admin" and state["assignee_user_id"] != self.actor_id:
                 raise HTTPException(403, "Проверка Excel доступна исполнителю заявки.")
             if state is None or (scope == "requests" and state["answered_at"] is None):
-                return None, [], []
-            answer_id = latest_answer_id(conn, request_id)
-            files = answer_workbooks(conn, answer_id)
-            lines = [dict(line) for line in conn.execute(
-                """SELECT id, position, item_id, article, name, brand, qty, warehouse_id, warehouse_name
-                   FROM request_lines WHERE request_id = ? ORDER BY position, id""",
-                (request_id,),
-            )] if len(files) == 1 else []
-            return answer_id, files, lines
+                return None, [], [], []
+            return offer_excel_sources(conn, request_id)
 
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
-            answer_id, files, lines = snapshot(conn)
+            sources = snapshot(conn)
+            answer_id, files, lines, originals = sources
             if not files:
                 return {"status": "absent"}
             if len(files) > 1:
                 return {"status": "clarify", "answerId": answer_id, "issues": ["Приложите к ответу один файл Excel с позициями."]}
             content = conn.execute("SELECT content FROM request_attachments WHERE id = ?", (files[0],)).fetchone()[0]
+            original = conn.execute("SELECT content FROM request_attachments WHERE id = ?", (originals[0],)).fetchone()[0] if len(originals) == 1 else None
 
-        preview = prepare_workbook(content, lines, infer=deepseek_layout(self.db))
+        preview = prepare_workbook(content, lines, source_content=original, infer=deepseek_layout(self.db))
         with self.db.transaction() as conn:
             conn.execute("BEGIN")
-            if snapshot(conn) != (answer_id, files, lines):
+            if snapshot(conn) != sources:
                 return {"status": "retry", "issues": ["Заявка или ответ изменились. Откройте черновик заново."]}
         if scope == "supply":
             preview.pop("lines", None)
+        elif preview["status"] == "ready":
+            preview["snapshotKey"] = offer_excel_snapshot_key(self.context.company_id, request_id, sources)
         return {**preview, "answerId": answer_id}
 
     def mark_read(self, request_id, scope, cursor):

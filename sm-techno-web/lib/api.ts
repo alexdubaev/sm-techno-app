@@ -365,6 +365,7 @@ export type CreateCommercialOfferPayload = {
   requestId?: number;
   operationKey?: string;
   supplyAnswerId?: number;
+  supplySnapshotKey?: string;
 };
 
 export type CreateDocumentPayload = {

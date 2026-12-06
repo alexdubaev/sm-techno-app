@@ -280,7 +280,7 @@ function Composer({ mode, actorId, companyId, url, requestId, handoffNote, sent,
     {mode === 'answer' && showQuotes && <SupplyLineQuotes lines={quoteLines} value={quotes} disabled={busy || !!locked}
       onChange={(next) => { setError(''); update({ quotes: next }); }} />}
     {mode === 'answer' && files.some((file) => /\.xlsx$/i.test(file.name)) && <p className="text-xs text-[var(--text-secondary)]">
-      Для черновика КП приложите один Excel. Назовите столбец с подтверждённой ценой за единицу «Цена клиенту, руб. с НДС».
+      Для черновика КП приложите один Excel. Для подтверждённой цены используйте заголовок «Цена клиенту за единицу, руб. с НДС».
       Доступное количество укажите отдельно от запрошенного.
     </p>}
     {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy || !!locked}

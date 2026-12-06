@@ -38,7 +38,7 @@ type AnswerMessage = { id: number; kind: string; body: string; created_at: strin
 
 export type ExcelOfferLine = Omit<EditableOfferLine, 'note'> & { requestedQty: string; requestLineId: number | null };
 export type ExcelOffer =
-  | { status: 'ready'; answerId: number; lines: ExcelOfferLine[] }
+  | { status: 'ready'; answerId: number; snapshotKey: string; lines: ExcelOfferLine[] }
   | { status: 'clarify'; answerId: number; issues: string[] }
   | { status: 'retry'; issues: string[] }
   | { status: 'absent' };

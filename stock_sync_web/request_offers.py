@@ -76,12 +76,13 @@ class RequestOfferLink:
     """Заявка, к которой привязывается сохраняемое КП, и проверки «можно ли»."""
 
     def __init__(self, board: RequestBoard, request_id: int, client_source: str, client_id: int | None,
-                 supply_answer_id: int | None = None):
+                 supply_answer_id: int | None = None, supply_snapshot_key: str | None = None):
         self.board = board
         self.request_id = request_id
         self.client_source = str(client_source or "").strip().lower()
         self.client_id = client_id
         self.supply_answer_id = supply_answer_id
+        self.supply_snapshot_key = supply_snapshot_key
 
     def check(self, conn):
         self.board.require_creator_role()
@@ -93,14 +94,15 @@ class RequestOfferLink:
         if self.client_source != "local" or self.client_id != row["client_id"]:
             raise HTTPException(409, "Клиент КП должен совпадать с клиентом заявки.")
         if self.supply_answer_id is not None:
-            from stock_sync_web.request_supply import answer_workbooks, latest_answer_id
+            from stock_sync_web.request_supply import offer_excel_sources, offer_excel_snapshot_key
 
             answered = conn.execute(
                 "SELECT 1 FROM request_supply WHERE request_id = ? AND answered_at IS NOT NULL", (self.request_id,),
             ).fetchone()
-            if (answered is None or latest_answer_id(conn, self.request_id) != self.supply_answer_id
-                    or len(answer_workbooks(conn, self.supply_answer_id)) != 1):
-                raise HTTPException(409, "Ответ снабжения изменился. Откройте черновик из Excel заново.")
+            sources = offer_excel_sources(conn, self.request_id) if answered is not None else None
+            if (sources is None or sources[0] != self.supply_answer_id or len(sources[1]) != 1
+                    or offer_excel_snapshot_key(self.board.context.company_id, self.request_id, sources) != self.supply_snapshot_key):
+                raise HTTPException(409, "Заявка или ответ снабжения изменились. Откройте черновик из Excel заново.")
         return row
 
     def link_in_tx(self, conn, offer_id, number):

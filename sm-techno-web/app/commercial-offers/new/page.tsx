@@ -251,7 +251,8 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
         // Ключ один на всю форму (и у КП без заявки): повтор после сбоя сети не создаст второе КП.
         operationKey.current ??= crypto.randomUUID();
         result = await createCommercialOfferFromDraft(request
-          ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current, supplyAnswerId: imported?.answerId }
+          ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current,
+            supplyAnswerId: imported?.answerId, supplySnapshotKey: imported?.snapshotKey }
           : { ...offer, lines, operationKey: operationKey.current });
       } else {
         result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
