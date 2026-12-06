@@ -4,6 +4,9 @@ import type {
   ActionBucket,
   ActionQueue,
   CloseReason,
+  FunnelMetricId,
+  OfferAcceptanceState,
+  OfferFunnel,
   CommercialOffer,
   OfferCallback,
   CommercialOfferDetails,
@@ -1531,19 +1534,77 @@ export async function closeCommercialOffer(
   offerId: number,
   payload: { reason: CloseReason; note?: string },
   companyId?: string,
-): Promise<CommercialOfferDetails> {
-  return requestJsonWithInit<CommercialOfferDetails>(
+): Promise<{ offer: CommercialOffer }> {
+  return requestJsonWithInit<{ offer: CommercialOffer }>(
     `/api/commercial-offers/${offerId}/close`,
     { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
     "Не удалось закрыть КП.",
   );
 }
 
-export async function reopenCommercialOffer(offerId: number, companyId?: string): Promise<CommercialOfferDetails> {
-  return requestJsonWithInit<CommercialOfferDetails>(
+export async function reopenCommercialOffer(offerId: number, companyId?: string): Promise<{ offer: CommercialOffer }> {
+  return requestJsonWithInit<{ offer: CommercialOffer }>(
     `/api/commercial-offers/${offerId}/reopen`,
     { method: "POST", headers: offerActionHeaders(companyId) },
     "Не удалось вернуть КП в работу.",
+  );
+}
+
+/** Согласие клиента и проверка перед счётом. GET отдаёт то же, что POST: {acceptance, check, payment}. */
+export async function fetchOfferAcceptance(offerId: number, companyId?: string): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {} },
+    "Не удалось загрузить согласие по КП.",
+  );
+}
+
+/** Записать согласие. operationKey стабилен, пока шторка открыта: повтор не создаёт второе согласие. */
+export async function acceptCommercialOffer(
+  offerId: number,
+  payload: { operationKey: string; lines: { lineId: number; qty: number }[]; note?: string },
+  companyId?: string,
+): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось записать согласие.",
+  );
+}
+
+export async function revokeOfferAcceptance(
+  offerId: number,
+  acceptanceId: number,
+  companyId?: string,
+): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance/revoke`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify({ acceptanceId }) },
+    "Не удалось отменить согласие.",
+  );
+}
+
+/** Воронка КП за период (даты МСК включительно). С metric и items — список записей, из которых сложено число. */
+export async function fetchOfferFunnel(
+  filters: {
+    start?: string; end?: string; responsibleId?: number | null; metric?: FunnelMetricId; items?: boolean;
+    reason?: CloseReason | null;
+  } = {},
+  companyId?: string,
+  signal?: AbortSignal,
+): Promise<OfferFunnel> {
+  const query = new URLSearchParams();
+  if (filters.start) query.set("start", filters.start);
+  if (filters.end) query.set("end", filters.end);
+  if (filters.responsibleId) query.set("responsible_id", String(filters.responsibleId));
+  if (filters.metric) query.set("metric", filters.metric);
+  if (filters.items) query.set("items", "1");
+  if (filters.reason) query.set("reason", filters.reason);
+  const suffix = query.size ? `?${query}` : "";
+  return requestJsonWithInit<OfferFunnel>(
+    `/api/crm/offer-funnel${suffix}`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {}, signal },
+    "Не удалось загрузить воронку КП.",
   );
 }
 

@@ -37,7 +37,7 @@ const labels: Record<string, string> = {
   released: 'Снабжение сняло заявку с себя', reopened: 'Запрошен повторный ответ', due_changed: 'Изменён срок ответа',
   restored: 'Возвращена из архива',
   lines_added: 'Добавлены позиции', line_changed: 'Изменена позиция', line_removed: 'Удалена позиция',
-  offer_created: 'Создано КП', offer_sent: 'КП отмечено отправленным',
+  offer_created: 'Создано КП', offer_sent: 'КП отмечено отправленным', offer_accepted: 'Клиент согласился по КП',
 };
 
 const steps = ['Создана', 'Снабжение', 'Ответ', 'Сделка'] as const;

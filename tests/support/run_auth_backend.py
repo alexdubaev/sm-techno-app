@@ -38,6 +38,34 @@ def seed_request_quotes(stock_sync_api, admin, operator, tenant) -> None:
     CrmAllocationRepository(tenant.db).change(admin["id"], client["id"], operator["id"], None)
 
 
+def install_offer_stock_fixture(stock_sync_api) -> None:
+    """E2E-only: create or change one synthetic stock item so a spec can move the price or close the warehouse.
+
+    The route exists only in this isolated launcher (never in the application). It is admin-only and works
+    on the company of the request. Returns the item and warehouse ids to put into an offer line.
+    """
+    from fastapi import Depends, HTTPException
+
+    @stock_sync_api.app.post("/api/e2e/offer-stock")
+    def offer_stock(payload: dict, context=Depends(stock_sync_api._get_company_context)):
+        if str(context.actor.get("role")) != "admin":
+            raise HTTPException(status_code=403, detail="Только администратор.")
+        db = context.service.db
+        sku = str(payload["sku"])
+        warehouse = str(payload.get("warehouse") or "")
+        db.import_stock_rows(
+            [{"sku": sku, "name": str(payload.get("name") or sku), "price": float(payload["price"]),
+              "quantity": float(payload.get("quantity") or 0), "warehouse_name": warehouse, "category_name": "E2E"}],
+            catalog_only=bool(payload.get("catalogOnly")),
+        )
+        with db.transaction() as conn:
+            item = conn.execute("SELECT id FROM items WHERE sku = ?", (sku,)).fetchone()
+            row = conn.execute("SELECT id FROM warehouses WHERE name = ?", (warehouse,)).fetchone() if warehouse else None
+            if row is not None:
+                conn.execute("UPDATE warehouses SET is_active = ? WHERE id = ?", (1 if payload.get("active", True) else 0, row["id"]))
+        return {"itemId": item["id"] if item else None, "warehouseId": row["id"] if row else None}
+
+
 def main() -> None:
     repository_dir = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repository_dir))
@@ -103,6 +131,7 @@ def main() -> None:
         })
 
         seed_request_quotes(stock_sync_api, admin, operator, tenant)
+        install_offer_stock_fixture(stock_sync_api)
 
         uvicorn.run(stock_sync_api.app, host=host, port=port, log_level="warning")
 

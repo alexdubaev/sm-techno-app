@@ -10,7 +10,7 @@ import { CLOSE_REASON_LABELS, CLOSE_REASONS, formatMoscowDateTime } from '@/comp
 import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import { operationKey } from '@/components/supply/request-chat';
 import { closeCommercialOffer, completeOfferCallback, markCommercialOfferSent, scheduleOfferCallback } from '@/lib/api';
-import type { CloseReason, CommercialOfferDetails, OfferCallback } from '@/lib/types';
+import type { CloseReason, CommercialOffer, CommercialOfferDetails, OfferCallback } from '@/lib/types';
 
 type SheetBase = {
   open: boolean;
@@ -206,7 +206,7 @@ function CompleteBody({ open, onClose, offerId, offerNumber, companyId, callback
 
 // ---- Закрыть КП ----
 
-type CloseProps = SheetBase & { onDone: (details: CommercialOfferDetails) => void };
+type CloseProps = SheetBase & { onDone: (result: { offer: CommercialOffer }) => void };
 
 export function CloseOfferSheet(props: CloseProps) {
   return props.open ? <CloseBody {...props} /> : null;
@@ -221,8 +221,8 @@ function CloseBody({ open, onClose, offerId, offerNumber, companyId, onDone }: C
     onSubmit={() => {
       if (!reason) { setError('Выберите причину.'); return; }
       void run(async () => {
-        const details = await closeCommercialOffer(offerId, { reason, note: note.trim() }, companyId);
-        onDone(details);
+        const result = await closeCommercialOffer(offerId, { reason, note: note.trim() }, companyId);
+        onDone(result);
         onClose();
       });
     }}>

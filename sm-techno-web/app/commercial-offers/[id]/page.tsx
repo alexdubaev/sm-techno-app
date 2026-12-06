@@ -16,6 +16,7 @@ import {
   CompleteCallbackSheet,
   MarkSentSheet,
 } from "@/components/crm/action-queue/offer-action-sheets";
+import { OfferAcceptancePanel } from "@/components/offers/offer-acceptance-panel";
 import { OfferStageBadge, formatOfferMoney as formatMoney } from "@/components/offers/offer-journal-cards";
 import { CLOSE_REASON_LABELS, formatMoscowDateTime, offerNextStep, offerStageView } from "@/components/offers/offer-status";
 import { requestUi } from "@/components/requests/request-api";
@@ -29,7 +30,8 @@ import {
   fetchCommercialOfferDetails,
   reopenCommercialOffer,
 } from "@/lib/api";
-import type { CommercialOfferDetails } from "@/lib/types";
+import { LEGACY_COMPANY_ID } from "@/lib/company-context";
+import type { CommercialOffer, CommercialOfferDetails } from "@/lib/types";
 
 const OFFER_LINES_TABLE_COLUMNS: ResizableColumnConfig[] = [
   { key: "index", width: 42, minWidth: 34, maxWidth: 64 },
@@ -48,9 +50,13 @@ export default function CommercialOfferDetailsPage() {
 }
 
 function CommercialOfferDetailsContent() {
-  const { isObserver, companyId: authCompanyId } = useAuth();
+  const { isObserver, companyId: authCompanyId, company } = useAuth();
   const companyId = authCompanyId ?? undefined;
-  const justSaved = useSearchParams().get("saved") === "1";
+  const searchParams = useSearchParams();
+  const justSaved = searchParams.get("saved") === "1";
+  const checkRequested = searchParams.get("check") === "1";
+  // «Работа со счётом» есть только у СМ ТЕХНО (1С); у SIRNICE маршрута счёта нет.
+  const hasInvoiceRoute = company?.capabilities?.onec ?? (!authCompanyId || authCompanyId === LEGACY_COMPANY_ID);
   const params = useParams<{ id: string }>();
   const offerId = Number(params?.id);
   const invalidOfferId = !Number.isFinite(offerId) || offerId <= 0;
@@ -111,13 +117,19 @@ function CommercialOfferDetailsContent() {
     setError(null);
     setNotice(null);
     try {
-      await reopenCommercialOffer(offerId, companyId);
-      afterAction("КП возвращено в работу.");
+      applyOffer((await reopenCommercialOffer(offerId, companyId)).offer, "КП возвращено в работу.");
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось вернуть КП в работу."));
     } finally {
       setIsReopening(false);
     }
+  }
+
+  /** close/reopen отдают только {offer}: строки КП не меняются, карточку перечитывать не нужно. */
+  function applyOffer(next: CommercialOffer, message: string) {
+    setDetails((current) => (current ? { ...current, offer: next } : current));
+    setNotice(message);
+    setError(null);
   }
 
   function afterAction(message: string) {
@@ -190,7 +202,7 @@ function CommercialOfferDetailsContent() {
           onDone={() => afterAction("Перезвон выполнен.")} />
       ) : null}
       <CloseOfferSheet open={sheet === "close"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
-        companyId={companyId} onDone={() => afterAction("КП закрыто.")} />
+        companyId={companyId} onDone={(result) => applyOffer(result.offer, "КП закрыто.")} />
     </section>
   ) : null;
 
@@ -265,6 +277,12 @@ function CommercialOfferDetailsContent() {
         ) : null}
 
         {nextStep}
+
+        {offer && details ? (
+          <OfferAcceptancePanel offer={offer} lines={details.lines} canWrite={canWrite} companyId={companyId}
+            checkRequested={checkRequested} hasInvoiceRoute={hasInvoiceRoute} requestHref={requestHref}
+            requestLabel={requestLabel} onChanged={afterAction} />
+        ) : null}
 
         {offer ? (
           <section className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_320px]">
