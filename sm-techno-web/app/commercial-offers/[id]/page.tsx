@@ -20,8 +20,13 @@ import {
 import { OfferAcceptancePanel } from "@/components/offers/offer-acceptance-panel";
 import { OfferStageBadge, formatOfferMoney as formatMoney } from "@/components/offers/offer-journal-cards";
 import {
+  CALLBACK_MOVES_TITLE,
   CLOSE_REASON_LABELS,
+  LAST_CALLBACK_TITLE,
   callbackIsDue,
+  callbackMoveLabel,
+  callbackResultLabel,
+  completedCallbackLabel,
   formatMoscowDateTime,
   offerNextStep,
   offerStageView,
@@ -179,6 +184,23 @@ function CommercialOfferDetailsContent() {
         {callback && stage === "sent" ? ` · исполнитель ${callback.assigneeName || "не указан"}` : ""}
         {stage === "closed" && offer.closure?.reason ? ` (${CLOSE_REASON_LABELS[offer.closure.reason] ?? offer.closure.reason})` : ""}
       </p>
+      {callback?.history?.length ? (
+        <section aria-labelledby="offer-callback-moves" className="grid min-w-0 gap-1">
+          <h3 id="offer-callback-moves" className="text-xs font-semibold text-[var(--text-secondary)]">{CALLBACK_MOVES_TITLE}</h3>
+          <ul className="grid min-w-0 gap-0.5 text-sm">
+            {callback.history.map((move) => (
+              <li key={`${move.createdAt}-${move.newDueAt}`} className="min-w-0 break-words">{callbackMoveLabel(move)}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {offer.lastCallback ? (
+        <section aria-labelledby="offer-last-callback" className="grid min-w-0 gap-0.5">
+          <h3 id="offer-last-callback" className="text-xs font-semibold text-[var(--text-secondary)]">{LAST_CALLBACK_TITLE}</h3>
+          <p className="min-w-0 break-words text-sm">{completedCallbackLabel(offer.lastCallback)}</p>
+          <p className="min-w-0 whitespace-pre-line break-words text-sm">{callbackResultLabel(offer.lastCallback.result)}</p>
+        </section>
+      ) : null}
       {canWrite || canCallback ? (
         <div className="flex flex-wrap items-stretch gap-2">
           {canWrite && stage === "draft" ? (
@@ -278,7 +300,8 @@ function CommercialOfferDetailsContent() {
             {error}
           </div>
         ) : null}
-        {justSaved && offer ? (
+        {/* «Клиенту не отправлено» верно только для черновика: после отметки отправки баннер не показываем. */}
+        {justSaved && offer && stage === "draft" ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-[#BFE8D2] bg-[#F0FDF4] px-3 py-1.5 text-[10px] text-[#166534]">
             <span>КП сохранено в журнале. Клиенту не отправлено.</span>
             {requestHref ? <Link href={requestHref} className="font-semibold underline">Вернуться к заявке</Link> : null}

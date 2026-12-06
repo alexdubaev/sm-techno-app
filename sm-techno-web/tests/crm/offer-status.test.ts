@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BUCKET_LABELS, CLOSE_REASON_LABELS, NO_CALLBACK_LABEL, OFFER_STAGE_LABELS, callbackDueView, callbackIsDue,
-  formatMoscowDateTime, sinceLabel, offerNextStep, offerStageView,
+  callbackMoveLabel, callbackResultLabel, completedCallbackLabel, formatMoscowDateTime, sinceLabel, offerNextStep,
+  offerStageView,
 } from '@/components/offers/offer-status';
 
 describe('offerStageView', () => {
@@ -105,5 +106,21 @@ describe('срок перезвона', () => {
   it('короткие подписи стадий, включая «Закрыто», — в модуле подписей', () => {
     expect(OFFER_STAGE_LABELS).toEqual({ draft: 'Черновик', sent: 'Отправлено', accepted: 'Согласовано', closed: 'Закрыто' });
     expect(offerStageView({ stage: 'closed' }).label).toBe('Закрыто');
+  });
+});
+
+describe('история перезвона', () => {
+  it('выполненный перезвон: дата завершения по Москве, исполнитель и результат', () => {
+    expect(completedCallbackLabel({ completedAt: '2026-12-04T12:15:00.123456', updatedAt: '2026-12-04T12:15:00', assigneeName: 'Иванов' }))
+      .toBe('Выполнен 04.12.2026 15:15 · исполнитель Иванов');
+    expect(completedCallbackLabel({ completedAt: null, updatedAt: '2026-12-04T21:30:00', assigneeName: '' }))
+      .toBe('Выполнен 05.12.2026 00:30 · исполнитель не указан');
+    expect(callbackResultLabel('  Клиент думает ')).toBe('Результат: Клиент думает');
+    expect(callbackResultLabel('')).toBe('Результат не записан');
+  });
+
+  it('перенос: с какого срока на какой и когда', () => {
+    expect(callbackMoveLabel({ oldDueAt: '2026-12-18T07:00:00Z', newDueAt: '2026-12-20T07:00:00Z', createdAt: '2026-12-06T08:30:00' }))
+      .toBe('С 18.12 10:00 на 20.12 10:00 · перенесён 06.12 11:30');
   });
 });

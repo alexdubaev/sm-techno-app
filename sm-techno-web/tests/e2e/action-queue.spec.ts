@@ -99,6 +99,31 @@ async function press(page: Page, locator: Locator) {
 }
 
 const queuePath = (api: Api, query = '') => `/crm/actions?companyId=${api.companyId}${query}`;
+
+/** Прокрутить страницу так, чтобы центр `target` оказался на высоте центра `anchor` (фиксированного элемента). */
+async function alignCenters(page: Page, target: Locator, anchor: Locator) {
+  // getBoundingClientRect, а не boundingBox: спрятанная плавающая кнопка (visibility: hidden) сохраняет место.
+  const middle = (node: Element) => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
+  const dy = (await target.evaluate(middle)) - (await anchor.evaluate(middle));
+  await page.evaluate((delta) => window.scrollBy({ top: delta, behavior: 'instant' }), dy);
+}
+
+/** Нажатие попадёт в кнопку: в центре и у обоих краёв по горизонтали сверху лежит она сама (elementFromPoint). */
+const onTop = (locator: Locator) => locator.evaluate((node) => {
+  const box = node.getBoundingClientRect();
+  const y = box.top + box.height / 2;
+  return [box.left + 4, box.left + box.width / 2, box.right - 4].every((x) => {
+    const hit = document.elementFromPoint(x, y);
+    return hit !== null && (hit === node || node.contains(hit));
+  });
+});
+
+async function actionButtonsOnTop(row: Locator) {
+  const buttons = row.locator(':scope > a, :scope > button');
+  const count = await buttons.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) await expect.poll(() => onTop(buttons.nth(index))).toBe(true);
+}
 /** Есть ли у элемента фон: цвет или градиент (в «Стекле» тона бейджей — градиенты). */
 const hasBackground = (node: Element) => {
   const style = getComputedStyle(node);
@@ -374,6 +399,40 @@ for (const company of companies) {
       await expect(page.getByRole('link', { name: sent.number, exact: true }).first()).toBeVisible();
       await expect(page.getByRole('link', { name: draft.number, exact: true })).toHaveCount(0);
       if ((page.viewportSize()?.width ?? 1280) < 768) expect(await noOverflow()).toBe(true);
+    });
+
+    test('on a phone the floating «Новая заявка» never covers the buttons of the queue cards', async ({ page, request }, info) => {
+      test.skip(info.project.name !== 'chromium-390', 'Плавающая кнопка есть только на телефоне; проверка — на chromium-390.');
+      test.setTimeout(120_000);
+      const manager = await apiFor(request, company, 'operator', 'operator-e2e-password');
+      for (const index of [1, 2, 3]) await stockOffer(manager, company, `FAB ${company.slug} ${index}`);
+      await login(page, 'operator', 'operator-e2e-password');
+
+      // /crm: последняя карточка панели в худшем положении — её кнопки на высоте плавающей кнопки.
+      await page.goto(`/crm?companyId=${manager.companyId}`);
+      const panel = page.getByRole('region', { name: 'Требует действия' });
+      const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
+      await expect(panel.getByRole('article').first()).toBeVisible();
+      await expect(fab).toBeAttached();
+      const lastRow = panel.getByRole('article').last().locator('[data-action-row]');
+      await alignCenters(page, lastRow, fab);
+      await actionButtonsOnTop(lastRow);
+      await expect(fab).toBeHidden();
+      // Конец страницы: кнопки последней карточки тоже свободны.
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      await actionButtonsOnTop(lastRow);
+      // Над строками «Требуют внимания» кнопка на месте и нажимается.
+      await alignCenters(page, page.getByRole('heading', { name: 'Требуют внимания' }), fab);
+      await expect(fab).toBeVisible();
+      await expect.poll(() => onTop(fab)).toBe(true);
+
+      // /crm/actions: плавающей кнопки нет, нижний отступ уводит последнюю карточку из-под нижнего дока.
+      await page.goto(queuePath(manager));
+      const cards = page.getByRole('article');
+      await expect(cards.first()).toBeVisible();
+      await expect(page.locator('.crm-fab')).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      await actionButtonsOnTop(cards.last().locator('[data-action-row]'));
     });
 
     test('screenshots of the queue, the /crm panel and the offer journal', async ({ page, request }, info) => {

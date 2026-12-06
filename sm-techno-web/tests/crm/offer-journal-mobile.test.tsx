@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import CommercialOfferDetailsPage from '@/app/commercial-offers/[id]/page';
 import CommercialOffersPage from '@/app/commercial-offers/page';
+import { invalidateApiCache } from '@/lib/api';
 import { server } from '../auth/server';
 
 const nav = vi.hoisted(() => ({ search: '' }));
@@ -184,4 +185,66 @@ it('scopes the journal and the offer card in the CRM styles so badges, panels an
   render(<CommercialOfferDetailsPage />);
   const block = (await screen.findByRole('heading', { name: 'Следующий шаг' })).closest('section') as HTMLElement;
   expect(block.closest('.crm-request-ui')).not.toBeNull();
+});
+
+it('shows the last completed callback with date, assignee and result, and the moves of the active one', async () => {
+  viewport(true);
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({
+    offer: offer(5, {
+      stage: 'sent', sentAt: '2026-12-03T10:00:00',
+      callback: activeCallback({ history: [
+        { oldDueAt: '2026-12-18T07:00:00Z', newDueAt: '2026-12-19T07:00:00Z', createdAt: '2026-12-06T08:30:00' },
+        { oldDueAt: '2026-12-19T07:00:00Z', newDueAt: '2026-12-20T07:00:00Z', createdAt: '2026-12-06T09:00:00.123456' },
+      ] }),
+      lastCallback: activeCallback({
+        id: 4, status: 'completed', result: 'Клиент думает, перезвонить после совещания', assigneeName: 'Иванов',
+        completedAt: '2026-12-04T12:15:00', updatedAt: '2026-12-04T12:15:00', dueAt: '2026-12-04T09:00:00Z',
+      }),
+    }),
+    lines: [],
+  })));
+  render(<CommercialOfferDetailsPage />);
+  const moves = await screen.findByRole('region', { name: 'Переносы перезвона' });
+  const items = within(moves).getAllByRole('listitem');
+  expect(items.map((item) => item.textContent)).toEqual([
+    'С 18.12 10:00 на 19.12 10:00 · перенесён 06.12 11:30',
+    'С 19.12 10:00 на 20.12 10:00 · перенесён 06.12 12:00',
+  ]);
+  const last = screen.getByRole('region', { name: 'Прошлый перезвон' });
+  expect(within(last).getByText('Выполнен 04.12.2026 15:15 · исполнитель Иванов')).toBeInTheDocument();
+  expect(within(last).getByText('Результат: Клиент думает, перезвонить после совещания')).toBeInTheDocument();
+});
+
+it('shows no callback history when there is none', async () => {
+  viewport(false);
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({
+    offer: offer(5, { stage: 'sent', sentAt: '2026-12-03T10:00:00', callback: activeCallback(), lastCallback: null }), lines: [],
+  })));
+  render(<CommercialOfferDetailsPage />);
+  await screen.findByRole('heading', { name: 'Следующий шаг' });
+  expect(screen.queryByRole('region', { name: 'Переносы перезвона' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Прошлый перезвон' })).not.toBeInTheDocument();
+});
+
+it('shows the «not sent» banner after saving only while the offer is a draft', async () => {
+  viewport(true);
+  nav.search = 'saved=1';
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({ offer: offer(5), lines: [] })));
+  const { unmount } = render(<CommercialOfferDetailsPage />);
+  expect(await screen.findByText('КП сохранено в журнале. Клиенту не отправлено.')).toBeInTheDocument();
+  unmount();
+
+  for (const over of [
+    { stage: 'sent', sentAt: '2026-12-05T10:00:00', firstSentAt: '2026-12-05T10:00:00' },
+    { stage: 'accepted', sentAt: '2026-12-05T10:00:00', acceptedAt: '2026-12-05T11:00:00' },
+  ]) {
+    invalidateApiCache();
+    server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({ offer: offer(5, over), lines: [] })));
+    const view = render(<CommercialOfferDetailsPage />);
+    // Бейдж стадии в шапке подтверждает, что пришло уже отправленное КП.
+    const header = (await screen.findByRole('heading', { name: 'КП КП-5' })).closest('header') as HTMLElement;
+    expect(within(header).getByText(over.stage === 'sent' ? 'Отправлено' : 'Согласовано')).toBeInTheDocument();
+    expect(screen.queryByText(/Клиенту не отправлено/)).not.toBeInTheDocument();
+    view.unmount();
+  }
 });

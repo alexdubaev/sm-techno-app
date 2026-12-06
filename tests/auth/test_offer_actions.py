@@ -281,7 +281,29 @@ def test_complete_callback_requires_result_version_and_participant(auth_api, mon
     )
     again = complete(ctx.creator, version=done.json()["callback"]["updatedAt"])
     assert (again.status_code, again.json()["detail"]) == (409, "Активного перезвона нет")
-    assert _offer(ctx, offer["id"])["callback"] is None
+    after = _offer(ctx, offer["id"])
+    assert after["callback"] is None
+    # Последний выполненный перезвон виден на КП: когда, кто исполнитель, результат.
+    last = after["lastCallback"]
+    assert (last["id"], last["status"], last["result"], last["assigneeName"]) == (
+        callback["id"], "completed", "Договорились созвониться после оплаты", "creator",
+    )
+    assert last["completedAt"] == done.json()["callback"]["completedAt"] and last["completedAt"]
+
+    # Новый перезвон с переносом: активный несёт историю переносов, прошлый выполненный остаётся на КП.
+    first_due, second_due = _iso(timedelta(days=2)), _iso(timedelta(days=4))
+    _schedule(ctx, offer["id"], first_due, key="callback-key-0002")
+    moved = _schedule(ctx, offer["id"], second_due, key="callback-key-0003").json()["callback"]
+    current = _offer(ctx, offer["id"])
+    assert current["callback"]["id"] == moved["id"] and current["callback"]["completedAt"] is None
+    assert [(item["oldDueAt"], item["newDueAt"]) for item in current["callback"]["history"]] == [(first_due, second_due)]
+    assert current["lastCallback"]["id"] == callback["id"]
+    journal = {row["id"]: row for row in ctx.api.get("/api/commercial-offers", headers=ctx.creator).json()["items"]}
+    assert journal[offer["id"]]["lastCallback"]["result"] == "Договорились созвониться после оплаты"
+    # Второй выполненный перезвон становится последним.
+    finished = complete(ctx.creator, result="Перезвонили, ждут счёт", version=moved["updatedAt"])
+    assert finished.status_code == 200, finished.text
+    assert _offer(ctx, offer["id"])["lastCallback"]["result"] == "Перезвонили, ждут счёт"
 
 
 def _second_admin(auth_api, ctx):

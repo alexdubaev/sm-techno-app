@@ -397,6 +397,8 @@ export type CommercialOffer = {
   firstSentAt?: string | null;
   closure?: OfferClosure | null;
   callback?: OfferCallback | null;
+  /** Последний выполненный перезвон по КП (дата завершения, исполнитель, результат). */
+  lastCallback?: OfferCallback | null;
   acceptedAt?: string | null;
   canWrite?: boolean;
 };
@@ -414,6 +416,8 @@ export type OfferCallback = {
   assigneeName: string;
   status: "active" | "completed" | "cancelled";
   result: string;
+  /** Наивная UTC; есть только у выполненного перезвона. */
+  completedAt?: string | null;
   updatedAt: string;
   history: { oldDueAt: string; newDueAt: string; createdAt: string }[];
 };

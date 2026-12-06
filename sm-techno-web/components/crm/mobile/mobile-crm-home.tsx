@@ -2,7 +2,7 @@
 
 import { AlarmClock, ChevronRight, Clock, MessageCircle, MessageSquareCheck, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
 import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
@@ -75,6 +75,48 @@ function eventHref(event: AttentionEvent, companyId: string, isObserver: boolean
   return withCompanyContext(`/requests?${params}`, companyId);
 }
 
+const FAB_GAP = 8;
+
+/**
+ * Плавающая кнопка отходит в сторону (прячется), пока под ней оказываются кнопки карточек «Требует действия»,
+ * чтобы не перекрывать их. Над остальным содержимым она видна как прежде.
+ */
+function useFabOverActions(root: RefObject<HTMLElement | null>, enabled: boolean) {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const element = root.current;
+    if (!enabled || !element) return;
+    let frame = 0;
+    function check() {
+      frame = 0;
+      const box = element?.querySelector('.crm-fab')?.getBoundingClientRect();
+      if (!element || !box || !box.width) {
+        setOver(false);
+        return;
+      }
+      const rows = Array.from(element.querySelectorAll('[data-action-row]'), (row) => row.getBoundingClientRect());
+      setOver(rows.some((row) => row.width > 0
+        && row.bottom > box.top - FAB_GAP && row.top < box.bottom + FAB_GAP
+        && row.right > box.left - FAB_GAP && row.left < box.right + FAB_GAP));
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(check);
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    observer?.observe(element);
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    schedule();
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      cancelAnimationFrame(frame);
+    };
+  }, [root, enabled]);
+  return enabled && over;
+}
+
 export function MobileCrmHome({ companyId }: { companyId: string }) {
   const { company, isObserver, user } = useAuth();
   const [listing, setListing] = useState<Listing>();
@@ -104,6 +146,8 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
     .filter((entry) => filter === 'all' || filterOf[entry.kind] === filter);
   const createHref = withCompanyContext('/requests?new=1&from=crm', companyId);
   const canCreate = !isObserver && listing?.can_create;
+  const homeRef = useRef<HTMLDivElement>(null);
+  const fabAside = useFabOverActions(homeRef, Boolean(canCreate));
 
   function refresh() {
     setError('');
@@ -111,7 +155,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
     setRevision((value) => value + 1);
   }
 
-  return <div className={`crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full min-w-0 max-w-xl flex-col gap-3 ${canCreate ? 'pb-20' : ''}`}>
+  return <div ref={homeRef} className={`crm-request-ui mx-auto flex min-h-[calc(100svh-11rem)] w-full min-w-0 max-w-xl flex-col gap-3 ${canCreate ? 'pb-20' : ''}`}>
     <ActionQueuePanel companyId={companyId} />
     <section className="crm-panel min-w-0 flex-1 p-3" aria-labelledby="crm-attention-title" aria-busy={refreshing}>
       <div className="flex items-center justify-between gap-2">
@@ -164,6 +208,9 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
         })}
       </ul>}
     </section>
-    {canCreate && <CrmFab href={createHref} label="Новая заявка" />}
+    {canCreate && <div data-aside={fabAside || undefined}
+      className={`transition-[opacity,visibility] duration-150 motion-reduce:transition-none ${fabAside ? 'invisible opacity-0' : ''}`}>
+      <CrmFab href={createHref} label="Новая заявка" />
+    </div>}
   </div>;
 }

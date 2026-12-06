@@ -192,6 +192,7 @@ def default_offer_state(row) -> dict[str, Any]:
         "firstSentAt": _get(row, "first_sent_at") or None,
         "closure": None,
         "callback": None,
+        "lastCallback": None,
         "acceptedAt": None,
         "canWrite": False,
     }
@@ -365,6 +366,7 @@ class OfferActions:
                 "assigneeName": row["assignee_name"] or "",
                 "status": row["status"],
                 "result": row["result"] or "",
+                "completedAt": row["completed_at"],
                 "updatedAt": row["updated_at"],
                 "history": history.get(row["id"], []),
             }
@@ -386,10 +388,31 @@ class OfferActions:
                 result[callback["offerId"]] = callback
         return result
 
-    def states(self, conn, offer_ids) -> dict[int, dict]:
-        """Закрытие, активное согласие и активный перезвон: {offer_id: {closure, accepted_at, callback}}."""
+    def last_completed_for(self, conn, offer_ids) -> dict[int, dict]:
+        """Последний выполненный перезвон по КП (по времени завершения): {offer_id: OfferCallback}."""
+        result: dict[int, dict] = {}
         ids = list(dict.fromkeys(int(offer_id) for offer_id in offer_ids))
-        result = {offer_id: {"closure": None, "accepted_at": None, "callback": None} for offer_id in ids}
+        for offset in range(0, len(ids), 500):
+            batch = ids[offset:offset + 500]
+            for callback in self._callbacks(
+                conn, f"r.status = 'completed' AND r.offer_id IN ({_in_clause(batch)})", batch,
+            ):
+                current = result.get(callback["offerId"])
+                key = (callback["completedAt"] or "", callback["id"])
+                if current is None or key > (current["completedAt"] or "", current["id"]):
+                    result[callback["offerId"]] = callback
+        return result
+
+    def states(self, conn, offer_ids) -> dict[int, dict]:
+        """Закрытие, активное согласие, активный и последний выполненный перезвон.
+
+        {offer_id: {closure, accepted_at, callback, last_callback}}.
+        """
+        ids = list(dict.fromkeys(int(offer_id) for offer_id in offer_ids))
+        result = {
+            offer_id: {"closure": None, "accepted_at": None, "callback": None, "last_callback": None}
+            for offer_id in ids
+        }
         for offset in range(0, len(ids), 500):
             batch = ids[offset:offset + 500]
             for row in conn.execute(
@@ -404,10 +427,15 @@ class OfferActions:
                 result[row["offer_id"]]["accepted_at"] = row["accepted_at"]
         for offer_id, callback in self.callback_for(conn, ids).items():
             result[offer_id]["callback"] = callback
+        for offer_id, callback in self.last_completed_for(conn, ids).items():
+            result[offer_id]["last_callback"] = callback
         return result
 
     def annotate(self, actor, rows) -> dict[int, dict]:
-        """Поля B2 сериализатора КП: {offer_id: {stage, firstSentAt, closure, callback, acceptedAt, canWrite}}."""
+        """Поля B2 сериализатора КП.
+
+        {offer_id: {stage, firstSentAt, closure, callback, lastCallback, acceptedAt, canWrite}}.
+        """
         rows = list(rows)
         if not rows:
             return {}
@@ -424,6 +452,7 @@ class OfferActions:
                 "firstSentAt": _get(row, "first_sent_at") or None,
                 "closure": state["closure"],
                 "callback": state["callback"],
+                "lastCallback": state["last_callback"],
                 "acceptedAt": state["accepted_at"],
                 "canWrite": self.can_write(actor, row),
             }

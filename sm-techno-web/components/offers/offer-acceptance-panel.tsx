@@ -11,6 +11,35 @@ import { requestErrorMessage, requestUi } from '@/components/requests/request-ap
 import { fetchOfferAcceptance, revokeOfferAcceptance } from '@/lib/api';
 import type { CommercialOffer, CommercialOfferLine, OfferAcceptanceState } from '@/lib/types';
 
+const SETTLE_MS = 1500;
+const USER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/**
+ * Прокрутить к элементу и повторять прокрутку, пока меняется высота страницы (не дольше SETTLE_MS).
+ * Прокрутка мгновенная: плавную («Классическая» тема) обрывает изменение высоты страницы во время анимации.
+ */
+function keepInView(element: HTMLElement): () => void {
+  let frame = 0;
+  const scroll = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => element.scrollIntoView?.({ block: 'start', behavior: 'instant' }));
+  };
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scroll);
+  const stop = () => {
+    observer?.disconnect();
+    window.clearTimeout(timer);
+    for (const name of USER_INPUT) window.removeEventListener(name, stop);
+  };
+  const timer = window.setTimeout(stop, SETTLE_MS);
+  for (const name of USER_INPUT) window.addEventListener(name, stop, { passive: true });
+  observer?.observe(document.body);
+  scroll();
+  return () => {
+    stop();
+    cancelAnimationFrame(frame);
+  };
+}
+
 type Props = {
   offer: CommercialOffer;
   lines: CommercialOfferLine[];
@@ -48,12 +77,12 @@ export function OfferAcceptancePanel({
     return () => { cancelled = true; };
   }, [offer.id, offer.stage, offer.updatedAt, companyId]);
 
-  // Прокрутка к блоку проверки один раз, когда он открыт и данные пришли.
+  // Прокрутка к блоку проверки один раз, когда он открыт и данные пришли. Блок удерживается в видимой области,
+  // пока страница досраивается после асинхронной загрузки, и до первого действия пользователя.
   useEffect(() => {
-    if (checkRequested && checkOpen && state && !scrolled.current) {
-      scrolled.current = true;
-      checkRef.current?.scrollIntoView?.({ block: 'start' });
-    }
+    if (!checkRequested || !checkOpen || !state || scrolled.current || !checkRef.current) return;
+    scrolled.current = true;
+    return keepInView(checkRef.current);
   }, [checkRequested, checkOpen, state]);
 
   async function revoke() {

@@ -40,7 +40,7 @@ type Props = {
 export const InvoiceCheckBlock = forwardRef<HTMLElement, Props>(function InvoiceCheckBlock(
   { check, open, onToggle, hasInvoiceRoute, companyId }, ref,
 ) {
-  return <section ref={ref} id="invoice-check" aria-labelledby="invoice-check-title" className="crm-panel grid min-w-0 gap-2 p-3">
+  return <section ref={ref} id="invoice-check" aria-labelledby="invoice-check-title" className="crm-panel grid min-w-0 scroll-mt-3 gap-2 p-3">
     <h2 id="invoice-check-title" className="text-sm font-bold">
       <button type="button" aria-expanded={open} aria-controls="invoice-check-body" onClick={onToggle}
         className="flex min-h-11 w-full items-center justify-between gap-2 text-left">

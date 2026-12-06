@@ -107,7 +107,7 @@ export function ActionCard({ item, companyId, onDone }: {
       </span>
     </Link>
     {error && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text)]">{error}</p>}
-    {canAct && <div className="flex flex-wrap items-stretch gap-2">
+    {canAct && <div data-action-row className="flex flex-wrap items-stretch gap-2">
       {action()}
       {canClose && <button type="button" className={compact} onClick={() => setSheet('close')}>
         <CircleX className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Закрыть КП</span>

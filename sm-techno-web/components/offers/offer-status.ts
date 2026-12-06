@@ -77,6 +77,26 @@ export function callbackLabel(dueAt: string): string {
   return `Перезвон ${formatMoscowDateTime(dueAt)}`;
 }
 
+/** Заголовки истории перезвонов на карточке КП. */
+export const LAST_CALLBACK_TITLE = 'Прошлый перезвон';
+export const CALLBACK_MOVES_TITLE = 'Переносы перезвона';
+
+/** «Выполнен дд.мм.гггг чч:мм · исполнитель Имя» (МСК). Кто нажал «Выполнено», сервер не хранит — показываем исполнителя. */
+export function completedCallbackLabel(callback: { completedAt?: string | null; updatedAt: string; assigneeName: string }): string {
+  const when = formatMoscowDateTime(callback.completedAt ?? callback.updatedAt, { year: true });
+  return `Выполнен ${when} · исполнитель ${callback.assigneeName || 'не указан'}`;
+}
+
+/** Результат выполненного перезвона; пустой (старые данные) — явная подпись. */
+export function callbackResultLabel(result: string | null | undefined): string {
+  return result?.trim() ? `Результат: ${result.trim()}` : 'Результат не записан';
+}
+
+/** «С дд.мм чч:мм на дд.мм чч:мм · перенесён дд.мм чч:мм» (МСК). */
+export function callbackMoveLabel(move: { oldDueAt: string; newDueAt: string; createdAt: string }): string {
+  return `С ${formatMoscowDateTime(move.oldDueAt)} на ${formatMoscowDateTime(move.newDueAt)} · перенесён ${formatMoscowDateTime(move.createdAt)}`;
+}
+
 /** Отправленное КП без активного перезвона. */
 export const NO_CALLBACK_LABEL = 'Дата не назначена';
 

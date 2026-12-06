@@ -88,6 +88,15 @@ const cardPath = (api: Api, id: number, query = '') => `/commercial-offers/${id}
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 const width = (info: { project: { name: string } }) => info.project.name.replace('chromium-', '');
 
+/** `?check=1`: заголовок блока проверки целиком в видимой области и в её верхней трети (страница прокручена к нему). */
+async function expectCheckScrolledTo(page: Page) {
+  const heading = page.getByRole('heading', { name: /Проверка перед счётом/ });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  const height = page.viewportSize()!.height;
+  await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThanOrEqual(height / 3);
+  await expect.poll(async () => (await heading.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+}
+
 for (const company of companies) {
   test.describe(company.label, () => {
     test('7 of 10: mark sent, record the acceptance once, see the group, then the check and «Не сверено»', async ({ page, request }, info) => {
@@ -146,6 +155,7 @@ for (const company of companies) {
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const check = page.locator('#invoice-check');
       await expect(check.getByText('Нужна проверка')).toBeVisible();
+      await expectCheckScrolledTo(page);
       await expect(check.getByText(/Источник: /)).toBeVisible();
       if (company.catalogOnly) {
         await expect(check.getByText('Нет данных', { exact: true })).toBeVisible();
@@ -179,6 +189,7 @@ for (const company of companies) {
       await page.goto(cardPath(manager, offer.id, '&check=1'));
       const check = page.locator('#invoice-check');
       await expect(check.getByText('Нужна проверка')).toBeVisible();
+      await expectCheckScrolledTo(page);
       await expect(check.getByText('Цена изменилась')).toHaveCount(0);
 
       // Цена изменилась; у СМ ТЕХНО ещё и остаток склада ниже согласованного.
@@ -205,6 +216,18 @@ for (const company of companies) {
         await page.waitForLoadState('networkidle');
         await page.screenshot({ path: path.join(screenshotDir, `${company.slug}-offer-check-flags-${width(info)}.png`), fullPage: true });
       }
+      // «Классическая» тема включает плавную прокрутку страницы, данные согласия приходят с задержкой:
+      // `?check=1` всё равно приводит к блоку проверки.
+      await page.evaluate(() => localStorage.setItem('sm-techno-ui-theme', 'classic'));
+      await page.route(/\/api\/commercial-offers\/\d+\/acceptance$/, async (route) => {
+        await new Promise((done) => setTimeout(done, 900));
+        await route.fallback();
+      });
+      await page.goto(cardPath(manager, offer.id, '&check=1'));
+      await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'classic');
+      await expect(check.getByText('Нужна проверка')).toBeVisible();
+      await expectCheckScrolledTo(page);
+      await page.evaluate(() => localStorage.removeItem('sm-techno-ui-theme'));
     });
 
     test('revoking the acceptance removes the offer from the group and a new acceptance can be recorded', async ({ page, request }, info) => {
