@@ -1,6 +1,6 @@
 'use client';
 
-import { Download } from 'lucide-react';
+import { CircleX, Download } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 
@@ -8,7 +8,7 @@ import { useAuth } from '@/components/auth-provider';
 import {
   CallbackSheet, CloseOfferSheet, CompleteCallbackSheet, MarkSentSheet,
 } from '@/components/crm/action-queue/offer-action-sheets';
-import { BUCKET_LABELS, formatMoscowDateTime, sinceLabel } from '@/components/offers/offer-status';
+import { BUCKET_LABELS, callbackDueView, sinceLabel } from '@/components/offers/offer-status';
 import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import type { DueView } from '@/components/requests/request-status';
 import { DueBadge } from '@/components/requests/request-status-chip';
@@ -18,8 +18,9 @@ import type { ActionItem } from '@/lib/types';
 
 type SheetName = 'mark' | 'callback' | 'complete' | 'close';
 
-const primary = `${requestUi.primary} w-full sm:w-auto`;
-const secondary = `${requestUi.button} w-full sm:w-auto`;
+// На телефоне широкое только основное действие; вторичные — компактные, с касанием не меньше 44 px.
+const primary = `${requestUi.primary} min-w-0 flex-1 sm:flex-none`;
+const compact = `${requestUi.button} inline-flex min-w-11 shrink-0 items-center justify-center gap-1.5`;
 
 export function recordHref(item: ActionItem, companyId: string) {
   const path = item.offer ? `/commercial-offers/${item.offer.id}` : `/requests?request=${item.request?.id}&from=crm`;
@@ -28,29 +29,23 @@ export function recordHref(item: ActionItem, companyId: string) {
 
 function dueView(item: ActionItem): DueView {
   if (item.bucket !== 'contact_due') return null;
-  if (!item.due_at) return { tone: 'soon', label: 'Дата не назначена', title: 'Перезвон по КП не назначен' };
-  const when = formatMoscowDateTime(item.due_at);
-  return {
-    tone: item.overdue ? 'overdue' : item.urgent ? 'soon' : 'normal',
-    label: item.overdue ? `Просрочено · ${when}` : `Перезвон ${when}`,
-    title: `Перезвон ${when} (МСК)`,
-  };
+  return callbackDueView({ dueAt: item.due_at, overdue: item.overdue, urgent: item.urgent });
 }
 
 /** Карточка очереди: что делать, по какой записи, кто отвечает и к какому сроку, плюс одно основное действие. */
-export function ActionCard({ item, companyId, assignees, onDone }: {
+export function ActionCard({ item, companyId, onDone }: {
   item: ActionItem;
   companyId: string;
-  /** Исполнители перезвона на выбор; предлагаются только администратору. */
-  assignees?: { id: number; name: string }[];
   onDone: () => void;
 }) {
-  const { company } = useAuth();
+  const { company, user, isObserver } = useAuth();
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const [error, setError] = useState('');
   const { offer, request, callback } = item;
-  const canAct = item.can_write;
-  const chooseAssignee = company?.role === 'admin' ? assignees : undefined;
+  // Исполнитель перезвона, назначенный администратором, переносит и завершает его, даже если КП писал не он.
+  const ownCallback = Boolean(callback && !isObserver && user?.id === callback.assigneeId);
+  const canAct = item.can_write || (ownCallback && item.primary_action === 'callback');
+  const chooseAssignee = company?.role === 'admin';
   const numbers = [request ? `Заявка ${request.number}` : '', offer ? `КП ${offer.number}` : ''].filter(Boolean).join(' · ');
   const since = sinceLabel(item.bucket, item.since);
   const close = () => setSheet(null);
@@ -75,8 +70,8 @@ export function ActionCard({ item, companyId, assignees, onDone }: {
       case 'mark_sent':
         return <>
           <button type="button" className={primary} onClick={() => setSheet('mark')}>Отметить отправку</button>
-          <button type="button" className={secondary} onClick={() => void download()}>
-            <Download className="size-4" aria-hidden="true" />Скачать Excel
+          <button type="button" className={compact} onClick={() => void download()}>
+            <Download className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Скачать Excel</span>
           </button>
         </>;
       case 'schedule_callback':
@@ -93,7 +88,8 @@ export function ActionCard({ item, companyId, assignees, onDone }: {
     }
   }
 
-  const canClose = canAct && offer && (item.bucket === 'offer_not_sent' || item.bucket === 'contact_due');
+  // Закрыть можно черновик, отправленное и согласованное КП (причина потери записывается при закрытии).
+  const canClose = item.can_write && offer && item.bucket !== 'answer_no_offer';
 
   return <article className="crm-panel crm-card grid min-w-0 gap-2 p-3" aria-label={`${BUCKET_LABELS[item.bucket]}: ${numbers}`}
     data-bucket={item.bucket} data-overdue={item.overdue || undefined}>
@@ -111,14 +107,16 @@ export function ActionCard({ item, companyId, assignees, onDone }: {
       </span>
     </Link>
     {error && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text)]">{error}</p>}
-    {canAct && <div className="flex flex-wrap gap-2">
+    {canAct && <div className="flex flex-wrap items-stretch gap-2">
       {action()}
-      {canClose && <button type="button" className={secondary} onClick={() => setSheet('close')}>Закрыть КП</button>}
+      {canClose && <button type="button" className={compact} onClick={() => setSheet('close')}>
+        <CircleX className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Закрыть КП</span>
+      </button>}
     </div>}
     {offer && sheet === 'mark' && <MarkSentSheet open onClose={close} offerId={offer.id} offerNumber={offer.number}
       companyId={companyId} onDone={done} />}
     {offer && sheet === 'callback' && <CallbackSheet open onClose={close} offerId={offer.id} offerNumber={offer.number}
-      companyId={companyId} current={callback} assignees={chooseAssignee} onDone={done} />}
+      companyId={companyId} current={callback} chooseAssignee={chooseAssignee} onDone={done} />}
     {offer && callback && sheet === 'complete' && <CompleteCallbackSheet open onClose={close} offerId={offer.id}
       offerNumber={offer.number} companyId={companyId} callback={callback} onDone={done}
       onReschedule={() => setSheet('callback')} />}

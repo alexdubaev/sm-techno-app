@@ -220,13 +220,13 @@ def test_callback_is_one_active_reminder_per_offer_with_reschedule_history(auth_
     assert outcomes[0].json()["callback"]["id"] == outcomes[1].json()["callback"]["id"]
     assert [row["status"] for row in _reminders(ctx, other["id"])] == ["active"]
 
-    # Исполнитель: менеджер — только себя, admin — любого активного сотрудника компании.
+    # Исполнитель: менеджер — только себя, admin — сотрудника, который видит КП.
     denied = _schedule(ctx, offer["id"], first_due, assigneeId=ctx.user_ids["colleague"])
     assert denied.status_code == 403, denied.text
-    assigned = _schedule(ctx, offer["id"], first_due, headers=ctx.admin, assigneeId=ctx.user_ids["colleague"])
+    assigned = _schedule(ctx, offer["id"], first_due, headers=ctx.admin, assigneeId=ctx.owner["id"])
     assert assigned.status_code == 200, assigned.text
     assert (assigned.json()["callback"]["id"], assigned.json()["callback"]["assigneeId"]) == (
-        callback["id"], ctx.user_ids["colleague"],
+        callback["id"], ctx.owner["id"],
     )
     # Версия после двух правок не возвращается к первой: старый expectedUpdatedAt отклоняется.
     stale = ctx.api.post(f"/api/commercial-offers/{offer['id']}/callback/complete", headers=ctx.admin, json={
@@ -283,15 +283,106 @@ def test_complete_callback_requires_result_version_and_participant(auth_api, mon
     assert (again.status_code, again.json()["detail"]) == (409, "Активного перезвона нет")
     assert _offer(ctx, offer["id"])["callback"] is None
 
-    # Исполнитель, назначенный администратором, завершает перезвон чужого КП.
-    assigned = _schedule(ctx, offer["id"], _iso(timedelta(days=1)), headers=ctx.admin,
-                         assigneeId=ctx.user_ids["colleague"]).json()["callback"]
-    assert assigned["id"] != callback["id"]
-    by_assignee = ctx.api.post(path, headers=ctx.colleague, json={
-        "result": "Клиент просит перезвонить", "expectedUpdatedAt": assigned["updatedAt"],
-    })
-    assert by_assignee.status_code == 200, by_assignee.text
-    assert [row["status"] for row in _reminders(ctx, offer["id"])] == ["completed", "completed"]
+
+def _second_admin(auth_api, ctx):
+    from tests.auth.test_request_lines import PASSWORD
+
+    user_id = auth_api.service.create_user(username="deputy", password=PASSWORD, role="admin", full_name="deputy")
+    if not ctx.legacy:
+        ctx.registry.set_membership(ctx.owner, ctx.company, user_id, "admin")
+    return user_id, {**auth_api.bearer(auth_api.login("deputy", PASSWORD)), "X-Company-Id": ctx.company}
+
+
+def _assignees(ctx, offer_id, headers=None):
+    return ctx.api.get(f"/api/commercial-offers/{offer_id}/callback-assignees", headers=headers or ctx.admin)
+
+
+@COMPANIES
+def test_admin_assigned_callback_keeps_owner_who_sees_offer_and_can_act(auth_api, monkeypatch, legacy):
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    deputy_id, deputy = _second_admin(auth_api, ctx)
+    offer = _plain_offer(ctx)
+    _mark_sent(ctx, offer["id"])
+    path = f"/api/commercial-offers/{offer['id']}/callback/complete"
+    not_visible = "Исполнитель не видит это КП"
+
+    # Выбор admin — только сотрудники компании с ролью admin/менеджер, которые видят КП.
+    listed = _assignees(ctx, offer["id"])
+    assert listed.status_code == 200, listed.text
+    assert {row["user_id"] for row in listed.json()["assignees"]} == {
+        ctx.owner["id"], deputy_id, ctx.user_ids["creator"],
+    }
+    assert {row["name"] for row in listed.json()["assignees"]} >= {"deputy", "creator"}
+    for headers in (ctx.creator, ctx.colleague, ctx.observer, ctx.supplier):
+        assert _assignees(ctx, offer["id"], headers).status_code == 403
+    for name in ("colleague", "observer", "supplier"):
+        rejected = _schedule(ctx, offer["id"], _iso(timedelta(days=1)), headers=ctx.admin, assigneeId=ctx.user_ids[name])
+        assert (rejected.status_code, rejected.json()["detail"]) == (422, not_visible), name
+
+    assigned = _schedule(ctx, offer["id"], _iso(timedelta(days=1)), headers=ctx.admin, assigneeId=deputy_id)
+    assert assigned.status_code == 200, assigned.text
+    # Перенос без assigneeId — и автором, и admin, и самим исполнителем — оставляет исполнителя.
+    by_author = _schedule(ctx, offer["id"], _iso(timedelta(days=2)), key="callback-key-0002")
+    assert by_author.status_code == 200, by_author.text
+    assert by_author.json()["callback"]["assigneeId"] == deputy_id
+    by_admin = _schedule(ctx, offer["id"], _iso(timedelta(days=3)), headers=ctx.admin, key="callback-key-0003")
+    assert by_admin.json()["callback"]["assigneeId"] == deputy_id
+    by_owner = _schedule(ctx, offer["id"], _iso(timedelta(days=4)), headers=deputy, key="callback-key-0004")
+    assert by_owner.status_code == 200 and by_owner.json()["callback"]["assigneeId"] == deputy_id
+
+    if not legacy:
+        # SIRNICE: клиента передали коллеге — он видит КП, admin назначает ему перезвон чужого КП.
+        moved = ctx.api.put(f"/api/crm/clients/{ctx.client_id}/allocation", headers=ctx.admin, json={
+            "managerId": ctx.user_ids["colleague"], "expectedManagerId": ctx.user_ids["creator"],
+        })
+        assert moved.status_code == 200, moved.text
+        ids = {row["user_id"] for row in _assignees(ctx, offer["id"]).json()["assignees"]}
+        assert ctx.user_ids["colleague"] in ids and ctx.user_ids["creator"] not in ids
+        given = _schedule(ctx, offer["id"], _iso(timedelta(days=4)), headers=ctx.admin, key="callback-key-0005",
+                          assigneeId=ctx.user_ids["colleague"])
+        assert given.status_code == 200, given.text
+        # Исполнитель — не автор КП — переносит (исполнитель прежний) и завершает.
+        moved_by_owner = _schedule(ctx, offer["id"], _iso(timedelta(days=5)), headers=ctx.colleague,
+                                   key="callback-key-0006")
+        assert moved_by_owner.status_code == 200, moved_by_owner.text
+        callback = moved_by_owner.json()["callback"]
+        assert callback["assigneeId"] == ctx.user_ids["colleague"] and callback["history"]
+        taken = _schedule(ctx, offer["id"], _iso(timedelta(days=5)), headers=ctx.colleague, key="callback-key-0007",
+                          assigneeId=ctx.user_ids["creator"])
+        assert taken.status_code == 403, taken.text
+        done = ctx.api.post(path, headers=ctx.colleague, json={
+            "result": "Клиент просит перезвонить", "expectedUpdatedAt": callback["updatedAt"],
+        })
+        assert done.status_code == 200, done.text
+        assert done.json()["callback"]["status"] == "completed"
+        # Без активного перезвона коллега, который не пишет КП, новый не назначает.
+        assert _schedule(ctx, offer["id"], _iso(timedelta(days=6)), headers=ctx.colleague,
+                         key="callback-key-0008").status_code == 403
+    else:
+        done = ctx.api.post(path, headers=deputy, json={
+            "result": "Клиент просит перезвонить", "expectedUpdatedAt": by_owner.json()["callback"]["updatedAt"],
+        })
+        assert done.status_code == 200, done.text
+
+    # Отозванный сотрудник компании не исполнитель.
+    ctx.registry.remove_membership(ctx.owner, ctx.company, deputy_id)
+    assert deputy_id not in {row["user_id"] for row in _assignees(ctx, offer["id"]).json()["assignees"]}
+    revoked = _schedule(ctx, offer["id"], _iso(timedelta(days=7)), headers=ctx.admin, key="callback-key-0009",
+                        assigneeId=deputy_id)
+    assert (revoked.status_code, revoked.json()["detail"]) == (422, not_visible)
+    assert _notification_rows(ctx) == 0
+
+
+@COMPANIES
+def test_first_send_time_equals_mark_time(auth_api, monkeypatch, legacy):
+    from stock_sync_web import offer_actions
+
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    offer = _plain_offer(ctx)
+    # Отдельные часы модуля не должны давать первой отправке своё время: оно берётся из отметки.
+    monkeypatch.setattr(offer_actions, "utc_now", lambda: "2000-01-01T00:00:00")
+    first = _mark_sent(ctx, offer["id"])
+    assert first["firstSentAt"] == first["sentAt"] != "2000-01-01T00:00:00"
 
 
 # --- закрытие и сценарий A+B -------------------------------------------------------------------

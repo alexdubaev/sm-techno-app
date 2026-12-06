@@ -30,6 +30,8 @@ STALE = "Перезвон изменён, обновите страницу"
 RESULT_REQUIRED = "Опишите результат"
 REASON_REQUIRED = "Выберите причину"
 ALREADY_CLOSED = "КП уже закрыто"
+ASSIGNEE_NOT_VISIBLE = "Исполнитель не видит это КП"
+ASSIGN_DENIED = "Назначить перезвон другому сотруднику может администратор."
 NOTE_LIMIT = 500
 RESULT_LIMIT = 500
 
@@ -169,13 +171,16 @@ def offer_stage(row) -> OfferStage:
     return "draft"
 
 
-def record_first_send_in_tx(conn, offer_id, actor_id) -> bool:
-    """В транзакции отметки «Отправлено»: пишет первую отправку один раз. True — записано впервые."""
+def record_first_send_in_tx(conn, offer_id, actor_id, now: str | None = None) -> bool:
+    """В транзакции отметки «Отправлено»: пишет первую отправку один раз. True — записано впервые.
+
+    `now` — время этой отметки (то же, что уходит в `sent_at`), чтобы первая отметка совпадала с ним.
+    """
     cursor = conn.execute(
         """UPDATE commercial_offers
            SET first_sent_at = ?, first_sent_by_user_id = ?, first_sent_source = 'mark'
            WHERE id = ? AND first_sent_at IS NULL""",
-        (utc_now(), actor_id, offer_id),
+        (now or utc_now(), actor_id, offer_id),
     )
     return cursor.rowcount == 1
 
@@ -267,21 +272,68 @@ class OfferActions:
             raise HTTPException(403, WRITE_DENIED)
         return offer
 
-    def _assignee(self, conn, actor, offer, assignee_id):
-        actor_id = int(actor["id"])
+    # --- исполнитель перезвона ---------------------------------------------------------------
+
+    def _staff(self) -> list[dict]:
+        """Активные сотрудники компании с ролью admin или менеджер: [{id, name, role}].
+
+        Новая компания хранит проекцию членства в своей БД (отозванный — `is_active=0`, роль менеджера — `user`).
+        СМ ТЕХНО читает `users.role` и дополнительно членство: отозванный, снабженец и наблюдатель — не сотрудники.
+        """
+        with self.db.connect() as conn:
+            if not self.service.onec_enabled:
+                rows = conn.execute(
+                    """SELECT id, COALESCE(NULLIF(full_name, ''), username) AS name, role FROM users
+                       WHERE is_active = 1 AND role IN ('admin', 'user') ORDER BY name, id"""
+                ).fetchall()
+            else:
+                from stock_sync_web.company_context import LEGACY_COMPANY_ID
+
+                has_memberships = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'platform_company_memberships'"
+                ).fetchone()
+                membership = """AND NOT EXISTS (SELECT 1 FROM platform_company_memberships m
+                    WHERE m.company_id = ? AND m.user_id = u.id AND m.role IN ('revoked', 'supplier', 'observer'))"""
+                rows = conn.execute(
+                    f"""SELECT u.id, COALESCE(NULLIF(u.full_name, ''), u.username) AS name, u.role FROM users u
+                        WHERE u.is_active = 1 AND u.role IN ('admin', 'user', 'manager')
+                        {membership if has_memberships else ''} ORDER BY name, u.id""",
+                    (LEGACY_COMPANY_ID,) if has_memberships else (),
+                ).fetchall()
+        return [{"id": int(row["id"]), "name": row["name"] or "", "role": row["role"]} for row in rows]
+
+    def _sees_offer(self, person, offer_id) -> bool:
+        """Видит ли сотрудник КП — то же правило журнала, что и для текущего пользователя."""
+        try:
+            self.service.get_commercial_offer_for_user(
+                offer_id=offer_id, user_id=person["id"], is_admin=person["role"] == "admin",
+            )
+        except (ValueError, PermissionError):
+            return False
+        return True
+
+    def _eligible(self, offer_id) -> list[dict]:
+        return [person for person in self._staff() if self._sees_offer(person, offer_id)]
+
+    def callback_assignees(self, actor, offer_id) -> dict:
+        """Кому admin может назначить перезвон по КП: сотрудники компании (admin/менеджер), которые видят КП."""
         if actor.get("role") != "admin":
-            if assignee_id is not None and int(assignee_id) != actor_id:
-                raise HTTPException(403, "Назначить перезвон другому сотруднику может администратор.")
-            return actor_id
-        if assignee_id is None:
-            author = _get(offer, "created_by_user_id")
-            assignee_id = int(author) if author is not None else actor_id
-        row = conn.execute(
-            "SELECT id FROM users WHERE id = ? AND is_active = 1 AND role IN ('user', 'admin')", (assignee_id,),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(422, "Выберите активного сотрудника компании.")
-        return int(row["id"])
+            raise HTTPException(403, ASSIGN_DENIED)
+        self._read(actor, offer_id)
+        return {"assignees": [{"user_id": person["id"], "name": person["name"]} for person in self._eligible(offer_id)]}
+
+    def _admin_candidate(self, offer_id, user_id) -> int | None:
+        """`user_id`, если ему можно назначить перезвон по КП, иначе None."""
+        staff = {person["id"]: person for person in self._staff()}
+        person = staff.get(int(user_id))
+        return person["id"] if person is not None and self._sees_offer(person, offer_id) else None
+
+    def _active_owner(self, offer_id) -> int | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT owner_user_id FROM crm_reminders WHERE offer_id = ? AND status = 'active'", (offer_id,),
+            ).fetchone()
+        return None if row is None else int(row["owner_user_id"])
 
     # --- чтение -------------------------------------------------------------------------------
 
@@ -388,18 +440,45 @@ class OfferActions:
             due = canonical_utc_instant(due_at if isinstance(due_at, str) else "")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        offer = self._write(actor, offer_id)
+        actor_id = int(actor["id"])
+        is_admin = actor.get("role") == "admin"
+        # Писать может автор КП или admin; исполнитель активного перезвона — только переносить его.
+        offer = self._participant_offer(actor, offer_id)
+        writer = self.can_write(actor, offer)
+        if not writer and self._active_owner(offer_id) != actor_id:
+            raise HTTPException(403, WRITE_DENIED)
+        if not is_admin and assignee_id is not None and int(assignee_id) != actor_id:
+            raise HTTPException(403, ASSIGN_DENIED)
         client_id = offer_crm_client_id(self.db, offer)
         if client_id is None:
             raise HTTPException(409, NO_CLIENT)
-        actor_id = int(actor["id"])
+        # Выбор admin проверяется до транзакции: исполнитель — сотрудник компании, который видит КП.
+        default_assignee = None
+        if is_admin:
+            if assignee_id is not None:
+                if self._admin_candidate(offer_id, assignee_id) is None:
+                    raise HTTPException(422, ASSIGNEE_NOT_VISIBLE)
+            else:
+                author = _get(offer, "created_by_user_id")
+                default_assignee = self._admin_candidate(offer_id, int(author) if author is not None else actor_id)
         with self.db.transaction(immediate=True) as conn:
             if conn.execute("SELECT 1 FROM commercial_offer_closures WHERE offer_id = ?", (offer_id,)).fetchone():
                 raise HTTPException(409, OFFER_CLOSED)
-            assignee = self._assignee(conn, actor, offer, assignee_id)
             active = conn.execute(
                 "SELECT * FROM crm_reminders WHERE offer_id = ? AND status = 'active'", (offer_id,),
             ).fetchone()
+            if not writer and (active is None or int(active["owner_user_id"]) != actor_id):
+                raise HTTPException(409 if active is None else 403, NO_ACTIVE if active is None else WRITE_DENIED)
+            if assignee_id is not None:
+                assignee = int(assignee_id)
+            elif active is not None:
+                assignee = int(active["owner_user_id"])  # перенос без выбора не меняет исполнителя
+            elif is_admin:
+                if default_assignee is None:
+                    raise HTTPException(422, ASSIGNEE_NOT_VISIBLE)
+                assignee = default_assignee
+            else:
+                assignee = actor_id
             if active is None:
                 now = utc_now()
                 try:

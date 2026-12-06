@@ -137,22 +137,23 @@ def test_queue_visibility_for_manager_admin_observer_and_supplier(auth_api, monk
     assert {item["can_write"] for item in observed["items"]} == {False}
     assert observed["can_filter_responsible"] is True
 
-    # Admin назначает перезвон коллеге: ответственный по КП — исполнитель перезвона.
-    assigned = _schedule(ctx, sent["id"], _iso(timedelta(days=2)), headers=ctx.admin,
-                         assigneeId=ctx.user_ids["colleague"])
+    # Admin назначает перезвон другому сотруднику, который видит КП: ответственный — исполнитель перезвона.
+    assignee = ctx.owner["id"]
+    assigned = _schedule(ctx, sent["id"], _iso(timedelta(days=2)), headers=ctx.admin, assigneeId=assignee)
     assert assigned.status_code == 200, assigned.text
+    assignee_name = assigned.json()["callback"]["assigneeName"]
     admin = _queue(ctx, ctx.admin)
     assert set(_buckets(admin)) == own_keys
     assert {item["can_write"] for item in admin["items"]} == {True}
-    assert admin["responsibles"] == [
-        {"user_id": ctx.user_ids["colleague"], "name": "colleague"},
+    assert admin["responsibles"] == sorted([
+        {"user_id": assignee, "name": assignee_name},
         {"user_id": ctx.user_ids["creator"], "name": "creator"},
-    ]
-    filtered = _queue(ctx, ctx.admin, responsible_id=ctx.user_ids["colleague"])
+    ], key=lambda person: (person["name"].casefold(), person["user_id"]))
+    filtered = _queue(ctx, ctx.admin, responsible_id=assignee)
     assert set(_buckets(filtered)) == {f"offer:{sent['id']}"}
     assert filtered["counts"]["contact_due"] == 1 and filtered["counts"]["offer_not_sent"] == 0
     # Менеджеру параметр ответственного не сужает и не расширяет выдачу.
-    assert set(_buckets(_queue(ctx, responsible_id=ctx.user_ids["colleague"]))) == own_keys
+    assert set(_buckets(_queue(ctx, responsible_id=assignee))) == own_keys
 
     # Другая компания изолирована: КП и заявки этой компании там не видны.
     other_company = ctx.registry.create_company(ctx.owner, name="Other synthetic", operation_key="queue-other-company")
@@ -206,17 +207,20 @@ def test_queue_horizon_is_thirty_days_except_callback_and_acceptance(auth_api, m
 
     old_request, edge_request, new_request = (_answered_request(ctx, f"horizon-answer-{n}") for n in "abc")
     names = ("draft_old", "draft_edge", "draft_new", "sent_old", "sent_edge_out", "sent_edge_in", "sent_new",
-             "sent_old_callback", "accepted_old")
+             "sent_old_callback", "accepted_old", "draft_old_callback")
     offers = {name: _plain_offer(ctx) for name in names}
     for name, offer in offers.items():
         if name.startswith(("sent", "accepted")):
             _mark_sent(ctx, offer["id"])
     assert _schedule(ctx, offers["sent_old_callback"]["id"], _iso(timedelta(days=2)), key="horizon-callback-1").status_code == 200
     _accept(ctx, offers["accepted_old"]["id"])
+    # Черновик с активным перезвоном виден при любой давности, как и любое КП с перезвоном.
+    assert _schedule(ctx, offers["draft_old_callback"]["id"], _iso(timedelta(days=2)),
+                     key="horizon-callback-2").status_code == 200
 
     age = {"draft_old": outside * 2, "draft_edge": inside, "draft_new": timedelta(days=1), "sent_old": outside * 2,
            "sent_edge_out": outside, "sent_edge_in": inside, "sent_new": timedelta(days=1),
-           "sent_old_callback": outside * 3, "accepted_old": outside * 3}
+           "sent_old_callback": outside * 3, "accepted_old": outside * 3, "draft_old_callback": outside * 3}
     with ctx.db.transaction() as conn:
         for name, delta in age.items():
             stamp = _naive(now - delta)
@@ -246,10 +250,11 @@ def test_queue_horizon_is_thirty_days_except_callback_and_acceptance(auth_api, m
         f"offer:{offers['draft_edge']['id']}", f"offer:{offers['draft_new']['id']}",
         f"offer:{offers['sent_edge_in']['id']}", f"offer:{offers['sent_new']['id']}",
         f"offer:{offers['sent_old_callback']['id']}", f"offer:{offers['accepted_old']['id']}",
+        f"offer:{offers['draft_old_callback']['id']}",
     }
-    assert queue["counts"] == {"answer_no_offer": 2, "offer_not_sent": 2, "contact_due": 3, "accepted_no_invoice": 1,
+    assert queue["counts"] == {"answer_no_offer": 2, "offer_not_sent": 3, "contact_due": 3, "accepted_no_invoice": 1,
                                "contact_due_urgent": 2}
-    # Застрявшие: оба ответа, оба черновика и две отправки без срока; перезвон через 2 дня — не застрял.
-    assert queue["stuck_count"] == 6
+    # Застрявшие: оба ответа, три черновика и две отправки без срока; перезвон через 2 дня — не застрял.
+    assert queue["stuck_count"] == 7
     assert queue["items"] and {item["key"] for item in ActionQueue(context).build(only_stuck=True, now=now)["items"]} \
         == keys - {f"offer:{offers['sent_old_callback']['id']}", f"offer:{offers['accepted_old']['id']}"}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  BUCKET_LABELS, CLOSE_REASON_LABELS, formatMoscowDateTime, sinceLabel, offerNextStep, offerStageView,
+  BUCKET_LABELS, CLOSE_REASON_LABELS, NO_CALLBACK_LABEL, OFFER_STAGE_LABELS, callbackDueView, callbackIsDue,
+  formatMoscowDateTime, sinceLabel, offerNextStep, offerStageView,
 } from '@/components/offers/offer-status';
 
 describe('offerStageView', () => {
@@ -76,5 +77,33 @@ describe('sinceLabel', () => {
 
   it('без даты ничего не придумывает', () => {
     expect(sinceLabel('contact_due', '', now)).toBe('');
+  });
+});
+
+describe('срок перезвона', () => {
+  it('очередь и следующий шаг КП берут подпись перезвона из одного места', () => {
+    const dueAt = '2026-12-08T06:00:00Z';
+    expect(callbackDueView({ dueAt, overdue: false, urgent: false })).toEqual({
+      tone: 'normal', label: offerNextStep({ stage: 'sent', callback: { dueAt } }), title: 'Перезвон 08.12 09:00 (МСК)',
+    });
+    expect(callbackDueView({ dueAt, overdue: false, urgent: true })?.tone).toBe('soon');
+    expect(callbackDueView({ dueAt: '2026-12-06T07:00:00Z', overdue: true, urgent: true })).toMatchObject({
+      tone: 'overdue', label: 'Просрочено · 06.12 10:00',
+    });
+    expect(callbackDueView({ dueAt: null, overdue: false, urgent: true })).toMatchObject({ tone: 'soon', label: 'Дата не назначена' });
+    expect(NO_CALLBACK_LABEL).toBe('Дата не назначена');
+  });
+
+  it('наступление срока считает по серверной дате (наивная строка — UTC)', () => {
+    const now = new Date('2026-12-06T09:30:00Z');
+    expect(callbackIsDue('2026-12-06T10:00:00', now)).toBe(false);
+    expect(callbackIsDue('2026-12-06T09:00:00', now)).toBe(true);
+    expect(callbackIsDue('2026-12-06T09:30:00Z', now)).toBe(true);
+    expect(callbackIsDue(null, now)).toBe(false);
+  });
+
+  it('короткие подписи стадий, включая «Закрыто», — в модуле подписей', () => {
+    expect(OFFER_STAGE_LABELS).toEqual({ draft: 'Черновик', sent: 'Отправлено', accepted: 'Согласовано', closed: 'Закрыто' });
+    expect(offerStageView({ stage: 'closed' }).label).toBe('Закрыто');
   });
 });

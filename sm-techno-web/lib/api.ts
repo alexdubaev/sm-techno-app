@@ -9,6 +9,7 @@ import type {
   OfferFunnel,
   CommercialOffer,
   OfferCallback,
+  OfferCallbackAssignee,
   CommercialOfferDetails,
   CommercialOfferDraftLine,
   Contract,
@@ -1515,6 +1516,18 @@ export async function scheduleOfferCallback(
     `/api/commercial-offers/${offerId}/callback`,
     { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
     "Не удалось назначить перезвон.",
+  );
+}
+
+/** Только admin: сотрудники компании (admin/менеджер), которые видят КП и могут вести его перезвон. */
+export async function fetchOfferCallbackAssignees(
+  offerId: number,
+  companyId?: string,
+): Promise<{ assignees: OfferCallbackAssignee[] }> {
+  return requestJsonWithInit<{ assignees: OfferCallbackAssignee[] }>(
+    `/api/commercial-offers/${offerId}/callback-assignees`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {} },
+    "Не удалось загрузить список исполнителей.",
   );
 }
 

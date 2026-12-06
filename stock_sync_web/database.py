@@ -2854,7 +2854,7 @@ class WebDatabase(Database):
                 from stock_sync_web.request_offers import record_offer_sent_in_tx
                 record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name)
             # Первая отправка пишется один раз; повтор меняет только sent_at/sent_to (последнюю отметку).
-            first_send = record_first_send_in_tx(conn, offer_id, actor_id)
+            first_send = record_first_send_in_tx(conn, offer_id, actor_id, now)
             if self.crm_allocation_enabled and actor_id is not None:
                 if first_send:
                     from stock_sync_web.crm_pipeline import record_offer_sent

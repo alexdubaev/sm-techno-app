@@ -80,8 +80,7 @@ function QueueContent({ companyId }: { companyId: string }) {
         : 'Нет записей по выбранным условиям.'}
     </output>}
     {!!items.length && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 lg:grid-cols-2">
-      {items.map((item) => <ActionCard key={item.key} item={item} companyId={companyId}
-        assignees={data?.responsibles.map((person) => ({ id: person.user_id, name: person.name }))} onDone={reload} />)}
+      {items.map((item) => <ActionCard key={item.key} item={item} companyId={companyId} onDone={reload} />)}
     </div>}
   </div>;
 }

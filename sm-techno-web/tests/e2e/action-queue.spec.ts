@@ -99,6 +99,11 @@ async function press(page: Page, locator: Locator) {
 }
 
 const queuePath = (api: Api, query = '') => `/crm/actions?companyId=${api.companyId}${query}`;
+/** Есть ли у элемента фон: цвет или градиент (в «Стекле» тона бейджей — градиенты). */
+const hasBackground = (node: Element) => {
+  const style = getComputedStyle(node);
+  return style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none';
+};
 
 for (const company of companies) {
   test.describe(company.label, () => {
@@ -147,6 +152,21 @@ for (const company of companies) {
       await page.goto(queuePath(manager, '&bucket=offer_not_sent'));
       const draft = card(page, offer.number);
       await expect(draft).toContainText('КП готово, не отправлено');
+      // Оформление CRM действует на карточке: у бейджа группы есть фон, у карточки — рамка.
+      expect(await draft.locator('.crm-badge').first().evaluate(hasBackground)).toBe(true);
+      expect(await draft.evaluate((node) => getComputedStyle(node).borderTopWidth)).not.toBe('0px');
+      if ((page.viewportSize()?.width ?? 1280) < 768) {
+        // На телефоне широкое только основное действие; «Скачать Excel» и «Закрыть КП» компактные, касание ≥ 44 px.
+        const cardBox = (await draft.boundingBox())!;
+        const primaryBox = (await draft.getByRole('button', { name: 'Отметить отправку' }).boundingBox())!;
+        expect(primaryBox.width).toBeGreaterThan(cardBox.width / 2);
+        for (const name of ['Скачать Excel', 'Закрыть КП']) {
+          const box = (await draft.getByRole('button', { name }).boundingBox())!;
+          expect(box.width).toBeLessThan(cardBox.width / 3);
+          expect(Math.round(box.width)).toBeGreaterThanOrEqual(44);
+          expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
+        }
+      }
 
       const download = page.waitForEvent('download');
       await press(page, draft.getByRole('button', { name: 'Скачать Excel' }));
@@ -337,6 +357,8 @@ for (const company of companies) {
       await page.goto(`/commercial-offers?companyId=${manager.companyId}`);
       await expect(page.getByRole('link', { name: draft.number, exact: true }).first()).toBeVisible();
       const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+      // Бейдж статуса в журнале с тоновым фоном (оформление CRM действует и вне раздела CRM).
+      expect(await page.locator('[data-stage]').first().evaluate(hasBackground)).toBe(true);
       if ((page.viewportSize()?.width ?? 1280) < 768) {
         expect(await noOverflow()).toBe(true);
         await expect(page.getByRole('table')).toHaveCount(0);

@@ -14,9 +14,11 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
-const auth = vi.hoisted(() => ({ isObserver: false }));
+const auth = vi.hoisted(() => ({ isObserver: false, role: 'manager' }));
 vi.mock('@/components/auth-provider', () => ({
-  useAuth: () => ({ companyId: 'company-b', isAdmin: false, isObserver: auth.isObserver, user: { id: 2 }, company: { role: 'user' } }),
+  useAuth: () => ({
+    companyId: 'company-b', isAdmin: auth.role === 'admin', isObserver: auth.isObserver, user: { id: 2 }, company: { role: auth.role },
+  }),
 }));
 vi.mock('@/components/app-shell', () => ({ AppShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 
@@ -43,6 +45,7 @@ const journal = [
 beforeEach(() => {
   nav.search = '';
   auth.isObserver = false;
+  auth.role = 'manager';
   server.use(http.get('/api/commercial-offers', () => HttpResponse.json({ items: journal })));
 });
 
@@ -120,4 +123,65 @@ it('offers return to work on a closed offer', async () => {
   const block = (await screen.findByRole('heading', { name: 'Следующий шаг' })).closest('section') as HTMLElement;
   expect(within(block).getByText(/Закрыто: Срок/)).toBeInTheDocument();
   expect(within(block).getByRole('button', { name: 'Вернуть в работу' })).toBeInTheDocument();
+});
+
+const activeCallback = (over: Record<string, unknown> = {}) => ({
+  id: 9, offerId: 5, dueAt: '2026-12-20T07:00:00Z', assigneeId: 2, assigneeName: 'Исполнитель', status: 'active',
+  result: '', updatedAt: '2026-12-05T10:00:00', history: [], ...over,
+});
+
+it('lets an agreed offer be closed from the offer card', async () => {
+  viewport(false);
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({
+    offer: offer(5, { stage: 'accepted', sentAt: '2026-12-05T10:00:00', acceptedAt: '2026-12-05T11:00:00' }), lines: [],
+  })));
+  render(<CommercialOfferDetailsPage />);
+  const block = (await screen.findByRole('heading', { name: 'Следующий шаг' })).closest('section') as HTMLElement;
+  expect(within(block).getByRole('button', { name: 'Закрыть КП' })).toBeInTheDocument();
+});
+
+it('lets the callback assignee who is not the author reschedule and complete it, but not close the offer', async () => {
+  viewport(false);
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({
+    offer: offer(5, { stage: 'sent', sentAt: '2026-12-05T10:00:00', canWrite: false, callback: activeCallback() }), lines: [],
+  })));
+  render(<CommercialOfferDetailsPage />);
+  const block = (await screen.findByRole('heading', { name: 'Следующий шаг' })).closest('section') as HTMLElement;
+  expect(within(block).getByRole('button', { name: 'Перезвон' })).toBeInTheDocument();
+  expect(within(block).getByRole('button', { name: 'Перенести перезвон' })).toBeInTheDocument();
+  expect(within(block).queryByRole('button', { name: 'Закрыть КП' })).not.toBeInTheDocument();
+});
+
+it('gives an admin the assignee list of people who can see the offer', async () => {
+  viewport(false);
+  auth.role = 'admin';
+  const requested: string[] = [];
+  server.use(
+    http.get('/api/commercial-offers/5', () => HttpResponse.json({
+      offer: offer(5, { stage: 'sent', sentAt: '2026-12-05T10:00:00', callback: activeCallback() }), lines: [],
+    })),
+    http.get('/api/commercial-offers/5/callback-assignees', ({ request }) => {
+      requested.push(request.headers.get('X-Company-Id') ?? '');
+      return HttpResponse.json({ assignees: [{ user_id: 2, name: 'Исполнитель' }, { user_id: 8, name: 'Заместитель' }] });
+    }),
+  );
+  const user = userEvent.setup();
+  render(<CommercialOfferDetailsPage />);
+  await user.click(await screen.findByRole('button', { name: 'Перенести перезвон' }));
+  const picker = await screen.findByRole('combobox', { name: 'Исполнитель' });
+  expect(await within(picker).findByRole('option', { name: 'Заместитель' })).toBeInTheDocument();
+  expect(within(picker).getByRole('option', { name: 'Не менять (Исполнитель)' })).toBeInTheDocument();
+  expect(requested).toEqual(['company-b']);
+});
+
+it('scopes the journal and the offer card in the CRM styles so badges, panels and controls are styled', async () => {
+  viewport(true);
+  const { unmount } = render(<CommercialOffersPage />);
+  const card = (await screen.findByText('ООО Ромашка')).closest('li') as HTMLElement;
+  expect(card.closest('.crm-request-ui')).not.toBeNull();
+  unmount();
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({ offer: offer(5), lines: [] })));
+  render(<CommercialOfferDetailsPage />);
+  const block = (await screen.findByRole('heading', { name: 'Следующий шаг' })).closest('section') as HTMLElement;
+  expect(block.closest('.crm-request-ui')).not.toBeNull();
 });

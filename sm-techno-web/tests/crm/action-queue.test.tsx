@@ -6,7 +6,8 @@ import { ActionQueuePage } from '@/components/crm/action-queue/action-queue-page
 import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
 import { DuePicker, noDue } from '@/components/supply/request-chat';
 import {
-  closeCommercialOffer, completeOfferCallback, fetchActionQueue, markCommercialOfferSent, scheduleOfferCallback,
+  closeCommercialOffer, completeOfferCallback, fetchActionQueue, fetchOfferCallbackAssignees, markCommercialOfferSent,
+  scheduleOfferCallback,
 } from '@/lib/api';
 import type { ActionItem, ActionQueue } from '@/lib/types';
 
@@ -30,6 +31,7 @@ vi.mock('@/lib/api', async (original) => ({
   scheduleOfferCallback: vi.fn(),
   completeOfferCallback: vi.fn(),
   closeCommercialOffer: vi.fn(),
+  fetchOfferCallbackAssignees: vi.fn(),
 }));
 
 const NOW = new Date('2026-12-06T09:00:00Z');
@@ -234,9 +236,10 @@ describe('карточка очереди', () => {
     expect(first[1]).not.toHaveProperty('assigneeId');
   });
 
-  it('администратор выбирает исполнителя перезвона', async () => {
+  it('администратор выбирает исполнителя перезвона из тех, кто видит КП', async () => {
     auth.role = 'admin';
     vi.mocked(scheduleOfferCallback).mockResolvedValue({ callback: callback() });
+    vi.mocked(fetchOfferCallbackAssignees).mockResolvedValue({ assignees: [{ user_id: 6, name: 'Видит КП' }] });
     vi.mocked(fetchActionQueue).mockResolvedValue(counted(
       [item({ bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, stage: 'sent' } })],
       { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }, { user_id: 6, name: 'Второй' }] },
@@ -245,10 +248,51 @@ describe('карточка очереди', () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(await screen.findByRole('button', { name: 'Назначить перезвон' }));
     await user.click(screen.getByRole('button', { name: 'Через 3 дня в 10:00' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Исполнитель' }), '6');
+    const picker = screen.getByRole('combobox', { name: 'Исполнитель' });
+    await within(picker).findByRole('option', { name: 'Видит КП' });
+    // Список — из GET …/callback-assignees, а не из ответственных очереди.
+    expect(within(picker).queryByRole('option', { name: 'Второй' })).toBeNull();
+    expect(fetchOfferCallbackAssignees).toHaveBeenCalledWith(34, SIRNICE);
+    await user.selectOptions(picker, '6');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Назначить перезвон' }));
     await waitFor(() => expect(scheduleOfferCallback).toHaveBeenCalled());
     expect(vi.mocked(scheduleOfferCallback).mock.calls[0][1].assigneeId).toBe(6);
+  });
+
+  it('у менеджера списка исполнителей нет и он не запрашивается', async () => {
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, stage: 'sent' } }));
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(card.getByRole('button', { name: 'Назначить перезвон' }));
+    expect(screen.queryByRole('combobox', { name: 'Исполнитель' })).toBeNull();
+    expect(fetchOfferCallbackAssignees).not.toHaveBeenCalled();
+  });
+
+  it('исполнитель перезвона, не автор КП, видит «Перезвон», но не закрытие', async () => {
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'callback', due_at: '2026-12-06T07:00:00Z', overdue: true,
+      callback: callback({ assigneeId: 5 }), can_write: false, offer: { ...item().offer!, stage: 'sent' } }));
+    expect(card.getByRole('button', { name: 'Перезвон' })).toBeInTheDocument();
+    expect(card.queryByRole('button', { name: 'Закрыть КП' })).toBeNull();
+  });
+
+  it('чужой перезвон без права записи не даёт действий', async () => {
+    const card = await open(item({ bucket: 'contact_due', primary_action: 'callback', due_at: '2026-12-06T07:00:00Z', overdue: true,
+      callback: callback({ assigneeId: 6 }), can_write: false, offer: { ...item().offer!, stage: 'sent' } }));
+    expect(card.queryByRole('button')).toBeNull();
+  });
+
+  it('согласованное КП можно закрыть из очереди', async () => {
+    const card = await open(item({ bucket: 'accepted_no_invoice', primary_action: 'check_invoice', offer: { ...item().offer!, stage: 'accepted' } }));
+    expect(card.getByRole('button', { name: 'Закрыть КП' })).toBeInTheDocument();
+  });
+
+  it('на телефоне широкое только основное действие, «Скачать Excel» и «Закрыть КП» компактные', async () => {
+    const card = await open(item());
+    expect(card.getByRole('button', { name: 'Отметить отправку' }).className).toMatch(/\bflex-1\b/);
+    for (const name of ['Скачать Excel', 'Закрыть КП']) {
+      const button = card.getByRole('button', { name });
+      expect(button.className).not.toMatch(/\b(w-full|flex-1)\b/);
+      expect(button.className).toMatch(/\bmin-h-11\b/);
+      expect(button.className).toMatch(/\bmin-w-11\b/);
+    }
   });
 
   it('завершение перезвона требует результат и шлёт версию записи', async () => {

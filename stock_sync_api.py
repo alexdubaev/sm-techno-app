@@ -2684,6 +2684,15 @@ def _offer_response(bundle: dict[str, Any], current_user: dict[str, Any]) -> dic
     return {"offer": _serialize_commercial_offer_details(bundle, current_user)["offer"]}
 
 
+@app.get("/api/commercial-offers/{offer_id}/callback-assignees")
+def list_commercial_offer_callback_assignees(
+    offer_id: int,
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    """Только admin: сотрудники компании (admin/менеджер), которые видят КП и могут вести его перезвон."""
+    return _offer_actions().callback_assignees(current_user, offer_id)
+
+
 @app.post("/api/commercial-offers/{offer_id}/callback")
 def schedule_commercial_offer_callback(
     offer_id: int,

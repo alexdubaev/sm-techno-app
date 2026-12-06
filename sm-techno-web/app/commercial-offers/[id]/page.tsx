@@ -3,6 +3,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 
 import { Table } from "@/components/ui/table";
+import { CircleX } from "lucide-react";
 import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
 import { useParams, useSearchParams } from "next/navigation";
@@ -18,7 +19,13 @@ import {
 } from "@/components/crm/action-queue/offer-action-sheets";
 import { OfferAcceptancePanel } from "@/components/offers/offer-acceptance-panel";
 import { OfferStageBadge, formatOfferMoney as formatMoney } from "@/components/offers/offer-journal-cards";
-import { CLOSE_REASON_LABELS, formatMoscowDateTime, offerNextStep, offerStageView } from "@/components/offers/offer-status";
+import {
+  CLOSE_REASON_LABELS,
+  callbackIsDue,
+  formatMoscowDateTime,
+  offerNextStep,
+  offerStageView,
+} from "@/components/offers/offer-status";
 import { requestUi } from "@/components/requests/request-api";
 import {
   ResizableTableHeader,
@@ -50,7 +57,7 @@ export default function CommercialOfferDetailsPage() {
 }
 
 function CommercialOfferDetailsContent() {
-  const { isObserver, companyId: authCompanyId, company } = useAuth();
+  const { isObserver, companyId: authCompanyId, company, user } = useAuth();
   const companyId = authCompanyId ?? undefined;
   const searchParams = useSearchParams();
   const justSaved = searchParams.get("saved") === "1";
@@ -155,9 +162,13 @@ function CommercialOfferDetailsContent() {
   const canWrite = Boolean(offer) && !isObserver && offer?.canWrite !== false;
   const stage = offer ? offerStageView(offer).stage : null;
   const callback = offer?.callback ?? null;
-  const callbackDue = callback ? new Date(callback.dueAt).getTime() <= Date.now() : false;
-  const actionButton = `${requestUi.button} w-full sm:w-auto`;
-  const primaryButton = `${requestUi.primary} w-full sm:w-auto`;
+  const callbackDue = callback ? callbackIsDue(callback.dueAt) : false;
+  // Исполнитель перезвона, назначенный администратором, переносит и завершает его, даже если КП писал не он.
+  const canCallback = Boolean(offer) && !isObserver && Boolean(callback) && (canWrite || callback?.assigneeId === user?.id);
+  // На телефоне широкое только основное действие; вторичные — компактные, с касанием не меньше 44 px.
+  const actionButton = `${requestUi.button} shrink-0`;
+  const primaryButton = `${requestUi.primary} min-w-0 flex-1 sm:flex-none`;
+  const compactButton = `${requestUi.button} inline-flex min-w-11 shrink-0 items-center justify-center gap-1.5`;
   const nextStep = offer ? (
     <section aria-labelledby="offer-next-step" className="crm-panel grid min-w-0 gap-2 p-3">
       <h2 id="offer-next-step" className="text-sm font-bold">Следующий шаг</h2>
@@ -168,24 +179,26 @@ function CommercialOfferDetailsContent() {
         {callback && stage === "sent" ? ` · исполнитель ${callback.assigneeName || "не указан"}` : ""}
         {stage === "closed" && offer.closure?.reason ? ` (${CLOSE_REASON_LABELS[offer.closure.reason] ?? offer.closure.reason})` : ""}
       </p>
-      {canWrite ? (
-        <div className="flex flex-wrap gap-2">
-          {stage === "draft" ? (
+      {canWrite || canCallback ? (
+        <div className="flex flex-wrap items-stretch gap-2">
+          {canWrite && stage === "draft" ? (
             <button type="button" className={primaryButton} onClick={() => setSheet("mark")}>Отметить отправку</button>
           ) : null}
-          {stage === "sent" && !callback ? (
+          {canWrite && stage === "sent" && !callback ? (
             <button type="button" className={primaryButton} onClick={() => setSheet("callback")}>Назначить перезвон</button>
           ) : null}
-          {stage === "sent" && callback ? (
+          {canCallback && stage === "sent" && callback ? (
             <>
               <button type="button" className={callbackDue ? primaryButton : actionButton} onClick={() => setSheet("complete")}>Перезвон</button>
               <button type="button" className={actionButton} onClick={() => setSheet("callback")}>Перенести перезвон</button>
             </>
           ) : null}
-          {stage === "draft" || stage === "sent" ? (
-            <button type="button" className={actionButton} onClick={() => setSheet("close")}>Закрыть КП</button>
+          {canWrite && (stage === "draft" || stage === "sent" || stage === "accepted") ? (
+            <button type="button" className={compactButton} onClick={() => setSheet("close")}>
+              <CircleX className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Закрыть КП</span>
+            </button>
           ) : null}
-          {stage === "closed" ? (
+          {canWrite && stage === "closed" ? (
             <button type="button" className={primaryButton} disabled={isReopening} onClick={() => void handleReopen()}>
               {isReopening ? "Возвращаем..." : "Вернуть в работу"}
             </button>
@@ -195,7 +208,8 @@ function CommercialOfferDetailsContent() {
       <MarkSentSheet open={sheet === "mark"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
         companyId={companyId} onDone={() => afterAction("КП отмечено как отправленное.")} />
       <CallbackSheet open={sheet === "callback"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
-        companyId={companyId} current={callback} onDone={() => afterAction("Перезвон сохранён.")} />
+        companyId={companyId} current={callback} chooseAssignee={company?.role === "admin"}
+        onDone={() => afterAction("Перезвон сохранён.")} />
       {callback ? (
         <CompleteCallbackSheet open={sheet === "complete"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
           companyId={companyId} callback={callback} onReschedule={() => setSheet("callback")}
@@ -208,7 +222,7 @@ function CommercialOfferDetailsContent() {
 
   return (
     <AppShell>
-      <div className="app-surface app-work-table-page flex flex-col gap-2 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
+      <div className="crm-request-ui app-surface app-work-table-page flex flex-col gap-2 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
         <header className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -244,7 +258,7 @@ function CommercialOfferDetailsContent() {
               type="button"
               onClick={() => void handleDownload("output")}
               disabled={!details}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               Скачать Excel
             </button>
@@ -252,7 +266,7 @@ function CommercialOfferDetailsContent() {
               type="button"
               onClick={() => void handleDownload("source")}
               disabled={!offer?.hasSourceFile}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               Исходник
             </button>

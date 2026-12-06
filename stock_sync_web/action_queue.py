@@ -120,10 +120,11 @@ class ActionQueue:
                 continue
             callback = state["callback"]
             first_sent_at = row.get("first_sent_at") or row.get("sent_at") or None
-            if bucket == "offer_not_sent" and not _fresh(row.get("created_at"), cutoff):
-                continue
-            if bucket == "contact_due" and callback is None and not _fresh(first_sent_at, cutoff):
-                continue
+            # Горизонт не действует на КП с активным перезвоном (любой стадии) и с активным согласием.
+            if callback is None and bucket != "accepted_no_invoice":
+                anchor = row.get("created_at") if bucket == "offer_not_sent" else first_sent_at
+                if not _fresh(anchor, cutoff):
+                    continue
             due_at = callback["dueAt"] if callback else None
             overdue = bool(due_at) and _instant(due_at) < now
             if bucket == "contact_due":

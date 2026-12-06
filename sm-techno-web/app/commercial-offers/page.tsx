@@ -14,7 +14,13 @@ import {
   formatOfferMoney as formatMoney,
   offerRequestLabel as requestLabel,
 } from "@/components/offers/offer-journal-cards";
-import { formatMoscowDateTime, offerNextStep, offerStageView, type OfferStage } from "@/components/offers/offer-status";
+import {
+  OFFER_STAGE_LABELS,
+  formatMoscowDateTime,
+  offerNextStep,
+  offerStageView,
+  type OfferStage,
+} from "@/components/offers/offer-status";
 import { useMobileRequestViewport } from "@/components/requests/mobile-request-header";
 import {
   ResizableTableHeader,
@@ -40,10 +46,7 @@ const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
 
 const STAGE_FILTERS: { value: "all" | OfferStage; label: string }[] = [
   { value: "all", label: "Все" },
-  { value: "draft", label: offerStageView({ stage: "draft" }).label },
-  { value: "sent", label: offerStageView({ stage: "sent" }).label },
-  { value: "accepted", label: offerStageView({ stage: "accepted" }).label },
-  { value: "closed", label: "Закрыто" },
+  ...(["draft", "sent", "accepted", "closed"] as const).map((value) => ({ value, label: OFFER_STAGE_LABELS[value] })),
 ];
 
 export default function CommercialOffersPage() {
@@ -122,7 +125,7 @@ export default function CommercialOffersPage() {
 
   return (
     <AppShell>
-      <div className="app-surface app-work-table-page flex flex-col gap-1.5 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
+      <div className="crm-request-ui app-surface app-work-table-page flex flex-col gap-1.5 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
         <header className="flex flex-wrap items-start justify-between gap-1.5">
           <div>
             <h1 className="text-[17px] font-[650] leading-none tracking-[-0.04em] text-[var(--text-primary)]">

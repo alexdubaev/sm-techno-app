@@ -418,6 +418,9 @@ export type OfferCallback = {
   history: { oldDueAt: string; newDueAt: string; createdAt: string }[];
 };
 
+/** Кому admin может назначить перезвон по КП (GET /api/commercial-offers/{id}/callback-assignees). */
+export type OfferCallbackAssignee = { user_id: number; name: string };
+
 /** Согласие клиента по КП (снимок выбранных строк). acceptedAt — наивная UTC-строка. */
 export type OfferAcceptance = {
   id: number;

@@ -1,6 +1,6 @@
 // Единственное место подписей стадий КП, причин закрытия и групп очереди «Требует действия».
 // Журнал, карточка КП, блок КП заявки и очередь берут подписи отсюда, копий в экранах не заводим.
-import { parseServerDate, type StatusTone } from '@/components/requests/request-status';
+import { parseServerDate, type DueView, type StatusTone } from '@/components/requests/request-status';
 import type { ActionBucket, CloseReason, OfferStage } from '@/lib/types';
 
 export type { ActionBucket, CloseReason, OfferStage };
@@ -31,10 +31,18 @@ export type OfferStageInput = {
   callback?: { dueAt: string } | null;
 };
 
-const stageText: Record<Exclude<OfferStage, 'closed'>, { label: string; tone: StatusTone }> = {
-  draft: { label: 'Черновик', tone: 'muted' },
-  sent: { label: 'Отправлено', tone: 'progress' },
-  accepted: { label: 'Согласовано', tone: 'ready' },
+/** Короткие подписи стадий (фильтр журнала и бейджи без причины закрытия). */
+export const OFFER_STAGE_LABELS: Record<OfferStage, string> = {
+  draft: 'Черновик',
+  sent: 'Отправлено',
+  accepted: 'Согласовано',
+  closed: 'Закрыто',
+};
+
+const stageTone: Record<Exclude<OfferStage, 'closed'>, StatusTone> = {
+  draft: 'muted',
+  sent: 'progress',
+  accepted: 'ready',
 };
 
 function reasonLabel(reason: string) {
@@ -45,9 +53,10 @@ export function offerStageView(offer: OfferStageInput): { stage: OfferStage; lab
   // Сервер присылает стадию. Для ответов, где её нет (блок КП заявки), выводим по закрытию и отметке отправки.
   const stage: OfferStage = offer.stage ?? (offer.closure ? 'closed' : offer.sentAt ? 'sent' : 'draft');
   if (stage === 'closed') {
-    return { stage, label: offer.closure ? `Закрыто: ${reasonLabel(offer.closure.reason)}` : 'Закрыто', tone: 'muted' };
+    const label = OFFER_STAGE_LABELS.closed;
+    return { stage, label: offer.closure ? `${label}: ${reasonLabel(offer.closure.reason)}` : label, tone: 'muted' };
   }
-  return { stage, ...stageText[stage] };
+  return { stage, label: OFFER_STAGE_LABELS[stage], tone: stageTone[stage] };
 }
 
 const moscow = { timeZone: 'Europe/Moscow', hourCycle: 'h23' } as const;
@@ -63,11 +72,36 @@ export function formatMoscowDateTime(value: string | null | undefined, options: 
   return `${day} ${parts.hour}:${parts.minute}`;
 }
 
+/** Подпись перезвона по КП: «Перезвон дд.мм чч:мм» (МСК). Общая для журнала, карточки КП и очереди. */
+export function callbackLabel(dueAt: string): string {
+  return `Перезвон ${formatMoscowDateTime(dueAt)}`;
+}
+
+/** Отправленное КП без активного перезвона. */
+export const NO_CALLBACK_LABEL = 'Дата не назначена';
+
+/** Срок перезвона карточки очереди: «Дата не назначена», «Просрочено · дд.мм чч:мм» или «Перезвон дд.мм чч:мм». */
+export function callbackDueView(due: { dueAt: string | null; overdue: boolean; urgent: boolean }): DueView {
+  if (!due.dueAt) return { tone: 'soon', label: NO_CALLBACK_LABEL, title: 'Перезвон по КП не назначен' };
+  const when = formatMoscowDateTime(due.dueAt);
+  return {
+    tone: due.overdue ? 'overdue' : due.urgent ? 'soon' : 'normal',
+    label: due.overdue ? `Просрочено · ${when}` : callbackLabel(due.dueAt),
+    title: `${callbackLabel(due.dueAt)} (МСК)`,
+  };
+}
+
+/** Срок перезвона наступил (или прошёл). Серверная дата разбирается через parseServerDate. */
+export function callbackIsDue(dueAt: string | null | undefined, now: Date = new Date()): boolean {
+  const date = parseServerDate(dueAt);
+  return date !== null && date.getTime() <= now.getTime();
+}
+
 /** Что менеджеру делать с КП дальше. */
 export function offerNextStep(offer: OfferStageInput): string {
   const { stage } = offerStageView(offer);
   if (stage === 'draft') return 'Отметить отправку';
-  if (stage === 'sent') return offer.callback ? `Перезвон ${formatMoscowDateTime(offer.callback.dueAt)}` : 'Назначить перезвон';
+  if (stage === 'sent') return offer.callback ? callbackLabel(offer.callback.dueAt) : 'Назначить перезвон';
   if (stage === 'accepted') return 'Проверить перед счётом';
   return '—';
 }

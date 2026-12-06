@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { formatOfferMoney } from '@/components/offers/offer-journal-cards';
 import { formatMoscowDateTime } from '@/components/offers/offer-status';
-import { requestErrorMessage } from '@/components/requests/request-api';
+import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import { fetchActionQueue, fetchOfferFunnel } from '@/lib/api';
 import { LEGACY_COMPANY_ID, withCompanyNavigation } from '@/lib/company-context';
 import type { CloseReason, FunnelItem, FunnelMetric, FunnelMetricId, OfferFunnel as OfferFunnelData } from '@/lib/types';
@@ -127,14 +127,15 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
   const compared = second?.key === otherKey ? second : undefined;
   const items = list?.key === listKey ? list : undefined;
   const period = `${dayLabel(range.start)} — ${dayLabel(range.end)} (МСК)`;
-  const field = 'min-h-11 min-w-0 rounded-[var(--app-control-radius,10px)] border border-[var(--border-color)] bg-white px-2 text-sm';
+  const field = `${requestUi.field} w-auto! min-w-0 px-2!`;
 
   const open = (metric: FunnelMetric, reason: CloseReason | null = null, label?: string) => {
     const same = selected?.metric === metric.id && selected.reason === reason;
     setSelected(same ? null : { metric: metric.id, reason, title: label ?? metric.label });
   };
 
-  return <div className="mx-auto w-full max-w-[1320px] min-w-0 px-2.5 pb-4 sm:px-6">
+  // Оформление панелей, бейджей и кнопок CRM (crm-*) действует внутри .crm-request-ui.
+  return <div className="crm-request-ui mx-auto w-full max-w-[1320px] min-w-0 px-2.5 pb-4 sm:px-6">
     <section aria-labelledby={titleId} className="app-surface grid min-w-0 gap-4 rounded-2xl p-3 sm:p-5">
       <header className="grid min-w-0 gap-2">
         <h2 id={titleId} className="text-lg font-semibold">Воронка КП</h2>
@@ -157,7 +158,7 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
               {responsibles.map((person) => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
             </select>
           </label>}
-          <button type="button" aria-pressed={compare} className="min-h-11 rounded-[9px] border border-[var(--border-color)] bg-white px-3 text-sm font-medium aria-pressed:bg-[#ffc400] aria-pressed:font-bold"
+          <button type="button" aria-pressed={compare} className={compare ? requestUi.primary : requestUi.button}
             onClick={() => setCompare((value) => !value)}>Сравнить периоды</button>
         </div>
         {!rangeValid(range) && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text,#b42318)]">Дата начала должна быть не позже даты окончания.</p>}
@@ -180,7 +181,7 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
           {items?.items && <FunnelList items={items.items} companyId={companyId} />}
         </section>}
 
-        <section aria-label="Покрытие данных" className="grid min-w-0 gap-1 rounded-xl border border-[var(--border-color)] p-3 text-sm">
+        <section aria-label="Покрытие данных" className="crm-panel grid min-w-0 gap-1 p-3 text-sm">
           <h3 className="text-sm font-semibold">Покрытие</h3>
           <p>Заявки есть с {data.coverage.requests_since ? formatMoscowDateTime(data.coverage.requests_since, { year: true }) : 'неизвестной даты'}.</p>
           <p>Связи заявка ↔ КП есть с {data.coverage.request_offer_links_since ? formatMoscowDateTime(data.coverage.request_offer_links_since, { year: true }) : 'неизвестной даты'}.</p>
@@ -227,13 +228,13 @@ function MetricCard({ metric, period, active, activeReason, onOpen }: {
     <h3 className="min-w-0 break-words text-sm font-semibold">{metric.label}</h3>
     {countUnit && !unverified
       ? <button type="button" aria-pressed={active && activeReason === null} aria-label={`${metric.label}: ${valueText}, открыть список`}
-        className="min-h-11 w-fit rounded-lg px-1 text-left text-2xl! font-bold! tabular-nums underline decoration-dotted underline-offset-4"
+        className="crm-control min-h-11 w-fit px-2 text-left text-2xl! font-bold! tabular-nums underline decoration-dotted underline-offset-4"
         onClick={() => onOpen(metric)}>{valueText}</button>
       : <p className="text-2xl font-bold tabular-nums" data-testid={`value-${metric.id}`}>{valueText}</p>}
     {!countUnit && !unverified && <p className="text-sm">
       Записей{' '}
       <button type="button" aria-pressed={active} aria-label={`${metric.label}: записей ${metric.count}, открыть список`}
-        className="min-h-11 min-w-11 rounded-lg px-2 font-semibold tabular-nums underline decoration-dotted underline-offset-4"
+        className="crm-control min-h-11 min-w-11 px-2 font-semibold tabular-nums underline decoration-dotted underline-offset-4"
         onClick={() => onOpen(metric)}>{metric.count}</button>
       {metric.denominator !== null && <> из {metric.denominator}</>}
     </p>}
@@ -242,7 +243,7 @@ function MetricCard({ metric, period, active, activeReason, onOpen }: {
     {metric.breakdown && metric.breakdown.length > 0 && <ul className="grid gap-1">
       {metric.breakdown.map((row) => <li key={row.key}>
         <button type="button" aria-pressed={active && activeReason === row.key}
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-color)] px-2 text-left text-sm"
+          className="crm-control flex min-h-11 w-full items-center justify-between gap-2 px-2 text-left text-sm"
           onClick={() => onOpen(metric, row.key as CloseReason, `${metric.label}: ${row.label}`)}>
           <span>{row.label}</span>
           <span className="tabular-nums">{row.count} · {formatOfferMoney(row.sum)}</span>

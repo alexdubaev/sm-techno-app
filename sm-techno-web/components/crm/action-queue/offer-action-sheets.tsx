@@ -2,15 +2,17 @@
 
 // Шторки действий по КП: отметка отправки, перезвон (назначить, перенести, завершить) и закрытие.
 // Одни и те же шторки открываются из очереди «Требует действия» и из карточки КП.
-import { useCallback, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 
 import { CrmSheet } from '@/components/crm/crm-sheet';
 import { moscowInputToUtc, utcToMoscowInput } from '@/components/crm/mobile/mobile-crm-utils';
 import { CLOSE_REASON_LABELS, CLOSE_REASONS, formatMoscowDateTime } from '@/components/offers/offer-status';
 import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import { operationKey } from '@/components/supply/request-chat';
-import { closeCommercialOffer, completeOfferCallback, markCommercialOfferSent, scheduleOfferCallback } from '@/lib/api';
-import type { CloseReason, CommercialOffer, CommercialOfferDetails, OfferCallback } from '@/lib/types';
+import {
+  closeCommercialOffer, completeOfferCallback, fetchOfferCallbackAssignees, markCommercialOfferSent, scheduleOfferCallback,
+} from '@/lib/api';
+import type { CloseReason, CommercialOffer, CommercialOfferDetails, OfferCallback, OfferCallbackAssignee } from '@/lib/types';
 
 type SheetBase = {
   open: boolean;
@@ -117,8 +119,8 @@ export function callbackPresets(now: Date = new Date()) {
 type CallbackProps = SheetBase & {
   /** Активный перезвон: тогда шторка переносит его. */
   current?: OfferCallback | null;
-  /** Исполнители на выбор; передаются только администратору. */
-  assignees?: { id: number; name: string }[];
+  /** Выбор исполнителя (только администратору): список берётся из GET …/callback-assignees — те, кто видит КП. */
+  chooseAssignee?: boolean;
   onDone: (callback: OfferCallback) => void;
 };
 
@@ -126,9 +128,27 @@ export function CallbackSheet(props: CallbackProps) {
   return props.open ? <CallbackBody {...props} /> : null;
 }
 
-function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current, assignees, onDone }: CallbackProps) {
+/** Исполнители перезвона по КП для администратора; null — ещё грузятся. */
+function useCallbackAssignees(offerId: number, companyId: string | undefined, enabled: boolean) {
+  const [assignees, setAssignees] = useState<OfferCallbackAssignee[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    fetchOfferCallbackAssignees(offerId, companyId).then(
+      (result) => { if (!cancelled) setAssignees(result.assignees); },
+      (failure: unknown) => { if (!cancelled) { setAssignees([]); setError(requestErrorMessage(failure)); } },
+    );
+    return () => { cancelled = true; };
+  }, [offerId, companyId, enabled]);
+  return { assignees, error };
+}
+
+function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current, chooseAssignee, onDone }: CallbackProps) {
   const [due, setDue] = useState(() => (current ? utcToMoscowInput(current.dueAt) : ''));
-  const [assignee, setAssignee] = useState(() => (current ? String(current.assigneeId) : ''));
+  // Пусто — исполнитель не выбирается: при переносе остаётся прежний, при назначении — автор КП.
+  const [assignee, setAssignee] = useState('');
+  const { assignees, error: assigneesError } = useCallbackAssignees(offerId, companyId, Boolean(chooseAssignee));
   // Ключ операции живёт, пока шторка открыта: повтор после обрыва не создаст второй перезвон.
   const [key] = useState(() => operationKey('cb-'));
   const { busy, error, setError, run } = useGuardedAction();
@@ -161,11 +181,13 @@ function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current,
       <input type="datetime-local" className={requestUi.field} value={due} disabled={busy}
         onChange={(event) => { setError(''); setDue(event.target.value); }} />
     </label>
-    {assignees && <label className="grid gap-1 text-sm font-medium">Исполнитель
-      <select className={requestUi.field} value={assignee} disabled={busy} onChange={(event) => setAssignee(event.target.value)}>
-        <option value="">Автор КП</option>
-        {assignees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+    {chooseAssignee && <label className="grid gap-1 text-sm font-medium">Исполнитель
+      <select className={requestUi.field} value={assignee} disabled={busy || assignees === null}
+        onChange={(event) => setAssignee(event.target.value)}>
+        <option value="">{assignees === null ? 'Загрузка…' : current ? `Не менять (${current.assigneeName || 'исполнитель'})` : 'Автор КП'}</option>
+        {(assignees ?? []).map((person) => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
       </select>
+      {assigneesError && <span className="text-xs text-[var(--crm-overdue-text)]">{assigneesError}</span>}
     </label>}
   </ActionSheet>;
 }
