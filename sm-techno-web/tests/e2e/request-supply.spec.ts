@@ -9,7 +9,7 @@ async function login(page: Page, username: string, password: string) {
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
 }
 
-test('operator hands off without attachments, sends a photo and downloads the answer', async ({ browser, page, request }, info) => {
+test('operator hands off, can download their photo and sees the supplier answer status', async ({ browser, page, request }, info) => {
   const width = info.project.use.viewport?.width;
   const mobile = width !== undefined && width < 768;
   const title = `Шильдик ${info.project.use.viewport?.width}`;
@@ -87,25 +87,26 @@ test('operator hands off without attachments, sends a photo and downloads the an
     expect(row).toBeDefined();
     return row!;
   }
-  // Ответ снабжения виден на «Карточке» (текст и файл); на телефоне основная кнопка — «Открыть ответ».
-  await expect(page.getByRole('region', { name: 'Ответ снабжения' })).toContainText('Ответ по маркировке');
+  await expect(page.getByRole('region', { name: 'Ответ снабжения' })).toContainText('Ответ снабжения получен.');
+  await expect(page.getByText('Ответ по маркировке', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Скачать answer.pdf', exact: true })).toHaveCount(0);
   if (mobile) {
     await expect(page.getByRole('group', { name: 'Основное действие' }).getByRole('link', { name: 'Открыть ответ' })).toBeInViewport();
     expect((await answerReadState()).unread_count).toBe(1);
     await page.getByRole('link', { name: 'Файлы', exact: true }).click();
+  } else {
+    await page.getByText('Файлы заявки', { exact: true }).click();
   }
   const downloaded = page.waitForEvent('download');
-  // Телефон — из вкладки «Файлы», десктоп — прямо из блока ответа на карточке.
-  const files = page.getByRole('region', { name: mobile ? 'Файлы заявки' : 'Ответ снабжения' });
-  await files.getByRole('button', { name: 'Скачать answer.pdf', exact: true }).click();
-  expect((await downloaded).suggestedFilename()).toBe('answer.pdf');
+  await page.getByRole('button', { name: 'Скачать nameplate.png', exact: true }).click();
+  expect((await downloaded).suggestedFilename()).toBe('nameplate.png');
   if (mobile) {
     const { unread_count, first_unread_message_id } = await answerReadState();
     expect(unread_count).toBe(1);
     expect(first_unread_message_id).not.toBeNull();
     await page.goto(`/requests?request=${id}&tab=chat&message=${first_unread_message_id}&from=crm&companyId=${companyId}`);
     const target = page.locator(`#request-message-${first_unread_message_id}`);
-    await expect(target).toContainText('Ответ по маркировке');
+    await expect(target).toContainText('Ответ снабжения получен.');
     await expect(target).toHaveAttribute('aria-current', 'true');
     await expect.poll(async () => (await answerReadState()).unread_count).toBe(0);
     await page.getByRole('link', { name: 'К ближайшим событиям' }).click();
@@ -162,7 +163,8 @@ test('supplier sends a price to the manager without an attachment', async ({ bro
       localStorage.setItem('sm-techno-auth-session', JSON.stringify(session));
     }, managerSession);
     await managerPage.goto(`/requests?request=${id}&companyId=${companyId}`);
-    await expect(managerPage.getByRole('region', { name: 'Ответ снабжения' })).toContainText('100₽');
+    await expect(managerPage.getByRole('region', { name: 'Ответ снабжения' })).toContainText('Ответ снабжения получен.');
+    await expect(managerPage.getByText('100₽', { exact: true })).toHaveCount(0);
   } finally {
     await manager.close();
   }

@@ -237,7 +237,8 @@ describe('карточка заявки менеджера', () => {
     const create = await within(primary).findByRole('link', { name: 'Создать КП' });
     expect(create).toHaveAttribute('href', '/commercial-offers/new?request=7&companyId=company');
     const lines = await screen.findByRole('region', { name: 'Позиции заявки' });
-    expect(await within(lines).findByText('Закупка (снабжение)')).toBeInTheDocument();
+    expect(await within(lines).findByText('Срок поставки')).toBeInTheDocument();
+    expect(within(lines).queryByText('Закупка (снабжение)')).not.toBeInTheDocument();
     expect(within(await screen.findByRole('region', { name: 'КП заявки' })).getByRole('link', { name: 'Создать КП' })).toBeInTheDocument();
     // «Создать сделку» остаётся доступной в блоке ответа.
     expect(await screen.findByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
@@ -490,7 +491,7 @@ describe('карточка заявки менеджера', () => {
     mockApi({ thread: () => thread({ supply: sent, can_chat: true, messages: [handoffMessage] }) });
     const user = userEvent.setup();
     const chat = () => <RequestChat companyId="company" requestId={7} scope="requests" reload={() => {}} />;
-    const { rerender } = render(chat());
+    const { rerender, unmount } = render(chat());
     await user.type(await screen.findByRole('textbox', { name: 'Сообщение' }), 'Личный черновик');
     await user.upload(screen.getByLabelText('Прикрепить файлы'), new File(['secret'], 'first.txt'));
     expect(screen.getByText('first.txt')).toBeInTheDocument();
@@ -499,6 +500,7 @@ describe('карточка заявки менеджера', () => {
     rerender(chat());
     expect(await screen.findByRole('textbox', { name: 'Сообщение' })).toHaveValue('');
     expect(screen.queryByText('first.txt')).not.toBeInTheDocument();
+    unmount();
   });
 
   it('сверяет потерянное подтверждение и отправляет изменённые текст и вложение под новым ключом', async () => {

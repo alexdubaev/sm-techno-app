@@ -1515,6 +1515,8 @@ class WebStockSyncService:
             payload_hash = request_offers.offer_payload_hash({
                 "clientSource": client_source, "clientId": client_id, "clientName": client_name, "notes": notes,
                 "lines": lines, "requestId": request_link.request_id if request_link is not None else None,
+                **({"supplyAnswerId": request_link.supply_answer_id, "supplySnapshotKey": request_link.supply_snapshot_key}
+                   if request_link is not None and request_link.supply_answer_id is not None else {}),
             })
             replay = self._replayed_commercial_offer(created_by_user_id, operation_key, payload_hash)
             if replay is not None:

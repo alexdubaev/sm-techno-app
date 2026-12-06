@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.request_board import RequestBoard
+from stock_sync_web.request_supply_terms import customer_lead_time
 from stock_sync_web.stock_valuation import PrivateRoute
 from stock_sync_web.warehouse_client_price import SETTING_PREFIX as WAREHOUSE_PRICE_SETTING
 from stock_sync_web.warehouse_client_price import item_hidden_from_client_price
@@ -209,8 +210,9 @@ def _serialize(row, *, supplier=False):
         "sale_price_vat": None if supplier else row["sale_price_vat"],
         "price_source": None if supplier else row["price_source"],
         "needs_supply": bool(row["needs_supply"]), "note": row["note"],
-        "supply_purchase_price_vat": row["supply_purchase_price_vat"],
-        "supply_delivery_time": row["supply_delivery_time"], "supply_note": row["supply_note"],
+        "supply_purchase_price_vat": row["supply_purchase_price_vat"] if supplier else None,
+        "supply_delivery_time": row["supply_delivery_time"] if supplier else customer_lead_time(row["supply_delivery_time"]),
+        "supply_note": row["supply_note"] if supplier else "",
         "created_at": row["created_at"], "updated_at": row["updated_at"],
     }
 

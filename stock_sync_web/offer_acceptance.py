@@ -19,6 +19,7 @@ from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.offer_actions import NOT_FOUND, OFFER_CLOSED, OfferActions
 from stock_sync_web.offer_payments import payment_status
 from stock_sync_web.request_offers import offer_payload_hash, require_operation_key
+from stock_sync_web.request_supply_terms import customer_lead_time
 
 NOT_SENT = "Сначала отметьте отправку"
 OTHER_BODY = "Эта отправка уже записала другое согласие."
@@ -271,7 +272,9 @@ class OfferAcceptance:
                ORDER BY position, id""",
             (request_id,),
         ):
-            answers.setdefault(int(row["item_id"]), row["supply_delivery_time"].strip())
+            delivery = customer_lead_time(row["supply_delivery_time"])
+            if delivery:
+                answers.setdefault(int(row["item_id"]), delivery)
         return answers
 
     def _check(self, conn, offer, acceptance) -> dict[str, Any]:

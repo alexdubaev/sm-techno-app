@@ -6,7 +6,7 @@ const servers = Array.isArray(base.webServer) ? base.webServer : [];
 // provisions temporary SQLite/storage and never inherits real 1C settings.
 export default defineConfig({
   ...base,
-  testMatch: ['manager*.spec.ts'],
+  testMatch: ['manager*.spec.ts', 'request-offer-excel.spec.ts'],
   outputDir: 'test-results/manager-production',
   reporter: [
     ['list'],

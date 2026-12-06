@@ -29,9 +29,15 @@ export function RequestOffersPanel({ requestId, companyId, refreshKey = '', onBi
   return <section aria-label="КП заявки" className={`${panel} grid min-w-0 gap-3 p-3`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">Коммерческие предложения</h3>
-      {data?.can_create && <Link className={`${button} justify-center`} href={withCompanyNavigation(`/commercial-offers/new?request=${requestId}`, companyId)}>
-        Создать КП
-      </Link>}
+      {data?.can_create && <div className="flex flex-wrap gap-2">
+        {data.supply_excel && <Link className={`${button} justify-center`}
+          href={withCompanyNavigation(`/commercial-offers/new?request=${requestId}&source=supply-excel`, companyId)}>
+          Черновик КП из Excel
+        </Link>}
+        <Link className={`${button} justify-center`} href={withCompanyNavigation(`/commercial-offers/new?request=${requestId}`, companyId)}>
+          Создать КП
+        </Link>
+      </div>}
       {data?.create_blocker === 'no_client' && onBindClient && <button type="button" className={button} onClick={onBindClient}>
         Привязать клиента
       </button>}

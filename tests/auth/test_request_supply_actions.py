@@ -295,7 +295,7 @@ def test_reopen_checks_the_specific_answer_seen_by_the_manager(auth_api, monkeyp
     latest = api.get(f"{crm}/messages", headers=creator).json()
     assert latest["can_reopen"] is True
     assert latest["last_answer_id"] == second
-    assert latest["messages"][-1]["body"] == "Второй ответ"
+    assert latest["messages"][-1]["body"] == "Ответ снабжения получен."
 
     # An ordinary chat message with the same key cannot satisfy the guarded reopen.
     assert _send(api, f"{crm}/messages", creator, clarification["operation_key"], body="Обычный чат").status_code == 200

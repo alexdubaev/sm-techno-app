@@ -100,7 +100,7 @@ def test_supply_answer_ignores_empty_quotes_and_replays_after_line_removal(auth_
     answered = _answer(ctx, request["id"], "answer-empty-quote", quotes=quotes)
     assert answered.status_code == 200, answered.text
     path = f"/api/requests/{request['id']}/lines"
-    stored = {row["id"]: row["supply_purchase_price_vat"] for row in ctx.api.get(path, headers=ctx.creator).json()["lines"]}
+    stored = {row["id"]: row["supply_purchase_price_vat"] for row in ctx.api.get(path, headers=ctx.supplier).json()["lines"]}
     assert stored == {lines[0]["id"]: 100.0, lines[1]["id"]: None}
 
     # Менеджер удалил позицию с ценой; повтор того же ответа после сбоя сети возвращает прежнее сообщение.
@@ -124,7 +124,8 @@ def test_supply_answer_ignores_empty_quotes_and_replays_after_line_removal(auth_
         {"line_id": lines[1]["id"], "purchase_price_vat": None, "delivery_time": "", "note": ""},
     ])
     assert empty.status_code == 200, empty.text
-    assert ctx.api.get(path, headers=ctx.creator).json()["lines"][0]["supply_purchase_price_vat"] == 55.0
+    assert ctx.api.get(path, headers=ctx.supplier).json()["lines"][0]["supply_purchase_price_vat"] == 55.0
+    assert ctx.api.get(path, headers=ctx.creator).json()["lines"][0]["supply_purchase_price_vat"] is None
 
 
 @COMPANIES

@@ -40,7 +40,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('панель «Позиции» в карточке заявки', () => {
-  it('показывает цену с источником, остаток на момент добавления, склад и закупку снабжения', async () => {
+  it('показывает цену с источником, остаток, склад и срок поставки', async () => {
     mockLines([
       line(),
       line({
@@ -59,8 +59,9 @@ describe('панель «Позиции» в карточке заявки', () 
     const second = screen.getByText('Прокладка').closest('li') as HTMLElement;
     expect(within(second).getByText('Нет цены')).toBeInTheDocument();
     expect(within(second).getByRole('checkbox', { name: 'Нужна цена/условия' })).toBeChecked();
-    expect(within(second).getByText('Закупка (снабжение)')).toBeInTheDocument();
-    expect(second.textContent).toMatch(/800,00\s?₽ с НДС · срок: 3 дня · под заказ/);
+    expect(within(second).getByText('Срок поставки')).toBeInTheDocument();
+    expect(within(second).getByText('3 дня')).toBeInTheDocument();
+    expect(second.textContent).not.toMatch(/800,00|под заказ/);
     expect(within(screen.getByText('Масло').closest('li') as HTMLElement).getByText('Прайс')).toBeInTheDocument();
     expect(screen.getByText(/Всего: 3 · нужна цена или условия: 1/)).toBeInTheDocument();
   });

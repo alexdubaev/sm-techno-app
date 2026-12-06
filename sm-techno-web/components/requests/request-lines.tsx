@@ -87,13 +87,13 @@ export function RequestLinesPanel({ requestId, companyId, canEdit, viewerRole, r
             <dt className="text-[var(--text-secondary)]">Остаток на момент добавления</dt><dd>{formatQuantity(line.stock_qty_snapshot)}</dd></div>}
           {!supplier && <div className="flex justify-between gap-2 sm:block"><dt className="text-[var(--text-secondary)]">Цена с НДС</dt>
             <dd>{line.sale_price_vat !== null && `${formatRubles(line.sale_price_vat)} · `}<span>{priceSourceLabel(line)}</span></dd></div>}
-          {(line.supply_purchase_price_vat !== null || line.supply_delivery_time || line.supply_note) && <div className="sm:col-span-2">
-            <dt className="text-[var(--text-secondary)]">Закупка (снабжение)</dt>
+          {(supplier ? line.supply_purchase_price_vat !== null || line.supply_delivery_time || line.supply_note : line.supply_delivery_time) && <div className="sm:col-span-2">
+            <dt className="text-[var(--text-secondary)]">{supplier ? 'Закупка (снабжение)' : 'Срок поставки'}</dt>
             <dd className="[overflow-wrap:anywhere]">
               {[
-                line.supply_purchase_price_vat !== null && `${formatRubles(line.supply_purchase_price_vat)} с НДС`,
-                line.supply_delivery_time && `срок: ${line.supply_delivery_time}`,
-                line.supply_note,
+                supplier && line.supply_purchase_price_vat !== null && `${formatRubles(line.supply_purchase_price_vat)} с НДС`,
+                line.supply_delivery_time,
+                supplier && line.supply_note,
               ].filter(Boolean).join(' · ')}
             </dd></div>}
           {line.note && <div className="sm:col-span-2"><dt className="text-[var(--text-secondary)]">Примечание</dt>

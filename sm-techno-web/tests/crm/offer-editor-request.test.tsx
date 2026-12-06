@@ -71,7 +71,7 @@ it('fills client and lines from the request without copying the purchase price i
   expect(within(rows[0]).getByText(/Товар 2/)).toBeInTheDocument();
   expect(within(rows[1]).getByText(/Товар 1/)).toBeInTheDocument();
   expect(within(rows[0]).getByLabelText('Цена с НДС, строка 1')).toHaveValue(null);
-  expect(within(rows[0]).getByText(/Закупка \(снабжение\)/)).toHaveTextContent('80');
+  expect(within(rows[0]).queryByText(/Закупка \(снабжение\)/)).not.toBeInTheDocument();
   expect(within(rows[1]).getByLabelText('Цена с НДС, строка 2')).toHaveValue(150);
   const answer = screen.getByRole('region', { name: 'Ответ снабжения' });
   expect(answer.textContent).toContain(answerText);
@@ -95,6 +95,7 @@ it('keeps save disabled until every price and the confirmation are set, then sav
   await user.click(confirm);
   expect(save).toBeDisabled();
   await user.type(screen.getByLabelText('Цена с НДС, строка 1'), '99.5');
+  await user.click(screen.getByLabelText('Клиентские цены проверены'));
   expect(save).toBeEnabled();
   await user.dblClick(save);
   await waitFor(() => expect(saved).toHaveLength(1));

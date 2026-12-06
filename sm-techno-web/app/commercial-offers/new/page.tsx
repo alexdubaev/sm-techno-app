@@ -18,7 +18,7 @@ import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { DocumentExtractionPanel } from "@/components/crm/document-extraction-panel";
 import { CatalogOfferLines, type EditableOfferLine } from "./catalog-offer-lines";
-import { linesFromRequest, useOfferRequest, type OfferRequestSource } from "./offer-request";
+import { linesFromRequest, useOfferRequest, type ExcelOffer, type OfferRequestSource } from "./offer-request";
 import {
   ApiRequestError,
   createCommercialOfferFromDraft,
@@ -27,6 +27,7 @@ import {
   fetchClients,
 } from "@/lib/api";
 import { parseServerDate } from "@/components/requests/request-status";
+import { requestErrorMessage, requestsApi } from "@/components/requests/request-api";
 import type { ArticleOfferResolution, CrmClient, DocumentAssistantJob } from "@/lib/types";
 
 const resolutionLabel: Record<ArticleOfferResolution["status"], string> = {
@@ -57,9 +58,11 @@ export default function NewCommercialOfferPage() {
 
 function OfferEditorEntry() {
   const { companyId } = useAuth();
-  const raw = useSearchParams().get("request") ?? "";
+  const search = useSearchParams();
+  const raw = search.get("request") ?? "";
+  const fromExcel = search.get("source") === "supply-excel";
   const requestId = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
-  const state = useOfferRequest(requestId, companyId);
+  const state = useOfferRequest(requestId, companyId, fromExcel);
   if (requestId === null) return <CommercialOfferEditor source={null} />;
   const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>;
   if (state.status !== "ready") {
@@ -88,7 +91,55 @@ function OfferEditorEntry() {
       </AppShell>
     );
   }
-  return <CommercialOfferEditor key={request.id} source={state.source} />;
+  const { excel } = state.source;
+  if (excel && excel.status !== "ready") {
+    return <ExcelNeedsReview excel={excel} requestId={requestId} companyId={companyId} />;
+  }
+  return <CommercialOfferEditor key={`${companyId}:${request.id}:${excel?.answerId ?? ''}`} source={state.source} />;
+}
+
+function ExcelNeedsReview({ excel, requestId, companyId }: {
+  excel: Exclude<ExcelOffer, { status: "ready" }>; requestId: number; companyId: string | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const operation = useRef<string | null>(null);
+  const issues = excel.status === "absent" ? ["В последнем ответе снабжения нет файла Excel."] : excel.issues;
+
+  async function reopen() {
+    if (excel.status !== "clarify" || busy || sent) return;
+    operation.current ??= crypto.randomUUID();
+    setBusy(true);
+    setError("");
+    try {
+      const detail = issues.slice(0, 5).join("\n");
+      await requestsApi(`/${requestId}/supply/reopen`, "POST", {
+        body: `Уточните Excel для КП и приложите исправленный файл. Все замечания доступны по кнопке «Проверить Excel для КП».\n${detail}`,
+        expected_answer_id: excel.answerId,
+        operation_key: operation.current,
+      }, undefined, companyId ?? undefined);
+      setSent(true);
+    } catch (failure) {
+      setError(requestErrorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <AppShell>
+    <section className="app-surface grid gap-3 rounded-xl p-4">
+      <h1>Черновик КП из Excel</h1>
+      {sent ? <output>Уточнение отправлено в снабжение.</output> : <>
+        <ul className="list-disc space-y-1 pl-5">{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+        {error && <p role="alert">{error}</p>}
+        {excel.status === "clarify" && <button type="button" disabled={busy} className="app-action-button w-fit" onClick={() => void reopen()}>
+          Вернуть на уточнение в снабжение
+        </button>}
+      </>}
+      <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>
+    </section>
+  </AppShell>;
 }
 
 function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }) {
@@ -99,7 +150,11 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
   const canUseManualClient = !companyCatalog || isAdmin;
   const [mode, setMode] = useState<"catalog" | "excel">("catalog");
   const isCatalog = request !== null || mode === "catalog";
-  const [offerLines, setOfferLines] = useState<EditableOfferLine[]>(() => (source ? linesFromRequest(source.lines) : []));
+  const imported = source?.excel?.status === "ready" ? source.excel : null;
+  const [offerLines, setOfferLines] = useState<EditableOfferLine[]>(() => {
+    if (imported) return imported.lines.map(({ requestedQty: _requested, requestLineId: _line, ...line }) => ({ ...line, note: "" }));
+    return source ? linesFromRequest(source.lines) : [];
+  });
   const [pricesChecked, setPricesChecked] = useState(false);
   const submitGuard = useRef(false);
   const operationKey = useRef<string | null>(null);
@@ -190,13 +245,14 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
       const offer = { ...clientPayload, notes: notes.trim() };
       let result;
       if (isCatalog) {
-        const lines = offerLines.map(({ manual: _manual, purchaseHint: _hint, ...line }) => ({
+        const lines = offerLines.map(({ manual: _manual, ...line }) => ({
           ...line, qty: Number(line.qty), priceVat: Number(line.priceVat),
         }));
         // Ключ один на всю форму (и у КП без заявки): повтор после сбоя сети не создаст второе КП.
         operationKey.current ??= crypto.randomUUID();
         result = await createCommercialOfferFromDraft(request
-          ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current }
+          ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current,
+            supplyAnswerId: imported?.answerId, supplySnapshotKey: imported?.snapshotKey }
           : { ...offer, lines, operationKey: operationKey.current });
       } else {
         result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
@@ -484,6 +540,12 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
               </label>
 
               {source ? <SupplyAnswer source={source} /> : null}
+              {imported && <section aria-label="Позиции из Excel" className="space-y-1 text-[11px]">
+                <p>Позиции загружены из ответа снабжения.</p>
+                {imported.lines.filter((line) => Number(line.qty) < Number(line.requestedQty)).map((line) => (
+                  <p key={line.lineId}>{line.article} · запрошено {line.requestedQty}, доступно {line.qty}</p>
+                ))}
+              </section>}
               {request ? (
                 <label className="flex items-start gap-2 text-[11px] text-[var(--text-primary)]">
                   <input type="checkbox" className="mt-0.5 h-4 w-4" checked={pricesChecked}
@@ -495,7 +557,10 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
           </div>
 
           {isCatalog ? (
-            <CatalogOfferLines companyId={companyId} lines={offerLines} onChange={setOfferLines} />
+            <CatalogOfferLines companyId={companyId} lines={offerLines} onChange={(next) => {
+              setOfferLines(next);
+              setPricesChecked(false);
+            }} />
           ) : <div className="rounded-[14px] border border-[var(--border-color)] bg-white p-2">
             <div
               onDragOver={(event) => event.preventDefault()}
@@ -563,7 +628,6 @@ function SupplyAnswer({ source }: { source: OfferRequestSource }) {
       </h2>
       {answer ? <p className="whitespace-pre-wrap break-words text-[var(--text-primary)]">{answer.body}</p>
         : <p className="text-[var(--text-secondary)]">Ответ снабжения не удалось загрузить.</p>}
-      <p className="mt-1 text-[10px] text-[var(--text-secondary)]">Закупочные цены — справка. Клиентскую цену укажите в строках.</p>
     </section>
   );
 }
