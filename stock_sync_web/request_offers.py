@@ -103,27 +103,27 @@ class RequestOfferLink:
         conn.execute("UPDATE customer_requests SET updated_at = ? WHERE id = ?", (now, self.request_id))
         self.board.add_event(conn, self.request_id, "offer_created", number)
         deal = conn.execute(
-            """SELECT d.id, d.stage, d.amount FROM request_deals r JOIN crm_deals d ON d.id = r.deal_id
+            """SELECT d.id FROM request_deals r JOIN crm_deals d ON d.id = r.deal_id
                WHERE r.request_id = ? AND d.offer_id IS NULL AND d.client_id = ?""",
             (self.request_id, row["client_id"]),
         ).fetchone()
         if deal is not None:
+            # Как ручная правка сделки: смена одного КП без этапа и комментария не пишет активность менеджера.
+            # Связь видна в истории заявки (`offer_created`) и в карточке сделки.
             conn.execute("UPDATE crm_deals SET offer_id = ?, version = version + 1 WHERE id = ?", (offer_id, deal["id"]))
-            conn.execute(
-                """INSERT INTO crm_deal_activity(deal_id, manager_id, stage, amount, reason, comment, at)
-                   VALUES (?, ?, ?, ?, '', ?, ?)""",
-                (deal["id"], self.board.actor_id, deal["stage"], deal["amount"], f"Привязано КП {number}", now),
-            )
 
 
 def record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name):
-    """«Отправлено» у связанного КП → событие заявки. Ничего не отправляет."""
+    """«Отправлено» у связанного КП → событие заявки. Ничего не отправляет.
+
+    Вызывается до смены статуса КП; событие пишется только при первом переходе в «Отправлено».
+    """
     row = conn.execute(
-        """SELECT r.request_id, o.number FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
+        """SELECT r.request_id, o.number, o.sent_at FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
            WHERE r.offer_id = ?""",
         (offer_id,),
     ).fetchone()
-    if row is None:
+    if row is None or row["sent_at"]:
         return
     now = utc_now()
     conn.execute(
@@ -162,14 +162,39 @@ def offer_summary(conn, request_ids):
     return result
 
 
-def _create_blocker(board: RequestBoard, row):
+def _client_blocker(board: RequestBoard, conn, client_id):
+    """Те же проверки клиента, что у сохранения КП (`_require_legacy_client_access`, `_require_legacy_client_active`)."""
+    client = conn.execute(
+        "SELECT linked_counterparty_id, crm_owner_user_id, crm_archived_at FROM crm_clients WHERE id = ?", (client_id,),
+    ).fetchone()
+    if client is None:
+        return "no_client_access"
+    if not board.context.service.onec_enabled:
+        from stock_sync_web.crm_allocation import CrmAllocationRepository
+
+        try:
+            CrmAllocationRepository.require_client(conn, board.actor_id, client_id)
+        except (PermissionError, ValueError):
+            return "no_client_access"
+    elif (
+        client["linked_counterparty_id"] is None and client["crm_owner_user_id"] is not None
+        and int(client["crm_owner_user_id"]) != int(board.actor_id)
+    ):
+        return "no_client_access"
+    if client["crm_archived_at"] is not None:
+        return "client_archived"
+    return None
+
+
+def create_blocker(board: RequestBoard, conn, row):
+    """Почему нельзя создать КП из заявки (None — можно). Кнопка видна только когда сохранение пройдёт."""
     if board.role not in {"admin", "user"} or not board._can_write(row):
         return "read_only"
     if row["archived_at"] is not None:
         return "archived"
     if row["client_id"] is None:
         return "no_client"
-    return None
+    return _client_blocker(board, conn, row["client_id"])
 
 
 def create_request_offers_router(get_requests_context):
@@ -191,7 +216,7 @@ def create_request_offers_router(get_requests_context):
                    WHERE r.request_id = ? ORDER BY o.id DESC""",
                 (request_id,),
             )]
-            blocker = _create_blocker(board, row)
+            blocker = create_blocker(board, conn, row)
         service, actor = context.service, context.actor
         is_admin = can_view_admin_data(actor)
         for offer in offers:

@@ -19,13 +19,14 @@ from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.request_board import RequestBoard
 from stock_sync_web.stock_valuation import PrivateRoute
+from stock_sync_web.warehouse_client_price import SETTING_PREFIX as WAREHOUSE_PRICE_SETTING
+from stock_sync_web.warehouse_client_price import item_hidden_from_client_price
 
 MAX_BATCH = 100
 MAX_LINES = 300
 MAX_QUOTES = MAX_LINES
 OPERATION_KEY = r"^[A-Za-z0-9_-]{8,128}$"
 TOO_MANY = "Слишком много позиций в заявке"
-WAREHOUSE_PRICE_SETTING = "warehouse_client_price:"
 QUOTES_BODY = "Цены по позициям"
 
 _SCHEMA = (
@@ -119,6 +120,12 @@ class AddLines(BaseModel):
 
     operation_key: str = Field(pattern=OPERATION_KEY)
     lines: list[RequestLineInput] = Field(min_length=1, max_length=MAX_LINES + 1)
+
+
+class PreviewLines(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[RequestLineInput] = Field(min_length=1, max_length=MAX_BATCH)
 
 
 class LinePatch(BaseModel):
@@ -342,7 +349,10 @@ class RequestLines:
             if self.board.context.service.onec_enabled:
                 total = conn.execute("SELECT quantity FROM stock_balances WHERE item_id = ?", (line.item_id,)).fetchone()
                 stock = total["quantity"] if total is not None else None
-            price, source = (float(item["price"]), "catalog") if (item["price"] or 0) > 0 else (None, "none")
+            # Правило клиентского прайса (`filter_client_price_rows`): товар, все склады которого исключены из
+            # клиентского прайса, не получает и цену каталога.
+            confirmed = (item["price"] or 0) > 0 and not item_hidden_from_client_price(conn, line.item_id)
+            price, source = (float(item["price"]), "catalog") if confirmed else (None, "none")
         # Цены прайса и склада хранятся «с НДС» (как `price_vat` в КП и в `generate_article_offer`).
         return {
             "source": line.source, "item_id": item["id"], "article": item["sku"] or "",
@@ -353,6 +363,30 @@ class RequestLines:
             "needs_supply": int(price is None) if line.needs_supply is None else int(line.needs_supply),
             "note": line.note,
         }
+
+    def preview(self, lines):
+        """Цена, склад и остаток будущих позиций по тому же правилу, что и при добавлении; ничего не пишет.
+
+        Показ «Выбранных позиций» и подсказка цены в редакторе КП берут цену отсюда, чтобы не расходиться
+        с тем, что сохранит сервер (например, у склада, исключённого из клиентского прайса).
+        """
+        self.board.require_creator_role()
+        result = []
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            for line in _line_inputs(lines):
+                try:
+                    values = self._resolve(conn, line)
+                except HTTPException as exc:
+                    result.append({"item_id": line.item_id, "warehouse_id": line.warehouse_id, "error": exc.detail})
+                    continue
+                result.append({
+                    "item_id": values["item_id"], "warehouse_id": values["warehouse_id"], "name": values["name"],
+                    "warehouse_name": values["warehouse_name"], "stock_qty_snapshot": values["stock_qty_snapshot"],
+                    "sale_price_vat": values["sale_price_vat"], "price_source": values["price_source"],
+                    "needs_supply": bool(values["needs_supply"]),
+                })
+        return {"lines": result}
 
     # --- изменение и удаление -----------------------------------------------------------------
 
@@ -411,6 +445,7 @@ class RequestLines:
         Возвращает число записанных позиций.
         """
         quotes = [quote if isinstance(quote, SupplyLineQuote) else SupplyLineQuote.model_validate(quote) for quote in quotes]
+        quotes = [quote for quote in quotes if quote.has_content()]
         if not quotes:
             return 0
         now = utc_now()
@@ -450,18 +485,31 @@ class RequestLines:
 
     @staticmethod
     def quotes_match(conn, request_id, message_id, quotes):
-        """Повтор ответа с тем же ключом: совпадают ли цитаты с уже записанными этим ответом."""
-        stored = conn.execute(
+        """Повтор ответа с тем же ключом: не расходятся ли цитаты с тем, что этот ответ записал.
+
+        Сверяются только позиции, которые по-прежнему хранят цены этого ответа. Позицию, которую менеджер
+        потом удалил (или которой снабжение позже ответило заново), повтор не проверяет: иначе честный
+        повтор после сбоя сети получил бы 409.
+        """
+        quotes = [quote for quote in quotes if quote.has_content()]
+        stored = {row["id"]: row for row in conn.execute(
             """SELECT id, supply_purchase_price_vat, supply_delivery_time, supply_note FROM request_lines
                WHERE request_id = ? AND supply_answer_message_id = ?""",
             (request_id, message_id),
-        ).fetchall()
-        saved = sorted((row["supply_purchase_price_vat"] is None, row["supply_purchase_price_vat"] or 0,
-                        row["supply_delivery_time"], row["supply_note"]) for row in stored)
-        sent = sorted((quote.purchase_price_vat is None, quote.purchase_price_vat or 0, quote.delivery_time, quote.note)
-                      for quote in quotes)
-        ids = {row["id"] for row in stored}
-        return saved == sent and all(quote.line_id is None or quote.line_id in ids for quote in quotes)
+        )}
+
+        def same(row, quote):
+            return (row["supply_purchase_price_vat"], row["supply_delivery_time"], row["supply_note"]) == (
+                quote.purchase_price_vat, quote.delivery_time, quote.note)
+
+        loose = [quote for quote in quotes if quote.line_id is None]
+        if loose:
+            # Одна цитата без позиции создала одну ручную позицию.
+            return len(quotes) == 1 and all(same(row, loose[0]) for row in stored.values())
+        sent = {quote.line_id: quote for quote in quotes}
+        if any(line_id not in sent for line_id in stored):
+            return False
+        return all(same(stored[line_id], quote) for line_id, quote in sent.items() if line_id in stored)
 
 
 def create_request_lines_router(get_requests_context):
@@ -470,6 +518,10 @@ def create_request_lines_router(get_requests_context):
     def lines(context: CompanyContext = Depends(get_requests_context)):
         board = RequestBoard(context)
         return RequestLines(board.db, board)
+
+    @router.post("/line-prices")
+    def preview_line_prices(payload: PreviewLines, repo: RequestLines = Depends(lines)):
+        return repo.preview(payload.lines)
 
     @router.get("/{request_id}/lines")
     def list_lines(request_id: int, repo: RequestLines = Depends(lines)):

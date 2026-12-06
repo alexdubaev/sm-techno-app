@@ -185,6 +185,15 @@ describe('степпер и основная кнопка по состояни�
     expect(managerPrimaryAction({ ...common, status: 'none', canHandoff: true, canChat: false, archived: true })).toBeNull();
   });
 
+  it('«Создать КП» не предлагается, если сервер сообщил, что сохранение КП не пройдёт', () => {
+    const common = { archived: false, canWrite: true, clientLinked: true, hasDeal: false, unread: 0, answerUnread: false };
+    const ready = { ...common, status: 'answered' as const, canHandoff: false, canChat: true, lineCount: 1, linesNeedSupply: 1, offerCount: 0 };
+    expect(managerPrimaryAction(ready)?.label).toBe('Создать КП');
+    expect(managerPrimaryAction({ ...ready, offerBlocked: true })?.label).toBe('Создать сделку');
+    expect(managerPrimaryAction({ ...ready, status: 'none', canHandoff: true, linesNeedSupply: 0, offerBlocked: true })?.label)
+      .toBe('Отправить в снабжение');
+  });
+
   it('пресеты срока считаются от текущего времени, «Сегодня до 18:00» пропадает вечером', () => {
     const morning = new Date(2026, 11, 4, 10, 30);
     expect(duePresets(morning).map(({ label, value }) => [label, value])).toEqual([

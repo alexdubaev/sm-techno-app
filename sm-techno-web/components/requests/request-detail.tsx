@@ -54,6 +54,8 @@ export type ManagerActionInput = {
   clientLinked: boolean; hasDeal: boolean; unread: number; answerUnread: boolean;
   /** Позиции и КП заявки. Не заданы (старый ответ API) — «Создать КП» не предлагается. */
   lineCount?: number; linesNeedSupply?: number; offerCount?: number;
+  /** Сервер: почему «Создать КП» не пройдёт (нет доступа к клиенту и т. п.); undefined — данных нет. */
+  offerBlocked?: boolean;
 };
 export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal' | 'offer'; label: string };
 
@@ -63,7 +65,7 @@ export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal' | 'o
  */
 export function managerPrimaryAction(input: ManagerActionInput): ManagerAction | null {
   if (input.archived) return null;
-  const offer: ManagerAction | null = input.canWrite && input.clientLinked && input.offerCount === 0
+  const offer: ManagerAction | null = input.canWrite && input.clientLinked && input.offerCount === 0 && !input.offerBlocked
     ? { kind: 'offer', label: 'Создать КП' } : null;
   if (input.status === 'none') {
     if (offer && (input.lineCount ?? 0) > 0 && (input.linesNeedSupply ?? 0) === 0) return offer;
@@ -150,6 +152,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const action = managerPrimaryAction({
     status, archived, canWrite: request.can_write, canHandoff: thread?.can_handoff ?? false, canChat: thread?.can_chat ?? false,
     clientLinked: request.client_id !== null, hasDeal, unread: unreadCount, answerUnread, lineCount, linesNeedSupply, offerCount,
+    offerBlocked: request.offer_create_blocker !== undefined && request.offer_create_blocker !== null,
   });
   const statusView = managerStatus({
     supply_status: status, assignee_name: thread?.supply?.assignee_name ?? listed?.assignee_name, answer_unread: answerUnread,

@@ -196,11 +196,13 @@ def _supported_file(name, content):
     return extension in signatures and content.startswith(signatures[extension])
 
 
-async def _upload(request):
+async def _upload(request, *, quotes_allowed=False):
+    # Расширенный предел только у ответа снабжения: в нём бывают цены по позициям (`line_quotes`).
+    quotes_room = QUOTES_LIMIT if quotes_allowed else 0
     content_type = request.headers.get("content-type", "").split(";")[0].lower()
     if content_type not in {"multipart/form-data", "application/x-www-form-urlencoded"}:
         raise HTTPException(415, "Неподдерживаемый тип отправки.")
-    maximum = (TOTAL_LIMIT if content_type == "multipart/form-data" else 0) + 64 * 1024 + QUOTES_LIMIT
+    maximum = (TOTAL_LIMIT if content_type == "multipart/form-data" else 0) + 64 * 1024 + quotes_room
     try:
         raw = await bounded_body(request, maximum)
     except ClientDisconnect:
@@ -208,7 +210,7 @@ async def _upload(request):
     clone = Request(request.scope, receive=_receive_once(raw))
     attachments = []
     size = 0
-    async with clone.form(max_files=MAX_FILES, max_fields=5, max_part_size=QUOTES_LIMIT) as form:
+    async with clone.form(max_files=MAX_FILES, max_fields=5, max_part_size=QUOTES_LIMIT if quotes_allowed else FIELD_LIMIT) as form:
         operation_key = form.get("operation_key", "")
         body = form.get("body", "")
         due_at = form.get("due_at", "")
@@ -539,9 +541,10 @@ class RequestSupply(RequestBoard):
         operation_key, body, due_at, attachments, expected_answer_id, quotes = form
         if (expected_answer_id is not None or quotes) and kind != "answer":
             raise HTTPException(422, "Проверьте данные отправки.")
+        # Пустая цитата ничего не сообщает и не должна стирать прежнюю закупочную цену.
+        quotes = [quote for quote in quotes if quote.has_content()]
         # Цены по позициям сами по себе — содержательный ответ; лента получает короткую подпись.
-        quoted = any(quote.has_content() for quote in quotes)
-        if not body and quoted:
+        if not body and quotes:
             body = QUOTES_BODY
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
@@ -632,7 +635,7 @@ def create_request_supply_router(current_context, queue_notification: Notificati
 
     async def send(request, request_id, service, scope, kind):
         await run_in_threadpool(service.authorize_send, request_id, scope, kind)
-        upload = await _upload(request)
+        upload = await _upload(request, quotes_allowed=kind == "answer")
         return await run_in_threadpool(service.send, request_id, scope, kind, upload)
 
     @router.get("/api/supply")

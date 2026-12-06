@@ -208,12 +208,12 @@ def test_offer_from_request_attaches_to_request_deal_without_offer(auth_api, mon
     first = _post_offer(ctx, _offer_body(ctx, request_id, "offer-deal-first"))
     assert first.status_code == 200, first.text
     first_id = first.json()["offer"]["id"]
-    assert deal_state() == (first_id, activity_before + 1)
+    assert deal_state() == (first_id, activity_before)
 
     second = _post_offer(ctx, _offer_body(ctx, request_id, "offer-deal-second"))
     assert second.status_code == 200, second.text
     assert second.json()["offer"]["id"] != first_id
-    assert deal_state() == (first_id, activity_before + 1)
+    assert deal_state() == (first_id, activity_before)
     offers = ctx.api.get(f"/api/requests/{request_id}/offers", headers=ctx.creator).json()["offers"]
     assert [row["id"] for row in offers] == [second.json()["offer"]["id"], first_id]
     record = ctx.api.get(f"/api/requests/{request_id}", headers=ctx.creator).json()["request"]

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { control, fieldLabel, secondaryAction } from "@/components/documents/document-ui";
+import { previewLinePrices } from "@/components/requests/use-line-prices";
 import { fetchStockCatalog } from "@/lib/api";
 import { withCompanyNavigation } from "@/lib/company-context";
 import type { CommercialOfferDraftLine, StockItem } from "@/lib/types";
@@ -19,7 +20,7 @@ export type EditableOfferLine = Omit<CommercialOfferDraftLine, "qty" | "priceVat
 type Props = {
   companyId: string | null;
   lines: EditableOfferLine[];
-  onChange: (lines: EditableOfferLine[]) => void;
+  onChange: (lines: EditableOfferLine[] | ((current: EditableOfferLine[]) => EditableOfferLine[])) => void;
 };
 
 export function CatalogOfferLines({ companyId, lines, onChange }: Props) {
@@ -50,15 +51,21 @@ export function CatalogOfferLines({ companyId, lines, onChange }: Props) {
 
   function add(item: StockItem) {
     const warehouseId = item.rowWarehouseId;
-    // Строка «товар + склад» берёт цену склада; без склада — цену каталога.
-    const price = warehouseId !== null
-      ? item.warehouses.find((warehouse) => warehouse.warehouseId === warehouseId)?.price ?? item.price
-      : item.price;
+    const lineId = crypto.randomUUID();
     onChange([...lines, {
-      lineId: crypto.randomUUID(), itemId: item.id, article: item.sku, name: item.printName || item.name,
-      brand: item.categoryName, qty: "1", priceVat: price > 0 ? String(price) : "",
+      lineId, itemId: item.id, article: item.sku, name: item.printName || item.name,
+      brand: item.categoryName, qty: "1", priceVat: "",
       warehouseId, warehouseName: warehouseId !== null ? item.rowWarehouseName : "", deliveryTime: "", note: "",
     }]);
+    // Подсказку цены даёт сервер по правилу позиций заявки: склад, исключённый из клиентского прайса, цены не даёт.
+    // Менеджер цену всё равно проверяет; если он уже ввёл свою, подсказка её не трогает.
+    void previewLinePrices([{ source: warehouseId !== null ? "stock" : "catalog", item_id: item.id, warehouse_id: warehouseId, qty: 1 }], companyId ?? undefined)
+      .then(([price]) => {
+        const value = price?.sale_price_vat;
+        if (!value || value <= 0) return;
+        onChange((current) => current.map((line) => line.lineId === lineId && !line.priceVat ? { ...line, priceVat: String(value) } : line));
+      })
+      .catch(() => undefined);
   }
 
   function addManual() {

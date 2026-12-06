@@ -18,12 +18,12 @@ NOW = "2026-12-05T09:00:00"
 
 def _setup(auth_api, monkeypatch, legacy):
     api = auth_api.client
-    owner, admin = _owner(auth_api, monkeypatch)
+    owner, admin_base = _owner(auth_api, monkeypatch)
     registry = auth_api.api.get_company_registry()
     company = auth_api.api.LEGACY_COMPANY_ID if legacy else registry.create_company(
         owner, name="SIRNICE", operation_key="request-lines-company",
     )["id"]
-    admin = {**admin, "X-Company-Id": company}
+    admin = {**admin_base, "X-Company-Id": company}
     actors = {}
     for username, role in (
         ("creator", "user"), ("colleague", "user"), ("observer", "observer"), ("supplier", "supplier"),
@@ -46,6 +46,8 @@ def _setup(auth_api, monkeypatch, legacy):
         assert allocated.status_code == 200, allocated.text
     return SimpleNamespace(
         api=api, db=db, admin=admin, client_id=client_id, legacy=legacy,
+        owner=owner, registry=registry, company=company, admin_base=admin_base,
+        user_ids={name: user_id for name, (user_id, _) in actors.items()},
         **{name: headers for name, (_, headers) in actors.items()},
     )
 

@@ -20,6 +20,7 @@ import { DocumentExtractionPanel } from "@/components/crm/document-extraction-pa
 import { CatalogOfferLines, type EditableOfferLine } from "./catalog-offer-lines";
 import { linesFromRequest, useOfferRequest, type OfferRequestSource } from "./offer-request";
 import {
+  ApiRequestError,
   createCommercialOfferFromDraft,
   createCommercialOfferFromExcel,
   generateClientArticleOffer,
@@ -118,6 +119,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
   const [isLoadingClients, setIsLoadingClients] = useState(!source);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedElsewhere, setSavedElsewhere] = useState(false);
 
   const localClient = clients.find((client) => client.source === "local" && buildClientValue(client) === clientValue);
 
@@ -157,6 +159,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setSavedElsewhere(false);
 
     if (submitGuard.current) return;
     const clientPayload = request
@@ -190,18 +193,26 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
         const lines = offerLines.map(({ manual: _manual, purchaseHint: _hint, ...line }) => ({
           ...line, qty: Number(line.qty), priceVat: Number(line.priceVat),
         }));
-        // Ключ один на всю форму: повтор после сбоя сети не создаст второе КП.
+        // Ключ один на всю форму (и у КП без заявки): повтор после сбоя сети не создаст второе КП.
         operationKey.current ??= crypto.randomUUID();
         result = await createCommercialOfferFromDraft(request
           ? { ...offer, lines, requestId: request.id, operationKey: operationKey.current }
-          : { ...offer, lines });
+          : { ...offer, lines, operationKey: operationKey.current });
       } else {
         result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
       }
 
       router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? "?saved=1" : ""}`, companyId));
     } catch (requestError: unknown) {
-      setError(getErrorMessage(requestError, "Не удалось создать КП."));
+      if (isCatalog && requestError instanceof ApiRequestError && requestError.status === 409 && operationKey.current) {
+        // Прежняя отправка уже сохранила КП (ответ сервера потерялся), а форму с тех пор изменили. Новый ключ:
+        // следующее сохранение создаст отдельное КП, если менеджеру нужно именно оно.
+        operationKey.current = null;
+        setSavedElsewhere(true);
+        setError("КП по этой форме уже сохранено до изменений. Проверьте его в журнале или сохраните ещё раз как новое КП.");
+      } else {
+        setError(getErrorMessage(requestError, "Не удалось создать КП."));
+      }
     } finally {
       submitGuard.current = false;
       setIsSubmitting(false);
@@ -334,6 +345,9 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
         {error ? (
           <div role="alert" className="rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 py-1.5 text-[10px] text-[var(--stock-empty)]">
             {error}
+            {savedElsewhere ? <> <Link className="underline underline-offset-2"
+              href={withCompanyNavigation(request ? `/requests?request=${request.id}` : "/commercial-offers", companyId)}>
+              {request ? "Открыть КП заявки" : "Открыть журнал КП"}</Link></> : null}
           </div>
         ) : null}
 

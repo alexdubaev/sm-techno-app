@@ -1559,6 +1559,23 @@ class WebStockSyncService:
                     if replay is not None:
                         self._cleanup_commercial_offer_paths(staged_output)
                         return replay
+                # Номер по секундам: КП, сохранённое в ту же секунду, уже мог занять его. Под блокировкой берём
+                # свободный номер с суффиксом и пересобираем файл; прежние номера не меняются.
+                free_number = self._free_commercial_offer_number(offer_number)
+                if free_number != offer_number:
+                    offer_number = free_number
+                    self._cleanup_commercial_offer_paths(staged_output)
+                    output_path = self.commercial_offer_exports_dir / f"{file_id}_{self._safe_filename(offer_number + '.xlsx')}"
+                    staged_output = self._commercial_offer_staging_path(output_path)
+                    generate_commercial_offer_workbook(
+                        template_path=self.commercial_offer_template_path,
+                        output_path=staged_output,
+                        lines=parsed_lines,
+                        offer_number=offer_number,
+                        client_name=client["client_name"],
+                        offer_date=offer_date,
+                        seller=self._document_seller(),
+                    )
                 offer_id = self.db.create_commercial_offer(
                     number=offer_number,
                     client_source=client["client_source"],
@@ -1587,6 +1604,19 @@ class WebStockSyncService:
             if cleanup_failures:
                 raise exc from CommercialOfferCleanupError(cleanup_failures)
             raise
+
+    def _free_commercial_offer_number(self, base: str) -> str:
+        """`base`, если такого номера в журнале нет, иначе `base-2`, `base-3`… Вызывать под storage-блокировкой."""
+        with self.db.connect() as conn:
+            taken = {row[0] for row in conn.execute(
+                "SELECT number FROM commercial_offers WHERE number = ? OR number LIKE ?", (base, base + "-%"),
+            )}
+        if base not in taken:
+            return base
+        suffix = 2
+        while f"{base}-{suffix}" in taken:
+            suffix += 1
+        return f"{base}-{suffix}"
 
     def _replayed_commercial_offer(
         self, actor_user_id: int | None, operation_key: str, payload_hash: str | None,

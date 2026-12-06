@@ -204,7 +204,13 @@ class RequestBoard:
         return {request_id: {**summary, **offers[request_id]} for request_id, summary in lines.items()}
 
     def full_record(self, conn, row):
-        return {**self.request_record(row), **self.request_extras(conn, [row["id"]])[row["id"]]}
+        record = {**self.request_record(row), **self.request_extras(conn, [row["id"]])[row["id"]]}
+        if self.role != "supplier":
+            from stock_sync_web.request_offers import create_blocker
+
+            # Карточка заявки: основное действие «Создать КП» показывается только когда сохранение пройдёт.
+            record["offer_create_blocker"] = create_blocker(self, conn, row)
+        return record
 
     def require_client(self, conn, client_id):
         self.require_creator_role()

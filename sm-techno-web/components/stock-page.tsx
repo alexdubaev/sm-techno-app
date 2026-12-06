@@ -828,7 +828,7 @@ export function StockPage() {
       warehouseId: warehouse?.warehouseId ?? null,
       warehouseName: warehouse?.warehouseName ?? '',
       article: selectedItem.sku,
-      name: selectedItem.name,
+      name: selectedItem.printName || selectedItem.name,
       brand: selectedItem.categoryName || selectedItem.groupName || '',
       qty: selectedQuantityParsed,
       priceVat: warehouse?.price ?? selectedItem.price,
@@ -836,7 +836,7 @@ export function StockPage() {
     });
     setError(null);
     setCommercialOfferNotice(
-      `Позиция "${selectedItem.name}" добавлена в выбранные позиции для заявки.`,
+      `Позиция "${selectedItem.printName || selectedItem.name}" добавлена в выбранные позиции для заявки.`,
     );
   };
 
@@ -852,14 +852,14 @@ export function StockPage() {
       warehouseId: warehouse?.warehouseId ?? null,
       warehouseName: warehouse?.warehouseName ?? '',
       article: item.sku,
-      name: item.name,
+      name: item.printName || item.name,
       brand: item.categoryName || item.groupName || '',
       qty: 1,
       priceVat: warehouse?.price ?? item.price,
       stockQty: warehouse ? warehouse.quantity : null,
     });
     setCommercialOfferNotice(
-      `Позиция "${item.name}" добавлена в выбранные позиции для заявки.`,
+      `Позиция "${item.printName || item.name}" добавлена в выбранные позиции для заявки.`,
     );
   };
 

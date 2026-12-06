@@ -11,7 +11,11 @@ import { supplyDate } from '@/components/supply/supply-api';
 
 const { button, panel, link } = requestUi;
 
-const blockers = { archived: 'Заявка в архиве.', read_only: 'Создавать КП может создатель заявки или администратор.' } as const;
+const blockers = {
+  archived: 'Заявка в архиве.', read_only: 'Создавать КП может создатель заявки или администратор.',
+  no_client_access: 'Нет доступа к карточке клиента заявки — КП создать нельзя.',
+  client_archived: 'Клиент заявки в архиве. Восстановите его, чтобы создать КП.',
+} as const;
 
 export function RequestOffersPanel({ requestId, companyId, refreshKey = '', onBindClient }: {
   requestId: number; companyId: string; refreshKey?: string;

@@ -129,6 +129,56 @@ it('keeps the form and reuses the operation key after a network error', async ()
   expect(saved[1].operationKey).toBe(saved[0].operationKey);
 });
 
+it('finds the supply answer by last_answer_id when the chat after it is longer than one page', async () => {
+  useRequestApi([line(1, 1)]);
+  const requested: string[] = [];
+  server.use(http.get('/api/requests/10/messages', ({ request }) => {
+    const before = new URL(request.url).searchParams.get('before');
+    requested.push(before ?? '');
+    if (!before) {
+      return HttpResponse.json({
+        messages: Array.from({ length: 50 }, (_, index) => ({ id: 100 + index, kind: 'message', body: `Сообщение ${index}`, created_at: '2026-12-05T10:00:00' })),
+        before: 100, last_answer_id: 2,
+      });
+    }
+    return HttpResponse.json({
+      messages: [
+        { id: 1, kind: 'handoff', body: 'Передано', created_at: '2026-12-05T08:00:00' },
+        { id: 2, kind: 'answer', body: answerText, created_at: '2026-12-05T09:00:00' },
+      ],
+      before: null, last_answer_id: 2,
+    });
+  }));
+  render(<NewCommercialOfferPage />);
+  const answer = await screen.findByRole('region', { name: 'Ответ снабжения' });
+  expect(answer.textContent).toContain(answerText);
+  expect(requested).toEqual(['', '100']);
+});
+
+it('after a 409 for a changed form it offers the saved offer and the next save uses a new key', async () => {
+  useRequestApi([line(1, 1, { sale_price_vat: 10, price_source: 'catalog' })]);
+  let attempts = 0;
+  server.use(http.post('/api/commercial-offers/from-draft', async ({ request }) => {
+    saved.push(await request.json() as Body);
+    attempts += 1;
+    return attempts === 1
+      ? HttpResponse.json({ detail: 'Эта отправка уже сохранила другое КП.' }, { status: 409 })
+      : HttpResponse.json({ offer: { id: 79 }, lines: [] });
+  }));
+  const user = userEvent.setup();
+  render(<NewCommercialOfferPage />);
+  await user.click(await screen.findByRole('checkbox', { name: 'Клиентские цены проверены' }));
+  await user.click(screen.getByRole('button', { name: 'Сохранить КП' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('КП по этой форме уже сохранено');
+  expect(within(alert).getByRole('link', { name: 'Открыть КП заявки' })).toHaveAttribute('href', expect.stringContaining('/requests?request=10'));
+  await user.click(screen.getByRole('button', { name: 'Сохранить КП' }));
+  await waitFor(() => expect(nav.push).toHaveBeenCalled());
+  expect(saved).toHaveLength(2);
+  expect(saved[1].operationKey).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+  expect(saved[1].operationKey).not.toBe(saved[0].operationKey);
+});
+
 it('shows a hint instead of lines and blocks saving when the request has no client', async () => {
   useRequestApi([], { ...requestRecord, client_id: null, client_name: null });
   render(<NewCommercialOfferPage />);
@@ -153,6 +203,14 @@ it('offers manual lines and warehouse rows from the catalog for СМ ТЕХНО 
       })),
       total: 2, page: 1, pageSize: 30, categories: [], groups: [], summary: { catalog_count: 1 },
     })),
+    // Подсказку цены даёт сервер: склад 1 исключён из клиентского прайса и цены не даёт.
+    http.post('/api/requests/line-prices', async ({ request }) => {
+      const { lines } = await request.json() as { lines: { item_id: number; warehouse_id: number | null }[] };
+      return HttpResponse.json({ lines: lines.map((line) => ({
+        ...line, name: 'Кабель', sale_price_vat: line.warehouse_id === 2 ? 120 : null,
+        price_source: line.warehouse_id === 2 ? 'warehouse' : 'none', needs_supply: line.warehouse_id !== 2,
+      })) });
+    }),
   );
   const user = userEvent.setup();
   render(<NewCommercialOfferPage />);
@@ -160,8 +218,12 @@ it('offers manual lines and warehouse rows from the catalog for СМ ТЕХНО 
   await user.click(await screen.findByRole('button', { name: 'Добавить K-5 (Склад 2) в КП' }));
   expect(screen.getByRole('button', { name: 'Добавить K-5 (Склад 2) в КП' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Добавить K-5 (Склад 1) в КП' })).toBeEnabled();
-  expect(screen.getByLabelText('Цена с НДС, строка 1')).toHaveValue(120);
+  await waitFor(() => expect(screen.getByLabelText('Цена с НДС, строка 1')).toHaveValue(120));
+  await user.click(screen.getByRole('button', { name: 'Добавить K-5 (Склад 1) в КП' }));
+  await screen.findByLabelText('Цена с НДС, строка 2');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByLabelText('Цена с НДС, строка 2')).toHaveValue(null);
   await user.click(screen.getByRole('button', { name: 'Добавить строку вручную' }));
-  await user.type(screen.getByLabelText('Наименование, строка 2'), 'Монтаж');
-  expect(screen.getByLabelText('Наименование, строка 2')).toHaveValue('Монтаж');
+  await user.type(screen.getByLabelText('Наименование, строка 3'), 'Монтаж');
+  expect(screen.getByLabelText('Наименование, строка 3')).toHaveValue('Монтаж');
 });

@@ -80,6 +80,27 @@ export function linesFromRequest(lines: OfferRequestLine[]): EditableOfferLine[]
   }));
 }
 
+type ThreadPage = { messages: AnswerMessage[]; before: number | null; last_answer_id?: number | null };
+const MAX_THREAD_PAGES = 20;
+
+/** Последний ответ снабжения по `last_answer_id`: переписка после ответа может быть длиннее одной страницы (50). */
+async function findLatestAnswer(requestId: number, signal: AbortSignal, company?: string) {
+  let before: number | null = null;
+  for (let page = 0; page < MAX_THREAD_PAGES; page += 1) {
+    const query: string = before === null ? '' : `?before=${before}`;
+    const thread: ThreadPage = await requestsApi<ThreadPage>(`/${requestId}/messages${query}`, 'GET', undefined, signal, company);
+    const target = thread.last_answer_id;
+    const found = target
+      ? thread.messages.find((message) => message.id === target)
+      : [...thread.messages].reverse().find((message) => message.kind === 'answer');
+    if (found) return found;
+    // Нет ответа вовсе или он старше загруженной истории.
+    if (thread.last_answer_id === null || thread.before === null) return null;
+    before = thread.before;
+  }
+  return null;
+}
+
 export function useOfferRequest(requestId: number | null, companyId: string | null): OfferRequestState {
   const [state, setState] = useState<OfferRequestState & { key?: string }>({ status: 'idle' });
   const key = requestId === null ? '' : `${companyId ?? ''}:${requestId}`;
@@ -95,8 +116,7 @@ export function useOfferRequest(requestId: number | null, companyId: string | nu
         let answer: AnswerMessage | null = null;
         let answerFailed = false;
         try {
-          const thread = await requestsApi<{ messages: AnswerMessage[] }>(`/${requestId}/messages`, 'GET', undefined, controller.signal, company);
-          answer = [...thread.messages].reverse().find((message) => message.kind === 'answer') ?? null;
+          answer = await findLatestAnswer(requestId, controller.signal, company);
         } catch {
           if (controller.signal.aborted) return;
           answerFailed = true;

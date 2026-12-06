@@ -38,6 +38,20 @@ export type RequestLineInput = {
   qty: number;
 };
 
+/** Ответ POST /api/requests/line-prices: цена и остаток будущей позиции по правилу сервера, ничего не пишет. */
+export type RequestLinePrice = {
+  item_id: number | null;
+  warehouse_id: number | null;
+  name?: string;
+  warehouse_name?: string;
+  stock_qty_snapshot?: number | null;
+  sale_price_vat?: number | null;
+  price_source?: 'warehouse' | 'catalog' | 'none';
+  needs_supply?: boolean;
+  /** Товар или склад не найден в выбранной компании. */
+  error?: string;
+};
+
 export type RequestOffer = {
   id: number;
   number: string;
@@ -53,8 +67,10 @@ export type RequestOffer = {
 export type RequestOffers = {
   offers: RequestOffer[];
   can_create: boolean;
-  create_blocker: 'no_client' | 'archived' | 'read_only' | null;
+  create_blocker: OfferCreateBlocker | null;
 };
+
+export type OfferCreateBlocker = 'no_client' | 'archived' | 'read_only' | 'no_client_access' | 'client_archived';
 
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 });
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });

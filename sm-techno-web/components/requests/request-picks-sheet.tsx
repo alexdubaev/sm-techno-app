@@ -1,7 +1,7 @@
 'use client';
 
 // «Выбранные позиции»: кнопка «В заявку · N» и шторка, где менеджер задаёт количество, клиента и заявку.
-// Наличие не резервируется. Цена и остаток в списке только для показа, сервер считает их заново.
+// Наличие не резервируется. Цену показывает сервер по тому же правилу, что и при добавлении (useLinePrices).
 import { type SubmitEvent, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
@@ -11,7 +11,8 @@ import { isValidQty, newOperationKey, usePicks, type RequestPick } from '@/lib/r
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
 import type { Client, RequestRecord } from './request-board';
 import { ClientPicker } from './request-create-sheet';
-import { formatQuantity, formatRubles, type RequestLineInput } from './request-lines-api';
+import { formatQuantity, formatRubles, type RequestLineInput, type RequestLinePrice } from './request-lines-api';
+import { useLinePrices } from './use-line-prices';
 import { useRequestData } from './use-request-data';
 
 const { field, button, primary } = requestUi;
@@ -44,9 +45,15 @@ function PicksEntry({ companyId, userId }: { companyId: string; userId: number }
   </>;
 }
 
-function warnings(pick: RequestPick) {
+function priceText(price: RequestLinePrice | undefined, loading: boolean) {
+  if (price && !price.error) return price.sale_price_vat ? `${formatRubles(price.sale_price_vat)} с НДС` : 'Цены нет';
+  return loading ? 'Проверяем цену…' : 'Цену проверим при добавлении';
+}
+
+function warnings(pick: RequestPick, price: RequestLinePrice | undefined) {
   const result: string[] = [];
-  if (pick.priceVat === null || pick.priceVat <= 0) result.push('Цены нет — уйдёт в снабжение');
+  if (price?.error) result.push(price.error);
+  else if (price && !price.sale_price_vat) result.push('Цены нет — уйдёт в снабжение');
   if (pick.stockQty !== null && pick.qty > pick.stockQty) result.push('Больше остатка на момент выбора');
   return result;
 }
@@ -70,6 +77,10 @@ export function RequestPicksSheet({ companyId, userId, onClose }: { companyId: s
   // Выбранная заявка пропала из списка (например, ушла в архив): возвращаемся к «Новой заявке».
   const targetId = chosen ? target : NEW_REQUEST;
   const valid = picks.length > 0 && picks.every((pick) => isValidQty(pick.qty));
+  const preview = useLinePrices(picks.map((pick) => ({
+    key: pick.key, source: pick.source, item_id: pick.itemId, warehouse_id: pick.warehouseId, qty: pick.qty,
+  })), companyId);
+  const loadingPrices = preview.prices === null && !preview.failed;
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,23 +133,23 @@ export function RequestPicksSheet({ companyId, userId, onClose }: { companyId: s
       </p>
     </div> : <form id="request-picks-form" className="grid min-w-0 gap-3" onSubmit={(event) => void submit(event)}>
       <ul className="grid gap-2" aria-label="Выбранные позиции">
-        {picks.map((pick) => <li key={pick.key} className="crm-panel grid min-w-0 gap-2 p-3 text-sm">
+        {picks.map((pick) => { const price = preview.prices?.get(pick.key); const name = price?.name || pick.name; return <li key={pick.key} className="crm-panel grid min-w-0 gap-2 p-3 text-sm">
           <div className="min-w-0">
-            <p className="font-semibold [overflow-wrap:anywhere]">{pick.name}</p>
+            <p className="font-semibold [overflow-wrap:anywhere]">{name}</p>
             <p className="text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">
               {[pick.article, pick.brand, pick.warehouseName && `Склад: ${pick.warehouseName}`].filter(Boolean).join(' · ')}
             </p>
             <p className="text-xs text-[var(--text-secondary)]">
-              {pick.priceVat !== null && pick.priceVat > 0 ? `${formatRubles(pick.priceVat)} с НДС` : 'Цены нет'}
+              {priceText(price, loadingPrices)}
               {pick.stockQty !== null && ` · Остаток: ${formatQuantity(pick.stockQty)}`}
             </p>
           </div>
-          {warnings(pick).map((text) => <p key={text} className="text-xs font-medium text-amber-800">{text}</p>)}
+          {warnings(pick, price).map((text) => <p key={text} className="text-xs font-medium text-amber-800">{text}</p>)}
           <div className="flex items-end gap-2">
-            <QtyInput value={pick.qty} disabled={busy} label={`Количество: ${pick.name}`} onCommit={(qty) => update(pick.key, qty)} />
-            <button type="button" className={button} disabled={busy} aria-label={`Убрать ${pick.name}`} onClick={() => remove(pick.key)}>Убрать</button>
+            <QtyInput value={pick.qty} disabled={busy} label={`Количество: ${name}`} onCommit={(qty) => update(pick.key, qty)} />
+            <button type="button" className={button} disabled={busy} aria-label={`Убрать ${name}`} onClick={() => remove(pick.key)}>Убрать</button>
           </div>
-        </li>)}
+        </li>; })}
       </ul>
       <p className="text-xs text-[var(--text-secondary)]">Наличие не резервируется и подтверждается отдельно.</p>
       <ClientPicker value={client} onChange={(selected) => { setClient(selected); setTarget(NEW_REQUEST); }} />

@@ -95,11 +95,35 @@ describe('шторка «Выбранные позиции»', () => {
       pick({ key: '11:3', qty: 9, stockQty: 5 }),
       pick({ key: '12:no-warehouse', itemId: 12, warehouseId: null, warehouseName: '', name: 'Прокладка', priceVat: null, stockQty: null }),
     ]);
+    let previewed: unknown;
+    server.use(http.post('/api/requests/line-prices', async ({ request: incoming }) => {
+      previewed = await incoming.json();
+      return HttpResponse.json({ lines: [
+        { item_id: 11, warehouse_id: 3, name: 'Фильтр масляный', sale_price_vat: 1200, price_source: 'warehouse', needs_supply: false },
+        { item_id: 12, warehouse_id: null, name: 'Прокладка уплотнительная', sale_price_vat: null, price_source: 'none', needs_supply: true },
+      ] });
+    }));
     render(<RequestPicksButton />);
     const dialog = await openSheet(userEvent.setup(), 'В заявку · 2');
+    expect(await within(dialog).findByText('Прокладка уплотнительная')).toBeInTheDocument();
+    expect(previewed).toEqual({ lines: [
+      { source: 'stock', item_id: 11, warehouse_id: 3, qty: 1 },
+      { source: 'stock', item_id: 12, warehouse_id: null, qty: 1 },
+    ] });
     expect(within(dialog).getByText('Больше остатка на момент выбора')).toBeInTheDocument();
     expect(within(dialog).getAllByText('Цены нет — уйдёт в снабжение')).toHaveLength(1);
     expect(within(dialog).getByText('Наличие не резервируется и подтверждается отдельно.')).toBeInTheDocument();
+  });
+
+  it('цену показывает по ответу сервера: склад вне клиентского прайса цены не даёт', async () => {
+    savePicks('company', 2, [pick({ key: '11:3', priceVat: 1500 })]);
+    server.use(http.post('/api/requests/line-prices', () => HttpResponse.json({ lines: [
+      { item_id: 11, warehouse_id: 3, name: 'Фильтр масляный', sale_price_vat: null, price_source: 'none', needs_supply: true },
+    ] })));
+    render(<RequestPicksButton />);
+    const dialog = await openSheet(userEvent.setup(), 'В заявку · 1');
+    expect(await within(dialog).findByText('Цены нет — уйдёт в снабжение')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/1\s?500/)).not.toBeInTheDocument();
   });
 
   it('правит количество и убирает позицию', async () => {
