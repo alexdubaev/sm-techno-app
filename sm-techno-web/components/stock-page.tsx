@@ -127,7 +127,7 @@ const CLIENT_PRICE_EXPORT_ERROR =
 
 export function StockPage() {
   const { isAdmin, isObserver } = useAuth();
-  const { canPick: canPickForRequest, add: addRequestPick } = useRequestPickActions();
+  const { canPick: canPickForRequest, add: addRequestPick, picks: requestPicks } = useRequestPickActions();
   const warehouseSelectId = useId();
   const router = useRouter();
   const glassy = useUiTheme() === 'glassy';
@@ -857,10 +857,7 @@ export function StockPage() {
       qty: 1,
       priceVat: warehouse?.price ?? item.price,
       stockQty: warehouse ? warehouse.quantity : null,
-    });
-    setCommercialOfferNotice(
-      `Позиция "${item.printName || item.name}" добавлена в выбранные позиции для заявки.`,
-    );
+    }, { onlyIfMissing: true });
   };
 
   const removeDraftLine = (lineId: string) => {
@@ -1161,8 +1158,8 @@ export function StockPage() {
         </header>
 
         {!isObserver && (
-          <div className="flex justify-end">
-            <RequestPicksButton />
+          <div className="flex justify-end max-md:sticky max-md:top-2 max-md:z-20 max-md:self-end">
+            <RequestPicksButton stockMobile />
           </div>
         )}
         {!isObserver && <StockValuationEntry />}
@@ -1870,6 +1867,7 @@ export function StockPage() {
       <MobileStockDetailSheet
         item={mobileDetailItem}
         onPick={canPickForRequest ? addMobileItemToRequestPicks : undefined}
+        picks={requestPicks}
         isLoading={isMobileDetailLoading}
         error={mobileDetailError}
         onClose={() => {
@@ -2316,6 +2314,7 @@ function MobileStockSkeleton() {
 function MobileStockDetailSheet({
   item,
   onPick,
+  picks,
   isLoading,
   error,
   onClose,
@@ -2323,6 +2322,7 @@ function MobileStockDetailSheet({
 }: {
   item: StockItem | null;
   onPick?: (item: StockItem, warehouse: StockItem['warehouses'][number] | null) => void;
+  picks: ReadonlyArray<{ key: string; qty: number }>;
   isLoading: boolean;
   error: string | null;
   onClose: () => void;
@@ -2331,6 +2331,26 @@ function MobileStockDetailSheet({
   if (!item) {
     return null;
   }
+
+  const pickButton = (warehouse: StockItem['warehouses'][number] | null) => {
+    if (!onPick) return null;
+    const picked = picks.find((pick) => pick.key === pickKey(item.id, warehouse?.warehouseId ?? null));
+    const source = warehouse?.warehouseName ?? 'каталог';
+    return (
+      <button
+        type="button"
+        aria-label={picked ? `Добавлено: ${source}, ${formatStockUnits(picked.qty)}` : `В заявку: ${source}`}
+        disabled={Boolean(picked) || isLoading || error !== null}
+        onClick={() => onPick(item, warehouse)}
+        className="app-action-button app-action-button--md min-h-11 w-full"
+      >
+        {picked ? <>
+          <CheckIcon className="h-4 w-4" aria-hidden="true" />
+          Добавлено · {formatStockUnits(picked.qty)}
+        </> : 'В заявку'}
+      </button>
+    );
+  };
 
   return (
     <dialog
@@ -2386,6 +2406,11 @@ function MobileStockDetailSheet({
             </button>
           </div>
         ) : null}
+        {onPick && (
+          <p role="status" className="mt-1 text-[13px] font-semibold text-[var(--text-secondary)]">
+            Выбрано: {picks.length}
+          </p>
+        )}
         <div className="mt-3 divide-y divide-[var(--border-color)] rounded-[16px] border border-[var(--border-color)]">
           {item.warehouses.length > 0 ? (
             item.warehouses.map((warehouse) => {
@@ -2418,16 +2443,7 @@ function MobileStockDetailSheet({
                         : 'Нет в наличии'}
                     </span>
                   </div>
-                  {onPick ? (
-                    <button
-                      type="button"
-                      aria-label={`В заявку: ${warehouse.warehouseName}`}
-                      onClick={() => onPick(item, warehouse)}
-                      className="app-action-button app-action-button--md mt-3 w-full"
-                    >
-                      В заявку
-                    </button>
-                  ) : null}
+                  {onPick && <div className="mt-3">{pickButton(warehouse)}</div>}
                 </div>
               );
             })
@@ -2436,16 +2452,7 @@ function MobileStockDetailSheet({
               <p className="text-[14px] text-[var(--text-secondary)]">
                 Остатки по складам пока не распределены.
               </p>
-              {onPick ? (
-                <button
-                  type="button"
-                  aria-label="В заявку: каталог"
-                  onClick={() => onPick(item, null)}
-                  className="app-action-button app-action-button--md w-full"
-                >
-                  В заявку
-                </button>
-              ) : null}
+              {pickButton(null)}
             </div>
           )}
         </div>

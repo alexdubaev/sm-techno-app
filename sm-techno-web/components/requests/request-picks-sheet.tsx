@@ -23,23 +23,26 @@ export function useRequestPickActions() {
   const { companyId, user, company } = useAuth();
   const canPick = Boolean(companyId && user && (company?.role === 'admin' || company?.role === 'manager'));
   // Пока компания не известна, хук работает с пустым ключом и ничего не пишет: add вызывают только при canPick.
-  const { add } = usePicks(companyId ?? '', user?.id ?? 0);
-  return { canPick, add };
+  const { add, picks } = usePicks(companyId ?? '', user?.id ?? 0);
+  return { canPick, add, picks };
 }
 
-export function RequestPicksButton() {
+export function RequestPicksButton({ stockMobile = false }: { stockMobile?: boolean } = {}) {
   const { companyId, user } = useAuth();
   const { canPick } = useRequestPickActions();
   if (!canPick || !companyId || !user) return null;
-  return <PicksEntry key={`${companyId}:${user.id}`} companyId={companyId} userId={user.id} />;
+  return <PicksEntry key={`${companyId}:${user.id}`} companyId={companyId} userId={user.id} stockMobile={stockMobile} />;
 }
 
-function PicksEntry({ companyId, userId }: { companyId: string; userId: number }) {
+function PicksEntry({ companyId, userId, stockMobile }: { companyId: string; userId: number; stockMobile: boolean }) {
   const { picks } = usePicks(companyId, userId);
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className={`${button} gap-2`} onClick={() => setOpen(true)}>
-      {picks.length ? `В заявку · ${picks.length}` : 'В заявку'}
+    <button type="button" className={`${button} gap-2${stockMobile ? ' max-md:min-h-11' : ''}`} onClick={() => setOpen(true)}>
+      {stockMobile && picks.length > 0 ? <>
+        <span className="md:hidden">Выбрано: {picks.length}</span>
+        <span className="hidden md:inline">В заявку · {picks.length}</span>
+      </> : picks.length ? `В заявку · ${picks.length}` : 'В заявку'}
     </button>
     {open && <RequestPicksSheet companyId={companyId} userId={userId} onClose={() => setOpen(false)} />}
   </>;

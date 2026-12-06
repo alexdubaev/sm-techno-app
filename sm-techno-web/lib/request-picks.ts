@@ -111,8 +111,10 @@ export function usePicks(companyId: string, userId: number) {
   const raw = useSyncExternalStore(subscribe, () => readRaw(storageKey), () => '');
   const picks = useMemo(() => parsePicks(raw), [raw]);
 
-  const add = useCallback((pick: RequestPick) => {
-    savePicks(companyId, userId, addPick(loadPicks(companyId, userId), pick));
+  const add = useCallback((pick: RequestPick, { onlyIfMissing = false } = {}) => {
+    const current = loadPicks(companyId, userId);
+    if (onlyIfMissing && current.some((item) => item.key === pick.key)) return;
+    savePicks(companyId, userId, addPick(current, pick));
   }, [companyId, userId]);
   const update = useCallback((key: string, qty: number) => {
     if (!isValidQty(qty)) return;
