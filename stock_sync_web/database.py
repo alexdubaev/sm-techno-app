@@ -495,6 +495,10 @@ def _inferred_crm_client_fields(record: dict[str, Any]) -> tuple[str, str, str, 
     return legal_type, bank_name_or_bik, bank_name, bank_bik, signer_position, signer_name, signer_basis
 
 
+class CommercialOfferDeleteBlocked(Exception):
+    """КП нельзя удалить: каскад стёр бы историю согласия клиента (ADR 0022)."""
+
+
 class WebDatabase(Database):
     WEB_MIGRATIONS = (
         ("2026-09-08-web-schema-v1", "_apply_web_schema_v1"),
@@ -2890,7 +2894,8 @@ class WebDatabase(Database):
                 )
 
     def delete_commercial_offer(self, offer_id: int) -> dict[str, Any]:
-        with self.transaction() as conn:
+        # IMMEDIATE: проверка согласия и удаление под одной блокировкой записи — согласие не появится между ними.
+        with self.transaction(immediate=True) as conn:
             offer = conn.execute(
                 """
                 SELECT id, source_path, output_path
@@ -2901,6 +2906,13 @@ class WebDatabase(Database):
             ).fetchone()
             if not offer:
                 raise ValueError("КП не найдено.")
+            # Любая запись согласия, включая отменённую: ON DELETE CASCADE стёр бы её вместе со строками.
+            if conn.execute(
+                "SELECT 1 FROM commercial_offer_acceptances WHERE offer_id = ? LIMIT 1", (offer_id,),
+            ).fetchone():
+                raise CommercialOfferDeleteBlocked(
+                    "У КП есть история согласия клиента — удалить его нельзя. Закройте КП с причиной."
+                )
 
             conn.execute("DELETE FROM commercial_offer_lines WHERE offer_id = ?", (offer_id,))
             conn.execute("DELETE FROM commercial_offers WHERE id = ?", (offer_id,))

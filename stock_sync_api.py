@@ -66,6 +66,7 @@ from stock_sync_web.offer_actions import OfferActions, default_offer_state
 from stock_sync_web.action_queue import ACTION_BUCKETS, ActionQueue
 from stock_sync_web.offer_acceptance import OfferAcceptance
 from stock_sync_web.offer_funnel import OfferFunnel
+from stock_sync_web.database import CommercialOfferDeleteBlocked
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -2800,6 +2801,8 @@ def delete_commercial_offer(
         raise HTTPException(status_code=403, detail="Доступно только администратору.")
     try:
         _company_service().delete_commercial_offer_for_admin(offer_id=offer_id)
+    except CommercialOfferDeleteBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True}
