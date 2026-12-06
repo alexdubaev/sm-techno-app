@@ -105,10 +105,10 @@ for (const company of companies) {
     expect(linked[0].requestNumber).toBe(requestNumber);
     expect((await (await request.get(`/api/requests/${id}/offers`, { headers })).json()).offers).toHaveLength(1);
 
-    // Журнал показывает номер заявки ссылкой, заявка — КП со статусом «Создано».
+    // Журнал показывает номер заявки ссылкой, заявка — КП со статусом «Черновик».
     await page.goto(`/commercial-offers?companyId=${companyId}`);
     await expect(page.getByRole('link', { name: requestNumber }).first()).toBeVisible();
     await page.goto(`/requests?request=${id}&companyId=${companyId}`);
-    await expect(page.getByRole('region', { name: 'КП заявки' })).toContainText('Создано');
+    await expect(page.getByRole('region', { name: 'КП заявки' })).toContainText('Черновик');
   });
 }

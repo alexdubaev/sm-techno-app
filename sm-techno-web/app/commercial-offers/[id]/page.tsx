@@ -3,13 +3,35 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 
 import { Table } from "@/components/ui/table";
+import { CircleX } from "lucide-react";
 import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
+import {
+  CallbackSheet,
+  CloseOfferSheet,
+  CompleteCallbackSheet,
+  MarkSentSheet,
+} from "@/components/crm/action-queue/offer-action-sheets";
+import { OfferAcceptancePanel } from "@/components/offers/offer-acceptance-panel";
+import { OfferStageBadge, formatOfferMoney as formatMoney } from "@/components/offers/offer-journal-cards";
+import {
+  CALLBACK_MOVES_TITLE,
+  CLOSE_REASON_LABELS,
+  LAST_CALLBACK_TITLE,
+  callbackIsDue,
+  callbackMoveLabel,
+  callbackResultLabel,
+  completedCallbackLabel,
+  formatMoscowDateTime,
+  offerNextStep,
+  offerStageView,
+} from "@/components/offers/offer-status";
+import { requestUi } from "@/components/requests/request-api";
 import {
   ResizableTableHeader,
   useResizableColumns,
@@ -18,9 +40,10 @@ import {
 import {
   downloadCommercialOfferFile,
   fetchCommercialOfferDetails,
-  markCommercialOfferSent,
+  reopenCommercialOffer,
 } from "@/lib/api";
-import type { CommercialOfferDetails } from "@/lib/types";
+import { LEGACY_COMPANY_ID } from "@/lib/company-context";
+import type { CommercialOffer, CommercialOfferDetails } from "@/lib/types";
 
 const OFFER_LINES_TABLE_COLUMNS: ResizableColumnConfig[] = [
   { key: "index", width: 42, minWidth: 34, maxWidth: 64 },
@@ -39,17 +62,21 @@ export default function CommercialOfferDetailsPage() {
 }
 
 function CommercialOfferDetailsContent() {
-  const { isObserver, companyId } = useAuth();
-  const justSaved = useSearchParams().get("saved") === "1";
+  const { isObserver, companyId: authCompanyId, company, user } = useAuth();
+  const companyId = authCompanyId ?? undefined;
+  const searchParams = useSearchParams();
+  const justSaved = searchParams.get("saved") === "1";
+  const checkRequested = searchParams.get("check") === "1";
+  // «Работа со счётом» есть только у СМ ТЕХНО (1С); у SIRNICE маршрута счёта нет.
+  const hasInvoiceRoute = company?.capabilities?.onec ?? (!authCompanyId || authCompanyId === LEGACY_COMPANY_ID);
   const params = useParams<{ id: string }>();
   const offerId = Number(params?.id);
   const invalidOfferId = !Number.isFinite(offerId) || offerId <= 0;
 
   const [details, setDetails] = useState<CommercialOfferDetails | null>(null);
-  const [sentTo, setSentTo] = useState("");
-  const [sentNotes, setSentNotes] = useState("");
+  const [sheet, setSheet] = useState<"mark" | "callback" | "complete" | "close" | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSending, setIsSending] = useState(false);
+  const [isReopening, setIsReopening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { containerRef, getWidth, onResizeStart, tableWidth } = useResizableColumns(
@@ -64,7 +91,6 @@ function CommercialOfferDetailsContent() {
     try {
       const data = await fetchCommercialOfferDetails(targetOfferId);
       setDetails(data);
-      setSentTo(data.offer.sentTo || "");
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, "Не удалось загрузить КП."));
     } finally {
@@ -98,28 +124,30 @@ function CommercialOfferDetailsContent() {
     }
   }
 
-  async function handleMarkSent(event: SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!details || invalidOfferId) {
-      return;
-    }
-
-    setIsSending(true);
+  async function handleReopen() {
+    setIsReopening(true);
     setError(null);
     setNotice(null);
-
     try {
-      const updated = await markCommercialOfferSent(offerId, {
-        sentTo: sentTo.trim(),
-        notes: sentNotes.trim() || details.offer.notes || "",
-      });
-      setDetails(updated);
-      setNotice("КП отмечено как отправленное.");
+      applyOffer((await reopenCommercialOffer(offerId, companyId)).offer, "КП возвращено в работу.");
     } catch (requestError: unknown) {
-      setError(getErrorMessage(requestError, "Не удалось отметить КП отправленным."));
+      setError(getErrorMessage(requestError, "Не удалось вернуть КП в работу."));
     } finally {
-      setIsSending(false);
+      setIsReopening(false);
     }
+  }
+
+  /** close/reopen отдают только {offer}: строки КП не меняются, карточку перечитывать не нужно. */
+  function applyOffer(next: CommercialOffer, message: string) {
+    setDetails((current) => (current ? { ...current, offer: next } : current));
+    setNotice(message);
+    setError(null);
+  }
+
+  function afterAction(message: string) {
+    setNotice(message);
+    setError(null);
+    void loadDetails(offerId);
   }
 
   if (invalidOfferId) {
@@ -136,9 +164,87 @@ function CommercialOfferDetailsContent() {
   const requestHref = offer?.requestId ? withCompanyNavigation(`/requests?request=${offer.requestId}`, companyId) : null;
   const requestLabel = offer?.requestId ? offer.requestNumber || `№${offer.requestId}` : "";
 
+  const canWrite = Boolean(offer) && !isObserver && offer?.canWrite !== false;
+  const stage = offer ? offerStageView(offer).stage : null;
+  const callback = offer?.callback ?? null;
+  const callbackDue = callback ? callbackIsDue(callback.dueAt) : false;
+  // Исполнитель перезвона, назначенный администратором, переносит и завершает его, даже если КП писал не он.
+  const canCallback = Boolean(offer) && !isObserver && Boolean(callback) && (canWrite || callback?.assigneeId === user?.id);
+  // На телефоне широкое только основное действие; вторичные — компактные, с касанием не меньше 44 px.
+  const actionButton = `${requestUi.button} shrink-0`;
+  const primaryButton = `${requestUi.primary} min-w-0 flex-1 sm:flex-none`;
+  const compactButton = `${requestUi.button} inline-flex min-w-11 shrink-0 items-center justify-center gap-1.5`;
+  const nextStep = offer ? (
+    <section aria-labelledby="offer-next-step" className="crm-panel grid min-w-0 gap-2 p-3">
+      <h2 id="offer-next-step" className="text-sm font-bold">Следующий шаг</h2>
+      <p className="min-w-0 break-words text-sm">
+        {stage === "closed"
+          ? `${offerStageView(offer).label}${offer.closure?.note ? ` · ${offer.closure.note}` : ""}`
+          : offerNextStep(offer)}
+        {callback && stage === "sent" ? ` · исполнитель ${callback.assigneeName || "не указан"}` : ""}
+        {stage === "closed" && offer.closure?.reason ? ` (${CLOSE_REASON_LABELS[offer.closure.reason] ?? offer.closure.reason})` : ""}
+      </p>
+      {callback?.history?.length ? (
+        <section aria-labelledby="offer-callback-moves" className="grid min-w-0 gap-1">
+          <h3 id="offer-callback-moves" className="text-xs font-semibold text-[var(--text-secondary)]">{CALLBACK_MOVES_TITLE}</h3>
+          <ul className="grid min-w-0 gap-0.5 text-sm">
+            {callback.history.map((move) => (
+              <li key={`${move.createdAt}-${move.newDueAt}`} className="min-w-0 break-words">{callbackMoveLabel(move)}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {offer.lastCallback ? (
+        <section aria-labelledby="offer-last-callback" className="grid min-w-0 gap-0.5">
+          <h3 id="offer-last-callback" className="text-xs font-semibold text-[var(--text-secondary)]">{LAST_CALLBACK_TITLE}</h3>
+          <p className="min-w-0 break-words text-sm">{completedCallbackLabel(offer.lastCallback)}</p>
+          <p className="min-w-0 whitespace-pre-line break-words text-sm">{callbackResultLabel(offer.lastCallback.result)}</p>
+        </section>
+      ) : null}
+      {canWrite || canCallback ? (
+        <div className="flex flex-wrap items-stretch gap-2">
+          {canWrite && stage === "draft" ? (
+            <button type="button" className={primaryButton} onClick={() => setSheet("mark")}>Отметить отправку</button>
+          ) : null}
+          {canWrite && stage === "sent" && !callback ? (
+            <button type="button" className={primaryButton} onClick={() => setSheet("callback")}>Назначить перезвон</button>
+          ) : null}
+          {canCallback && stage === "sent" && callback ? (
+            <>
+              <button type="button" className={callbackDue ? primaryButton : actionButton} onClick={() => setSheet("complete")}>Перезвон</button>
+              <button type="button" className={actionButton} onClick={() => setSheet("callback")}>Перенести перезвон</button>
+            </>
+          ) : null}
+          {canWrite && (stage === "draft" || stage === "sent" || stage === "accepted") ? (
+            <button type="button" className={compactButton} onClick={() => setSheet("close")}>
+              <CircleX className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Закрыть КП</span>
+            </button>
+          ) : null}
+          {canWrite && stage === "closed" ? (
+            <button type="button" className={primaryButton} disabled={isReopening} onClick={() => void handleReopen()}>
+              {isReopening ? "Возвращаем..." : "Вернуть в работу"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <MarkSentSheet open={sheet === "mark"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+        companyId={companyId} onDone={() => afterAction("КП отмечено как отправленное.")} />
+      <CallbackSheet open={sheet === "callback"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+        companyId={companyId} current={callback} chooseAssignee={company?.role === "admin"}
+        onDone={() => afterAction("Перезвон сохранён.")} />
+      {callback ? (
+        <CompleteCallbackSheet open={sheet === "complete"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+          companyId={companyId} callback={callback} onReschedule={() => setSheet("callback")}
+          onDone={() => afterAction("Перезвон выполнен.")} />
+      ) : null}
+      <CloseOfferSheet open={sheet === "close"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+        companyId={companyId} onDone={(result) => applyOffer(result.offer, "КП закрыто.")} />
+    </section>
+  ) : null;
+
   return (
     <AppShell>
-      <div className="app-surface app-work-table-page flex flex-col gap-2 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
+      <div className="crm-request-ui app-surface app-work-table-page flex flex-col gap-2 rounded-[14px] bg-white p-2 shadow-[0_10px_24px_rgba(7,22,46,0.06)]">
         <header className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -146,7 +252,7 @@ function CommercialOfferDetailsContent() {
                 Журнал КП
               </Link>
               <span className="text-[10px] text-[var(--text-secondary)]">/</span>
-              {offer ? <StatusBadge status={offer.status} sentAt={offer.sentAt} /> : null}
+              {offer ? <OfferStageBadge offer={offer} /> : null}
             </div>
             <h1 className="text-[17px] font-[650] leading-none tracking-[-0.04em] text-[var(--text-primary)]">
               {offer ? `КП ${offer.number}` : "Коммерческое предложение"}
@@ -174,7 +280,7 @@ function CommercialOfferDetailsContent() {
               type="button"
               onClick={() => void handleDownload("output")}
               disabled={!details}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               Скачать Excel
             </button>
@@ -182,7 +288,7 @@ function CommercialOfferDetailsContent() {
               type="button"
               onClick={() => void handleDownload("source")}
               disabled={!offer?.hasSourceFile}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               Исходник
             </button>
@@ -194,7 +300,8 @@ function CommercialOfferDetailsContent() {
             {error}
           </div>
         ) : null}
-        {justSaved && offer ? (
+        {/* «Клиенту не отправлено» верно только для черновика: после отметки отправки баннер не показываем. */}
+        {justSaved && offer && stage === "draft" ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-[#BFE8D2] bg-[#F0FDF4] px-3 py-1.5 text-[10px] text-[#166534]">
             <span>КП сохранено в журнале. Клиенту не отправлено.</span>
             {requestHref ? <Link href={requestHref} className="font-semibold underline">Вернуться к заявке</Link> : null}
@@ -204,6 +311,14 @@ function CommercialOfferDetailsContent() {
           <div className="rounded-[10px] border border-[#BFE8D2] bg-[#F0FDF4] px-3 py-1.5 text-[10px] text-[#166534]">
             {notice}
           </div>
+        ) : null}
+
+        {nextStep}
+
+        {offer && details ? (
+          <OfferAcceptancePanel offer={offer} lines={details.lines} canWrite={canWrite} companyId={companyId}
+            checkRequested={checkRequested} hasInvoiceRoute={hasInvoiceRoute} requestHref={requestHref}
+            requestLabel={requestLabel} onChanged={afterAction} />
         ) : null}
 
         {offer ? (
@@ -268,45 +383,12 @@ function CommercialOfferDetailsContent() {
                 ) : null}
                 <MetaRow label="Источник" value={offer.clientSource === "onec" ? "1С" : "Локальный"} />
                 <MetaRow label="Создал" value={offer.createdByName || offer.createdByUsername || "-"} />
-                <MetaRow label="Создано" value={formatDateTime(offer.createdAt)} />
-                <MetaRow label="Отправлено" value={offer.sentAt ? formatDateTime(offer.sentAt) : "-"} />
+                <MetaRow label="Создано" value={formatMoscowDateTime(offer.createdAt, { year: true })} />
+                <MetaRow label="Отправлено" value={offer.sentAt ? formatMoscowDateTime(offer.sentAt, { year: true }) : "-"} />
                 <MetaRow label="Получатель" value={offer.sentTo || "-"} />
                 <MetaRow label="Заметка" value={offer.notes || "-"} />
               </div>
 
-              {!isObserver && <form onSubmit={(event) => void handleMarkSent(event)} className="mt-3 grid gap-1.5">
-                <label>
-                  <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-                    Кому отправлено
-                  </span>
-                  <input
-                    type="text"
-                    value={sentTo}
-                    onChange={(event) => setSentTo(event.target.value)}
-                    placeholder="email или имя"
-                    className="h-[34px] w-full rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
-                  />
-                </label>
-                <label>
-                  <span className="mb-1 block text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--text-secondary)]">
-                    Комментарий
-                  </span>
-                  <textarea
-                    value={sentNotes}
-                    onChange={(event) => setSentNotes(event.target.value)}
-                    rows={3}
-                    placeholder="Например: отправлено по почте"
-                    className="w-full resize-none rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 py-2 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={isSending}
-                  className="app-action-button app-action-button--md"
-                >
-                  {isSending ? "Сохраняем..." : "Отметить отправленным"}
-                </button>
-              </form>}
             </aside>
           </section>
         ) : (
@@ -337,24 +419,6 @@ function MetaRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function StatusBadge({ sentAt, status }: { sentAt: string; status: string }) {
-  const sent = status === "sent" || Boolean(sentAt);
-  return (
-    <span className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-semibold ${sent ? "bg-[#DCFCE7] text-[#166534]" : "bg-[var(--brand-light)] text-[var(--brand-dark)]"}`}>
-      {sent ? "Отправлено" : "Черновик"}
-    </span>
-  );
-}
-
-function formatMoney(value: number) {
-  return new Intl.NumberFormat("ru-RU", {
-    currency: "RUB",
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-    style: "currency",
-  }).format(Number.isFinite(value) ? value : 0);
-}
-
 function formatNumber(value: number) {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(
     Number.isFinite(value) ? value : 0,
@@ -370,23 +434,6 @@ function formatShortDate(value: string) {
     return value;
   }
   return new Intl.DateTimeFormat("ru-RU").format(date);
-}
-
-function formatDateTime(value: string) {
-  if (!value) {
-    return "-";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  }).format(date);
 }
 
 function getErrorMessage(error: unknown, fallback: string) {

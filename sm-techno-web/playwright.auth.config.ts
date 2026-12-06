@@ -47,8 +47,17 @@ export default defineConfig({
       },
     },
   ],
-  projects: [390, 1280, 1600].map((width) => ({
-    name: `chromium-${width}`,
-    use: { ...devices["Desktop Chrome"], viewport: { width, height: 900 } },
-  })),
+  projects: [
+    ...[390, 1280, 1600].map((width) => ({
+      name: `chromium-${width}`,
+      use: { ...devices["Desktop Chrome"], viewport: { width, height: 900 } },
+    })),
+    // Эмуляция iPhone в WebKit (устройство не физическое). Запускает только проверенные на ней спеки:
+    // без фильтра проект подхватил бы весь каталог e2e при прогоне без явных файлов.
+    {
+      name: "webkit-iphone",
+      testMatch: ["action-queue.spec.ts", "offer-acceptance.spec.ts", "offer-funnel.spec.ts"],
+      use: { ...devices["iPhone 13"] },
+    },
+  ],
 });

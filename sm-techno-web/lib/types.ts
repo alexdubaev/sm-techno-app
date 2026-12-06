@@ -392,6 +392,161 @@ export type CommercialOffer = {
   /** Заявка, из которой создано КП; у старых КП и КП из Excel — null. */
   requestId: number | null;
   requestNumber: string | null;
+  /** Поля действий по КП (сервер: offer_actions). Нет у ответов старого сервера. */
+  stage?: OfferStage;
+  firstSentAt?: string | null;
+  closure?: OfferClosure | null;
+  callback?: OfferCallback | null;
+  /** Последний выполненный перезвон по КП (дата завершения, исполнитель, результат). */
+  lastCallback?: OfferCallback | null;
+  acceptedAt?: string | null;
+  canWrite?: boolean;
+};
+
+export type OfferStage = "draft" | "sent" | "accepted" | "closed";
+export type CloseReason = "price" | "deadline" | "no_part" | "no_answer" | "not_fit";
+export type ActionBucket = "answer_no_offer" | "offer_not_sent" | "contact_due" | "accepted_no_invoice";
+
+/** Активный или завершённый перезвон по КП. dueAt — UTC с Z, updatedAt — наивная UTC-строка. */
+export type OfferCallback = {
+  id: number;
+  offerId: number | null;
+  dueAt: string;
+  assigneeId: number;
+  assigneeName: string;
+  status: "active" | "completed" | "cancelled";
+  result: string;
+  /** Наивная UTC; есть только у выполненного перезвона. */
+  completedAt?: string | null;
+  updatedAt: string;
+  history: { oldDueAt: string; newDueAt: string; createdAt: string }[];
+};
+
+/** Кому admin может назначить перезвон по КП (GET /api/commercial-offers/{id}/callback-assignees). */
+export type OfferCallbackAssignee = { user_id: number; name: string };
+
+/** Согласие клиента по КП (снимок выбранных строк). acceptedAt — наивная UTC-строка. */
+export type OfferAcceptance = {
+  id: number;
+  acceptedAt: string;
+  actorName: string;
+  note: string;
+  lineCount: number;
+  offerLineCount: number;
+  lines: {
+    offerLineId: number; rowNo: number; article: string; name: string; qtyOffered: number; qtyAccepted: number;
+    priceVat: number | null; warehouseId: number | null; warehouseName: string;
+  }[];
+  totalAccepted: number;
+};
+
+export type InvoiceCheckFlag = "price_changed" | "warehouse_missing" | "qty_short" | "no_data";
+
+/** Проверка перед счётом: только чтение остатков, резервов и ответа снабжения. */
+export type InvoiceCheck = {
+  generatedAt: string;
+  lines: {
+    offerLineId: number; name: string; qtyAccepted: number; agreedPriceVat: number | null;
+    warehouseId: number | null; warehouseName: string;
+    currentPriceVat: number | null; warehouseQty: number | null; appReservedQty: number | null; totalStockQty: number | null;
+    confirmed: "supply_answer" | "needs_check"; supplyDeliveryTime: string;
+    source: string; sourceUpdatedAt: string | null; flags: InvoiceCheckFlag[];
+  }[];
+};
+
+export type PaymentState = "unverified" | "expected" | "partial" | "reconciled";
+
+export type PaymentStatus = {
+  state: PaymentState;
+  source: string | null;
+  reason: string;
+  expectedAmount: number | null;
+  paidAmount: number | null;
+  unmatchedReceipts: { amount: number; date: string; purpose: string }[];
+};
+
+/** Ответ /api/commercial-offers/{id}/acceptance (и accept, revoke). check приходит только при активном согласии. */
+export type OfferAcceptanceState = {
+  acceptance: OfferAcceptance | null;
+  check: InvoiceCheck | null;
+  payment: PaymentStatus;
+};
+
+export type FunnelMetricId =
+  | "supply_response" | "answer_to_send" | "sent_chains" | "paid_conversion" | "no_next_step" | "loss_reasons"
+  | "no_contact_share";
+
+/** Метрика воронки КП. Ответ /api/crm/offer-funnel — snake_case. */
+export type FunnelMetric = {
+  id: FunnelMetricId;
+  label: string;
+  value: number | null;
+  unit: "hours" | "count" | "rub" | "percent";
+  median_hours?: number | null;
+  avg_hours?: number | null;
+  count: number;
+  denominator: number | null;
+  sum: number | null;
+  state: "ok" | "unverified" | "no_data";
+  period_basis: string;
+  source: string;
+  breakdown?: { key: string; label: string; count: number; sum: number }[];
+};
+
+export type FunnelItem = {
+  kind: "request" | "offer" | "chain";
+  request_id: number | null;
+  request_number: string | null;
+  offer_id: number | null;
+  offer_number: string | null;
+  client_name: string;
+  responsible_name: string;
+  at: string;
+  value_hours: number | null;
+  amount: number | null;
+  reason: CloseReason | null;
+};
+
+export type OfferFunnel = {
+  company_name: string;
+  start: string;
+  end: string;
+  metrics: FunnelMetric[];
+  coverage: {
+    requests_since: string | null; request_offer_links_since: string | null; sent_offers: number;
+    legacy_first_sent: number; note: string;
+  };
+  items?: FunnelItem[];
+};
+
+export type OfferClosure = { reason: CloseReason; note: string; closedAt: string; closedByName: string };
+
+/** Карточка очереди «Требует действия». Ответ /api/crm/action-queue — snake_case. */
+export type ActionItem = {
+  key: string;
+  bucket: ActionBucket;
+  request: { id: number; number: string } | null;
+  offer: {
+    id: number; number: string; total_amount: number; stage: "draft" | "sent" | "accepted"; first_sent_at: string | null;
+  } | null;
+  client: { id: number | null; name: string; source: "local" | "onec" | "manual" };
+  responsible: { user_id: number | null; name: string };
+  due_at: string | null;
+  overdue: boolean;
+  urgent: boolean;
+  since: string;
+  callback: OfferCallback | null;
+  primary_action: "create_offer" | "mark_sent" | "schedule_callback" | "callback" | "check_invoice";
+  can_write: boolean;
+};
+
+export type ActionQueue = {
+  items: ActionItem[];
+  counts: Record<ActionBucket, number> & { contact_due_urgent: number };
+  stuck_count: number;
+  responsibles: { user_id: number; name: string }[];
+  can_filter_responsible: boolean;
+  generated_at: string;
 };
 
 export type GeneratedDocument = {

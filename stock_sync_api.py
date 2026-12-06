@@ -62,6 +62,11 @@ from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_sta
 from stock_sync_web.crm_pipeline import ActivityKind
 from stock_sync_web.request_deals import create_request_deals_router
 from stock_sync_web.request_offers import RequestOfferLink, create_request_offers_router
+from stock_sync_web.offer_actions import OfferActions, default_offer_state
+from stock_sync_web.action_queue import ACTION_BUCKETS, ActionQueue
+from stock_sync_web.offer_acceptance import OfferAcceptance
+from stock_sync_web.offer_funnel import OfferFunnel
+from stock_sync_web.database import CommercialOfferDeleteBlocked
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -460,7 +465,8 @@ def _navigation_crm_client_id(
     return client_id
 
 
-def _serialize_commercial_offer(row: dict[str, Any]) -> dict[str, Any]:
+def _serialize_commercial_offer(row: dict[str, Any], state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """КП журнала (camelCase). `state` — поля стадии из `OfferActions.annotate`."""
     return {
         "id": int(row["id"]),
         "number": row.get("number") or "",
@@ -483,6 +489,7 @@ def _serialize_commercial_offer(row: dict[str, Any]) -> dict[str, Any]:
         "hasSourceFile": bool(row.get("source_path")),
         "requestId": int(row["request_id"]) if row.get("request_id") else None,
         "requestNumber": row.get("request_number") or None,
+        **(state if state is not None else default_offer_state(row)),
     }
 
 
@@ -505,9 +512,18 @@ def _serialize_commercial_offer_line(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _serialize_commercial_offer_details(bundle: dict[str, Any]) -> dict[str, Any]:
+def _offer_states(rows: list[dict[str, Any]], current_user: dict[str, Any] | None) -> dict[int, dict[str, Any]]:
+    if current_user is None:
+        return {}
+    return OfferActions(_company_service()).annotate(current_user, rows)
+
+
+def _serialize_commercial_offer_details(
+    bundle: dict[str, Any], current_user: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    offer = bundle["offer"]
     return {
-        "offer": _serialize_commercial_offer(bundle["offer"]),
+        "offer": _serialize_commercial_offer(offer, _offer_states([offer], current_user).get(int(offer["id"]))),
         "lines": [_serialize_commercial_offer_line(row) for row in bundle["lines"]],
     }
 
@@ -2547,15 +2563,12 @@ def list_crm_audit(client_id: int, owner_id: int | None = Query(None, alias="own
 
 @app.get("/api/commercial-offers")
 def list_commercial_offers(current_user: dict[str, Any] = Depends(_get_current_user)) -> dict[str, Any]:
-    return {
-        "items": [
-            _serialize_commercial_offer(row)
-            for row in _company_service().list_commercial_offers_for_user(
-                user_id=int(current_user["id"]),
-                is_admin=can_view_admin_data(current_user),
-            )
-        ]
-    }
+    rows = _company_service().list_commercial_offers_for_user(
+        user_id=int(current_user["id"]),
+        is_admin=can_view_admin_data(current_user),
+    )
+    states = _offer_states(rows, current_user)
+    return {"items": [_serialize_commercial_offer(row, states.get(int(row["id"]))) for row in rows]}
 
 
 @app.post("/api/commercial-offers/from-excel")
@@ -2586,7 +2599,7 @@ async def create_commercial_offer_from_excel(
             _crm_error(exc)
     finally:
         temp_path.unlink(missing_ok=True)
-    return _serialize_commercial_offer_details(bundle)
+    return _serialize_commercial_offer_details(bundle, current_user)
 
 
 @app.post("/api/commercial-offers/from-draft")
@@ -2621,7 +2634,7 @@ def create_commercial_offer_from_draft(
         )
     except Exception as exc:
         _crm_error(exc)
-    return _serialize_commercial_offer_details(bundle)
+    return _serialize_commercial_offer_details(bundle, current_user)
 
 
 @app.get("/api/commercial-offers/{offer_id}")
@@ -2639,7 +2652,7 @@ def get_commercial_offer(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _serialize_commercial_offer_details(bundle)
+    return _serialize_commercial_offer_details(bundle, current_user)
 
 
 @app.post("/api/commercial-offers/{offer_id}/mark-sent")
@@ -2661,7 +2674,122 @@ def mark_commercial_offer_sent(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _serialize_commercial_offer_details(bundle)
+    return _serialize_commercial_offer_details(bundle, current_user)
+
+
+def _offer_actions() -> OfferActions:
+    return OfferActions(_company_service())
+
+
+def _offer_response(bundle: dict[str, Any], current_user: dict[str, Any]) -> dict[str, Any]:
+    return {"offer": _serialize_commercial_offer_details(bundle, current_user)["offer"]}
+
+
+@app.get("/api/commercial-offers/{offer_id}/callback-assignees")
+def list_commercial_offer_callback_assignees(
+    offer_id: int,
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    """Только admin: сотрудники компании (admin/менеджер), которые видят КП и могут вести его перезвон."""
+    return _offer_actions().callback_assignees(current_user, offer_id)
+
+
+@app.post("/api/commercial-offers/{offer_id}/callback")
+def schedule_commercial_offer_callback(
+    offer_id: int,
+    payload: dict[str, Any],
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    assignee_id = payload.get("assigneeId")
+    if assignee_id is not None and (type(assignee_id) is not int or assignee_id <= 0):
+        raise HTTPException(status_code=422, detail="Выберите активного сотрудника компании.")
+    return _offer_actions().schedule_callback(
+        current_user, offer_id, payload.get("dueAt"), assignee_id, payload.get("operationKey"),
+    )
+
+
+@app.post("/api/commercial-offers/{offer_id}/callback/complete")
+def complete_commercial_offer_callback(
+    offer_id: int,
+    payload: dict[str, Any],
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    return _offer_actions().complete_callback(
+        current_user, offer_id, payload.get("result"), payload.get("expectedUpdatedAt"),
+    )
+
+
+@app.post("/api/commercial-offers/{offer_id}/close")
+def close_commercial_offer(
+    offer_id: int,
+    payload: dict[str, Any],
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    bundle = _offer_actions().close(current_user, offer_id, payload.get("reason"), payload.get("note") or "")
+    return _offer_response(bundle, current_user)
+
+
+@app.post("/api/commercial-offers/{offer_id}/reopen")
+def reopen_commercial_offer(
+    offer_id: int,
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> dict[str, Any]:
+    return _offer_response(_offer_actions().reopen(current_user, offer_id), current_user)
+
+
+@app.get("/api/commercial-offers/{offer_id}/acceptance")
+def get_commercial_offer_acceptance(
+    offer_id: int,
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).get(context.actor, offer_id)
+
+
+@app.post("/api/commercial-offers/{offer_id}/acceptance")
+def accept_commercial_offer(
+    offer_id: int,
+    payload: dict[str, Any],
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).accept(
+        context.actor, offer_id, payload.get("lines"), payload.get("note") or "", payload.get("operationKey"),
+    )
+
+
+@app.post("/api/commercial-offers/{offer_id}/acceptance/revoke")
+def revoke_commercial_offer_acceptance(
+    offer_id: int,
+    payload: dict[str, Any],
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).revoke(context.actor, offer_id, payload.get("acceptanceId"))
+
+
+@app.get("/api/crm/offer-funnel")
+def get_crm_offer_funnel(
+    start: str | None = Query(None),
+    end: str | None = Query(None),
+    responsible_id: int | None = Query(None, ge=1),
+    metric: str | None = Query(None),
+    items: bool = Query(False),
+    reason: str | None = Query(None),
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferFunnel(context).build(
+        start=start, end=end, responsible_id=responsible_id, metric=metric, items=items, reason=reason,
+    )
+
+
+@app.get("/api/crm/action-queue")
+def get_crm_action_queue(
+    bucket: str | None = Query(None),
+    responsible_id: int | None = Query(None, ge=1),
+    only_stuck: bool = Query(False),
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    if bucket is not None and bucket not in ACTION_BUCKETS:
+        raise HTTPException(status_code=422, detail="Неизвестная группа очереди.")
+    return ActionQueue(context).build(bucket=bucket, responsible_id=responsible_id, only_stuck=only_stuck)
 
 
 @app.delete("/api/commercial-offers/{offer_id}")
@@ -2673,6 +2801,8 @@ def delete_commercial_offer(
         raise HTTPException(status_code=403, detail="Доступно только администратору.")
     try:
         _company_service().delete_commercial_offer_for_admin(offer_id=offer_id)
+    except CommercialOfferDeleteBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True}

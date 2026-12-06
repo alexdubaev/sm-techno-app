@@ -47,5 +47,18 @@ it('снабженцу не показывает полосу разделов �
 it('администратору показывает все три раздела', () => {
   Object.assign(state, { role: 'admin', path: '/supply' });
   render(<CrmSectionNav />);
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Снабжение']);
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Снабжение', 'Требует действия']);
+});
+
+it('менеджеру показывает «Требует действия» после заявок, без «Снабжения»', () => {
+  render(<CrmSectionNav />);
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Требует действия']);
+  expect(screen.getByRole('link', { name: 'Требует действия' })).toHaveAttribute('href', `/crm/actions?companyId=${companyId}`);
+});
+
+it('на /crm/actions подсвечивает только «Требует действия», в том числе на десктопе', () => {
+  Object.assign(state, { path: '/crm/actions', mobile: false });
+  render(<CrmSectionNav />);
+  const current = screen.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page');
+  expect(current.map((link) => link.textContent)).toEqual(['Требует действия']);
 });

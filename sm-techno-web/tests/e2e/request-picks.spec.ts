@@ -108,7 +108,7 @@ for (const company of companies) {
       await login(observer, 'observer', 'observer-e2e-password');
       await observer.goto(`/requests?request=${id}&companyId=${companyId}`);
       await expect(observer.getByRole('region', { name: 'Позиции заявки' })).toContainText(priced);
-      await expect(observer.getByRole('region', { name: 'КП заявки' })).toContainText('Создано');
+      await expect(observer.getByRole('region', { name: 'КП заявки' })).toContainText('Черновик');
       await expect(observer.getByRole('link', { name: 'Создать КП' })).toHaveCount(0);
       await expect(observer.getByRole('button', { name: /^Удалить позицию/ })).toHaveCount(0);
     } finally {

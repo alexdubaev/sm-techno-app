@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MobileCrmHome } from '@/components/crm/mobile/mobile-crm-home';
 import { markObservedRequest } from '@/components/supply/supply-api';
-import { requestJsonWithInit } from '@/lib/api';
+import { fetchActionQueue, requestJsonWithInit } from '@/lib/api';
 
 const companyId = '00000000000000000000000000000002';
 const auth = vi.hoisted(() => ({
@@ -15,7 +15,7 @@ vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({ companyId, ...auth.value }),
 }));
 vi.mock('@/lib/api', async (original) => ({
-  ...(await original<typeof import('@/lib/api')>()), requestJsonWithInit: vi.fn(),
+  ...(await original<typeof import('@/lib/api')>()), requestJsonWithInit: vi.fn(), fetchActionQueue: vi.fn(),
 }));
 
 const NOW = new Date('2026-12-04T12:00:00Z');
@@ -29,11 +29,16 @@ function attention() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
+  vi.mocked(fetchActionQueue).mockResolvedValue({
+    items: [], stuck_count: 0, responsibles: [], can_filter_responsible: false, generated_at: '2026-12-04T12:00:00',
+    counts: { answer_no_offer: 1, offer_not_sent: 0, contact_due: 0, accepted_no_invoice: 0, contact_due_urgent: 0 },
+  });
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.mocked(requestJsonWithInit).mockReset();
+  vi.mocked(fetchActionQueue).mockReset();
 });
 
 describe('«Требуют внимания» у менеджера', () => {
@@ -62,6 +67,14 @@ describe('«Требуют внимания» у менеджера', () => {
     await attention().findAllByRole('link');
     const [path] = vi.mocked(requestJsonWithInit).mock.calls[0];
     expect(new URL(path, 'http://x').searchParams.get('mine')).toBe('true');
+  });
+
+  it('показывает блок «Требует действия» над лентой «Требуют внимания»', async () => {
+    render(<MobileCrmHome companyId={companyId} />);
+    const queue = await screen.findByRole('region', { name: 'Требует действия' });
+    const attention = screen.getByRole('region', { name: 'Требуют внимания' });
+    expect(queue.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fetchActionQueue).toHaveBeenCalledWith(companyId, expect.anything(), expect.anything());
   });
 
   it('даёт одну строку на заявку с самым срочным событием по порядку срочности', async () => {

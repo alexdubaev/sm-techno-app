@@ -1,6 +1,6 @@
 'use client';
 
-import { Boxes, FileText, Users } from 'lucide-react';
+import { Boxes, FileText, ListChecks, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useMobileRequestViewport } from '@/components/requests/mobile-request-header';
@@ -12,6 +12,7 @@ const sections = [
   { id: 'clients', path: '/crm?view=clients', label: 'Клиенты', icon: Users },
   { id: 'requests', path: '/requests', label: 'Заявки', icon: FileText },
   { id: 'supply', path: '/supply', label: 'Снабжение', icon: Boxes },
+  { id: 'actions', path: '/crm/actions', label: 'Требует действия', icon: ListChecks },
 ] as const;
 
 export function CrmSectionNav() {
@@ -20,9 +21,10 @@ export function CrmSectionNav() {
   const params = useSearchParams();
   const mobile = useMobileRequestViewport();
   const area = pathname.split('/')[1];
-  const clients = area === 'crm' && (mobile === false || params.has('client') || params.has('documents') || params.get('view') === 'clients');
+  const onActions = pathname === '/crm/actions';
+  const clients = area === 'crm' && !onActions && (mobile === false || params.has('client') || params.has('documents') || params.get('view') === 'clients');
   // Телефонная главная /crm («Требуют внимания») не совпадает ни с одним разделом — ничего не подсвечено.
-  const active = clients ? 'clients' : area;
+  const active = onActions ? 'actions' : clients ? 'clients' : area;
   if (!company || !companyId) return null;
   const visible = sections.filter(({ id }) =>
     id === 'supply' ? company.role === 'admin' || company.role === 'supplier' : company.role !== 'supplier'

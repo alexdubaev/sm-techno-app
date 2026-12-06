@@ -1,7 +1,15 @@
 import type {
   AppMeta,
   AppUser,
+  ActionBucket,
+  ActionQueue,
+  CloseReason,
+  FunnelMetricId,
+  OfferAcceptanceState,
+  OfferFunnel,
   CommercialOffer,
+  OfferCallback,
+  OfferCallbackAssignee,
   CommercialOfferDetails,
   CommercialOfferDraftLine,
   Contract,
@@ -1478,20 +1486,156 @@ export async function createCommercialOfferFromExcel(payload: {
   return result;
 }
 
+function offerActionHeaders(companyId?: string): Record<string, string> {
+  return { "Content-Type": "application/json", ...(companyId ? { "X-Company-Id": companyId } : {}) };
+}
+
 export async function markCommercialOfferSent(
   offerId: number,
   payload: { sentTo: string; notes: string },
+  companyId?: string,
 ): Promise<CommercialOfferDetails> {
   return requestJsonWithInit<CommercialOfferDetails>(
     `/api/commercial-offers/${offerId}/mark-sent`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: offerActionHeaders(companyId),
       body: JSON.stringify(payload),
     },
     "Не удалось отметить КП отправленным.",
+  );
+}
+
+/** Назначить или перенести перезвон по КП. dueAt — ISO с зоной; operationKey стабилен, пока шторка открыта. */
+export async function scheduleOfferCallback(
+  offerId: number,
+  payload: { dueAt: string; assigneeId?: number | null; operationKey: string },
+  companyId?: string,
+): Promise<{ callback: OfferCallback }> {
+  return requestJsonWithInit<{ callback: OfferCallback }>(
+    `/api/commercial-offers/${offerId}/callback`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось назначить перезвон.",
+  );
+}
+
+/** Только admin: сотрудники компании (admin/менеджер), которые видят КП и могут вести его перезвон. */
+export async function fetchOfferCallbackAssignees(
+  offerId: number,
+  companyId?: string,
+): Promise<{ assignees: OfferCallbackAssignee[] }> {
+  return requestJsonWithInit<{ assignees: OfferCallbackAssignee[] }>(
+    `/api/commercial-offers/${offerId}/callback-assignees`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {} },
+    "Не удалось загрузить список исполнителей.",
+  );
+}
+
+export async function completeOfferCallback(
+  offerId: number,
+  payload: { result: string; expectedUpdatedAt: string },
+  companyId?: string,
+): Promise<{ callback: OfferCallback }> {
+  return requestJsonWithInit<{ callback: OfferCallback }>(
+    `/api/commercial-offers/${offerId}/callback/complete`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось завершить перезвон.",
+  );
+}
+
+export async function closeCommercialOffer(
+  offerId: number,
+  payload: { reason: CloseReason; note?: string },
+  companyId?: string,
+): Promise<{ offer: CommercialOffer }> {
+  return requestJsonWithInit<{ offer: CommercialOffer }>(
+    `/api/commercial-offers/${offerId}/close`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось закрыть КП.",
+  );
+}
+
+export async function reopenCommercialOffer(offerId: number, companyId?: string): Promise<{ offer: CommercialOffer }> {
+  return requestJsonWithInit<{ offer: CommercialOffer }>(
+    `/api/commercial-offers/${offerId}/reopen`,
+    { method: "POST", headers: offerActionHeaders(companyId) },
+    "Не удалось вернуть КП в работу.",
+  );
+}
+
+/** Согласие клиента и проверка перед счётом. GET отдаёт то же, что POST: {acceptance, check, payment}. */
+export async function fetchOfferAcceptance(offerId: number, companyId?: string): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {} },
+    "Не удалось загрузить согласие по КП.",
+  );
+}
+
+/** Записать согласие. operationKey стабилен, пока шторка открыта: повтор не создаёт второе согласие. */
+export async function acceptCommercialOffer(
+  offerId: number,
+  payload: { operationKey: string; lines: { lineId: number; qty: number }[]; note?: string },
+  companyId?: string,
+): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify(payload) },
+    "Не удалось записать согласие.",
+  );
+}
+
+export async function revokeOfferAcceptance(
+  offerId: number,
+  acceptanceId: number,
+  companyId?: string,
+): Promise<OfferAcceptanceState> {
+  return requestJsonWithInit<OfferAcceptanceState>(
+    `/api/commercial-offers/${offerId}/acceptance/revoke`,
+    { method: "POST", headers: offerActionHeaders(companyId), body: JSON.stringify({ acceptanceId }) },
+    "Не удалось отменить согласие.",
+  );
+}
+
+/** Воронка КП за период (даты МСК включительно). С metric и items — список записей, из которых сложено число. */
+export async function fetchOfferFunnel(
+  filters: {
+    start?: string; end?: string; responsibleId?: number | null; metric?: FunnelMetricId; items?: boolean;
+    reason?: CloseReason | null;
+  } = {},
+  companyId?: string,
+  signal?: AbortSignal,
+): Promise<OfferFunnel> {
+  const query = new URLSearchParams();
+  if (filters.start) query.set("start", filters.start);
+  if (filters.end) query.set("end", filters.end);
+  if (filters.responsibleId) query.set("responsible_id", String(filters.responsibleId));
+  if (filters.metric) query.set("metric", filters.metric);
+  if (filters.items) query.set("items", "1");
+  if (filters.reason) query.set("reason", filters.reason);
+  const suffix = query.size ? `?${query}` : "";
+  return requestJsonWithInit<OfferFunnel>(
+    `/api/crm/offer-funnel${suffix}`,
+    { headers: companyId ? { "X-Company-Id": companyId } : {}, signal },
+    "Не удалось загрузить воронку КП.",
+  );
+}
+
+/** Очередь «Требует действия». Фильтры уходят параметрами запроса; компания — заголовком. */
+export async function fetchActionQueue(
+  companyId: string,
+  filters: { bucket?: ActionBucket | null; responsibleId?: number | null; onlyStuck?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<ActionQueue> {
+  const query = new URLSearchParams();
+  if (filters.bucket) query.set("bucket", filters.bucket);
+  if (filters.responsibleId) query.set("responsible_id", String(filters.responsibleId));
+  if (filters.onlyStuck) query.set("only_stuck", "1");
+  const suffix = query.size ? `?${query}` : "";
+  return requestJsonWithInit<ActionQueue>(
+    `/api/crm/action-queue${suffix}`,
+    { headers: { "X-Company-Id": companyId }, signal },
+    "Не удалось загрузить очередь действий.",
   );
 }
 

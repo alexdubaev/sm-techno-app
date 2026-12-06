@@ -4,6 +4,7 @@ import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
 import { ClientRequestsPanel } from "@/components/crm/client-requests-panel";
+import { ActionQueuePanel } from "@/components/crm/action-queue/action-queue-panel";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type SetStateAction, type SubmitEvent } from "react";
 
@@ -169,7 +170,7 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
 }
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
-  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, company } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, company, companyId } = useAuth();
   const isMobile = useIsMobile();
   const canViewAllocation = usesAllocation && canViewAdminData;
   const isAllocationAdmin = usesAllocation && isAdmin;
@@ -1147,6 +1148,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
         />
       </div>
       <div className="hidden md:block">
+      {!isMobile && companyId ? <div className="mb-4"><ActionQueuePanel companyId={companyId} /></div> : null}
       <header className="app-surface flex flex-col justify-between gap-4 rounded-[22px] border border-[var(--border-color)] bg-white/90 px-4 py-4 shadow-[0_12px_30px_rgba(7,22,46,0.05)] sm:px-5 lg:flex-row lg:items-center">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-secondary)]">Рабочее пространство</p>
