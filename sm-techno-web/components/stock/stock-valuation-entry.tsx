@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
+import { useRequestPickActions } from '@/components/requests/request-picks-sheet';
 import { StockValuationPanel } from '@/components/stock/stock-valuation-panel';
 import { currentOwner, messageWorker, shareWorker } from '@/lib/stock-share';
 import { textStockFile, validateStockFile } from '@/lib/stock-intake-source';
 export function StockValuationEntry() {
   const {user} = useAuth();
+  const { canPick, add } = useRequestPickActions();
   const [source, setSource] = useState<File | null>(null);
   const [error, setError] = useState('');
   const claim = useRef<Promise<File> | null>(null);
@@ -31,5 +33,5 @@ export function StockValuationEntry() {
     void claim.current.then(file => { if (active && !cancelled.current) setSource(file); }, () => { if (active && !cancelled.current) setError(recovery); });
     return () => { active = false; };
   }, [user.id]);
-  return <StockValuationPanel key={source ? "received" : error ? "error" : "empty"} receivedSource={source} receivedError={error} onInteraction={() => { cancelled.current = true; }} />;
+  return <StockValuationPanel key={source ? "received" : error ? "error" : "empty"} receivedSource={source} receivedError={error} onInteraction={() => { cancelled.current = true; }} onPick={canPick ? add : undefined} />;
 }

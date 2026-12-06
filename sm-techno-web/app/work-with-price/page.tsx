@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 
 import { LEGACY_COMPANY_ID } from "@/lib/company-context";
 import { useAuth } from "@/components/auth-provider";
+import { RequestPicksButton, useRequestPickActions } from "@/components/requests/request-picks-sheet";
+import { pickKey } from "@/lib/request-picks";
 import { AppShell } from "@/components/app-shell";
 import { WarehouseClientPriceToggle } from "@/components/stock/warehouse-client-price-toggle";
 import {
@@ -77,6 +79,30 @@ type RowMenuState = {
   openUpward: boolean;
 };
 
+const ROW_MENU_GAP = 6;
+const ROW_MENU_VIEWPORT_PADDING = 12;
+const ROW_MENU_MIN_WIDTH = 208;
+const ROW_MENU_ESTIMATED_HEIGHT = 252;
+
+// Позиция меню строки у кнопки «…»: реальные размеры меню, если оно уже отрисовано,
+// и меню целиком в пределах вьюпорта (на 390 px не уходит за левый край и вниз).
+function getRowMenuPosition(trigger: HTMLElement, menu: HTMLElement | null): Omit<RowMenuState, "rowKey"> {
+  const rect = trigger.getBoundingClientRect();
+  const width = menu?.offsetWidth || ROW_MENU_MIN_WIDTH;
+  const height = menu?.offsetHeight || ROW_MENU_ESTIMATED_HEIGHT;
+  const maxRight = Math.max(ROW_MENU_VIEWPORT_PADDING, window.innerWidth - ROW_MENU_VIEWPORT_PADDING - width);
+  const right = Math.min(maxRight, Math.max(ROW_MENU_VIEWPORT_PADDING, window.innerWidth - rect.right));
+  const fitsBelow = rect.bottom + ROW_MENU_GAP + height <= window.innerHeight - ROW_MENU_VIEWPORT_PADDING;
+  const openUpward = !fitsBelow && rect.top - ROW_MENU_GAP - height >= ROW_MENU_VIEWPORT_PADDING;
+  const top = openUpward
+    ? rect.top - ROW_MENU_GAP
+    : Math.max(
+        ROW_MENU_VIEWPORT_PADDING,
+        Math.min(rect.bottom + ROW_MENU_GAP, window.innerHeight - ROW_MENU_VIEWPORT_PADDING - height),
+      );
+  return { top, right, openUpward };
+}
+
 const EMPTY_FORM: ItemFormState = {
   sku: "",
   name: "",
@@ -120,6 +146,7 @@ export default function WorkWithPricePage() {
 }
 
 function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: boolean; isAdmin: boolean }) {
+  const { canPick, add: addRequestPick } = useRequestPickActions();
   const [items, setItems] = useState<StockItem[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -154,6 +181,9 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   const [isCreateExpanded, setIsCreateExpanded] = useState(false);
   const [isWarehouseSettingsExpanded, setIsWarehouseSettingsExpanded] = useState(false);
   const [activeRowMenu, setActiveRowMenu] = useState<RowMenuState | null>(null);
+  const rowMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  const openRowMenuKey = activeRowMenu?.rowKey ?? null;
   const [stockAction, setStockAction] = useState<StockActionState | null>(null);
   const [stockActionForm, setStockActionForm] = useState<StockActionFormState>({
     warehouseId: "",
@@ -207,11 +237,38 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   }, [searchInput]);
 
   useEffect(() => {
-    if (activeRowMenu === null) {
+    if (openRowMenuKey === null) {
       return;
     }
 
     const closeMenu = () => setActiveRowMenu(null);
+
+    // Прокрутка и resize не закрывают меню, а переносят его за кнопкой «…»: на телефоне
+    // инерционная прокрутка и скрытие адресной строки иначе закрывают меню сразу после открытия.
+    // Меню закрывается, только если кнопка исчезла или ушла за верх/низ экрана.
+    const followTrigger = () => {
+      const trigger = rowMenuTriggerRef.current;
+      if (!trigger?.isConnected) {
+        closeMenu();
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        closeMenu();
+        return;
+      }
+      const position = getRowMenuPosition(trigger, rowMenuRef.current);
+      setActiveRowMenu((current) =>
+        current &&
+        (current.top !== position.top ||
+          current.right !== position.right ||
+          current.openUpward !== position.openUpward)
+          ? { ...current, ...position }
+          : current,
+      );
+    };
+    // Первый кадр после открытия: пересчёт по реальному размеру меню.
+    const frameId = window.requestAnimationFrame(followTrigger);
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
@@ -235,16 +292,17 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", closeMenu);
-    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", followTrigger);
+    window.addEventListener("scroll", followTrigger, true);
 
     return () => {
+      window.cancelAnimationFrame(frameId);
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", closeMenu);
-      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", followTrigger);
+      window.removeEventListener("scroll", followTrigger, true);
     };
-  }, [activeRowMenu]);
+  }, [openRowMenuKey]);
 
   useEffect(() => {
     if (activeRowMenu && !items.some((item) => getCatalogRowKey(item) === activeRowMenu.rowKey)) {
@@ -853,25 +911,31 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
   };
 
   const handleToggleRowMenu = useCallback((rowKey: string, trigger: HTMLButtonElement) => {
-    const rect = trigger.getBoundingClientRect();
-    const viewportPadding = 12;
-    const estimatedHeight = 196;
-    const nextRight = Math.max(viewportPadding, window.innerWidth - rect.right);
-    const openUpward =
-      rect.bottom + 6 + estimatedHeight > window.innerHeight - viewportPadding &&
-      rect.top - 6 - estimatedHeight > viewportPadding;
+    rowMenuTriggerRef.current = trigger;
+    const position = getRowMenuPosition(trigger, null);
 
-    setActiveRowMenu((current) =>
-      current?.rowKey === rowKey
-        ? null
-        : {
-            rowKey,
-            top: openUpward ? rect.top - 6 : rect.bottom + 6,
-            right: nextRight,
-            openUpward,
-          },
-    );
+    setActiveRowMenu((current) => (current?.rowKey === rowKey ? null : { rowKey, ...position }));
   }, []);
+
+  const handleAddRequestPick = (item: StockItem) => {
+    const warehouseId = item.rowWarehouseId ?? null;
+    const price = getWarehousePrice(item, warehouseId);
+    addRequestPick({
+      key: pickKey(item.id, warehouseId),
+      source: "price",
+      itemId: item.id,
+      warehouseId,
+      warehouseName: warehouseId === null ? "" : item.rowWarehouseName || "",
+      article: item.sku,
+      name: item.printName || item.name,
+      brand: item.categoryName || item.groupName || "",
+      qty: 1,
+      priceVat: price > 0 ? price : null,
+      stockQty: warehouseId === null ? null : item.rowQuantity,
+    });
+    setMessage(`Позиция «${item.printName || item.name}» добавлена в выбранные позиции для заявки.`);
+    setActiveRowMenu(null);
+  };
 
   const handleOpenStockAction = async (item: StockItem, mode: StockActionMode, keepSelectedTarget = false) => {
     if (isBusy || isStockActionBusy) return;
@@ -1012,6 +1076,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
             </p>
           </div>
 
+          {canPick && <RequestPicksButton />}
           <div className="inline-flex min-h-[32px] w-full items-center gap-2 rounded-[12px] border border-[var(--border-color)] bg-white px-2.5 py-1.5 shadow-[0_10px_24px_rgba(7,22,46,0.06)] sm:w-auto sm:min-w-[220px]">
             <span className="h-2 w-2 rounded-full bg-[var(--stock-ok)]" />
             <div className="min-w-0 flex-1 text-[10px] font-semibold text-[var(--text-primary)]">
@@ -1233,6 +1298,21 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                               <div className="app-table-item-name max-w-full line-clamp-3 [overflow-wrap:anywhere] font-medium" title={item.name || "-"}>
                                 {item.name}
                               </div>
+                              {/* Телефон: «…» в конце широкой таблицы, поэтому «В заявку» ещё и отдельной кнопкой у названия. */}
+                              {canPick && (
+                                <button
+                                  type="button"
+                                  data-app-action="secondary"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleAddRequestPick(item);
+                                  }}
+                                  className="mt-1 inline-flex h-7 items-center rounded-[9px] border border-[var(--border-color)] bg-white px-2 text-[10px] font-semibold text-[var(--brand-dark)] transition hover:border-[var(--brand-yellow)] md:hidden"
+                                  aria-label={`В заявку: ${item.name}`}
+                                >
+                                  В заявку
+                                </button>
+                              )}
                             </td>
                             <td className="border-t border-[var(--border-color)] px-3 py-1.5 text-[10px] text-[var(--text-secondary)]">
                               <button
@@ -1346,6 +1426,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
           {activeRowMenu && activeRowMenuItem
             ? createPortal(
                 <div
+                  ref={rowMenuRef}
                   data-row-actions-root="true"
                   className="app-dense-surface fixed z-30 min-w-[208px] rounded-[12px] border border-[var(--border-color)] bg-white p-1 shadow-[0_18px_36px_rgba(7,22,46,0.14)]"
                   style={{
@@ -1361,6 +1442,12 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
                       setActiveRowMenu(null);
                     }}
                   />
+                  {canPick && (
+                    <ActionMenuButton
+                      label="В заявку"
+                      onClick={() => handleAddRequestPick(activeRowMenuItem)}
+                    />
+                  )}
                   <ActionMenuButton
                     label="Добавить остаток"
                     onClick={() => void handleOpenStockAction(activeRowMenuItem, "add")}

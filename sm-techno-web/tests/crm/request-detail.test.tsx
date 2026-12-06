@@ -77,7 +77,13 @@ type Calls = {
   restore: number; detail: number; messages: number; handoff: string[]; messagePosts: string[];
 };
 
-function mockApi(options: { request?: object; listed?: object | null; thread?: () => object; deal?: object } = {}) {
+const stockLine = {
+  id: 1, position: 1, source: 'stock', item_id: 11, article: 'ТО-500', name: 'Фильтр масляный', brand: 'Mann', unit_name: 'шт', qty: 2,
+  warehouse_id: 3, warehouse_name: 'Основной', stock_qty_snapshot: 5, sale_price_vat: 1200, price_source: 'warehouse', needs_supply: false,
+  note: '', supply_purchase_price_vat: null, supply_delivery_time: '', supply_note: '', created_at: date, updated_at: date,
+};
+
+function mockApi(options: { request?: object; listed?: object | null; thread?: () => object; deal?: object; lines?: object[]; offers?: object; events?: object[] } = {}) {
   const request = { ...base, ...options.request };
   const calls: Calls = { stage: [], reopen: [], due: [], restore: 0, detail: 0, messages: 0, handoff: [], messagePosts: [] };
   const listed = options.listed === null ? [] : [{ ...request, ...listFields, ...options.listed }];
@@ -86,7 +92,9 @@ function mockApi(options: { request?: object; listed?: object | null; thread?: (
     http.get('/api/requests/stages', () => HttpResponse.json({ stages })),
     http.get('/api/requests/7', () => {
       calls.detail += 1;
-      return HttpResponse.json({ request, events: [{ id: 1, kind: 'created', body: '', actor_name: 'Алексей Менеджеров', created_at: date }] });
+      return HttpResponse.json({
+        request, events: options.events ?? [{ id: 1, kind: 'created', body: '', actor_name: 'Алексей Менеджеров', created_at: date }],
+      });
     }),
     http.get('/api/requests/7/messages', () => {
       calls.messages += 1;
@@ -97,6 +105,8 @@ function mockApi(options: { request?: object; listed?: object | null; thread?: (
       return HttpResponse.json({ message_id: 40 });
     }),
     http.post('/api/requests/7/messages/read', () => HttpResponse.json({ ok: true })),
+    http.get('/api/requests/7/lines', () => HttpResponse.json({ lines: options.lines ?? [], can_edit: request.can_write })),
+    http.get('/api/requests/7/offers', () => HttpResponse.json(options.offers ?? { offers: [], can_create: true, create_blocker: null })),
     http.get('/api/requests/7/deal', () => HttpResponse.json(options.deal ?? { deal: null, canCreate: true })),
     http.patch('/api/requests/7/stage', async ({ request: incoming }) => {
       calls.stage.push(await incoming.json());
@@ -175,6 +185,15 @@ describe('степпер и основная кнопка по состояни�
     expect(managerPrimaryAction({ ...common, status: 'none', canHandoff: true, canChat: false, archived: true })).toBeNull();
   });
 
+  it('«Создать КП» не предлагается, если сервер сообщил, что сохранение КП не пройдёт', () => {
+    const common = { archived: false, canWrite: true, clientLinked: true, hasDeal: false, unread: 0, answerUnread: false };
+    const ready = { ...common, status: 'answered' as const, canHandoff: false, canChat: true, lineCount: 1, linesNeedSupply: 1, offerCount: 0 };
+    expect(managerPrimaryAction(ready)?.label).toBe('Создать КП');
+    expect(managerPrimaryAction({ ...ready, offerBlocked: true })?.label).toBe('Создать сделку');
+    expect(managerPrimaryAction({ ...ready, status: 'none', canHandoff: true, linesNeedSupply: 0, offerBlocked: true })?.label)
+      .toBe('Отправить в снабжение');
+  });
+
   it('пресеты срока считаются от текущего времени, «Сегодня до 18:00» пропадает вечером', () => {
     const morning = new Date(2026, 11, 4, 10, 30);
     expect(duePresets(morning).map(({ label, value }) => [label, value])).toEqual([
@@ -203,6 +222,45 @@ describe('карточка заявки менеджера', () => {
     expect(within(steps).getByText('Ответ').closest('li')).toHaveAttribute('aria-current', 'step');
     const primary = screen.getByRole('group', { name: 'Основное действие' });
     expect(within(primary).getByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
+  });
+
+  it('после ответа снабжения основная кнопка — «Создать КП», ведёт в редактор заявки', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    mockApi({
+      request: { line_count: 1, lines_need_supply: 1, offer_count: 0 },
+      lines: [{ ...stockLine, needs_supply: true, supply_purchase_price_vat: 900, supply_delivery_time: '3 дня' }],
+      listed: { supply_status: 'answered', answered_at: date, assignee_name: 'Борис Снабженцев', line_count: 1, lines_need_supply: 1, offer_count: 0 },
+      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
+    });
+    render(<RequestsWorkspace />);
+    const primary = await screen.findByRole('group', { name: 'Основное действие' });
+    const create = await within(primary).findByRole('link', { name: 'Создать КП' });
+    expect(create).toHaveAttribute('href', '/commercial-offers/new?request=7&companyId=company');
+    const lines = await screen.findByRole('region', { name: 'Позиции заявки' });
+    expect(await within(lines).findByText('Закупка (снабжение)')).toBeInTheDocument();
+    expect(within(await screen.findByRole('region', { name: 'КП заявки' })).getByRole('link', { name: 'Создать КП' })).toBeInTheDocument();
+    // «Создать сделку» остаётся доступной в блоке ответа.
+    expect(await screen.findByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
+  });
+
+  it('новые события позиций и КП подписаны по-русски', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    const event = (id: number, kind: string, body: string) => ({ id, kind, body, actor_name: 'Алексей Менеджеров', created_at: date });
+    mockApi({
+      events: [
+        event(1, 'lines_added', '2'), event(2, 'line_changed', '«Фильтр»'),
+        event(3, 'line_removed', '«Фильтр»'), event(4, 'offer_created', 'КП-20261205-0001'),
+        event(5, 'offer_sent', 'КП-20261205-0001'),
+      ],
+    });
+    render(<RequestsWorkspace />);
+    const history = (await screen.findByRole('heading', { name: 'История' })).closest('section') as HTMLElement;
+    // Каждая запись называет событие один раз: подпись из словаря и тело события без повтора подписи.
+    for (const line of ['Добавлены позиции · 2', 'Изменена позиция · «Фильтр»', 'Удалена позиция · «Фильтр»',
+      'Создано КП · КП-20261205-0001', 'КП отмечено отправленным · КП-20261205-0001']) {
+      expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeInTheDocument();
+    }
+    expect(within(history).queryByText('Изменение заявки')).toBeNull();
   });
 
   it('при непрочитанных ответах снабжения ведёт в чат к первому непрочитанному', async () => {
@@ -535,6 +593,18 @@ describe('карточка заявки менеджера', () => {
     expect(within(menu).queryByRole('button', { name: 'В архив' })).not.toBeInTheDocument();
     await user.click(within(menu).getByRole('button', { name: 'Вернуть из архива' }));
     await waitFor(() => expect(calls.restore).toBe(1));
+  });
+
+  it('лист передачи показывает, сколько позиций уйдёт в снабжение', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&handoff=1');
+    mockApi({
+      request: { line_count: 2, lines_need_supply: 1, offer_count: 0 },
+      lines: [stockLine, { ...stockLine, id: 2, name: 'Прокладка', needs_supply: true, sale_price_vat: null, price_source: 'none' }],
+      thread: () => thread({ can_handoff: true }),
+    });
+    render(<RequestsWorkspace />);
+    const sheet = await screen.findByRole('dialog', { name: 'Передача в снабжение' });
+    expect(within(sheet).getByText('Уйдут в снабжение: 1 из 2 позиций')).toBeInTheDocument();
   });
 
   it('handoff=1 сразу открывает форму передачи', async () => {

@@ -11,6 +11,31 @@ import uvicorn
 ADMIN_PASSWORD = "admin-e2e-password"
 OPERATOR_PASSWORD = "operator-e2e-password"
 SUPPLIER_PASSWORD = "supplier-e2e-password"
+SIRNICE_SUPPLIER_PASSWORD = "supplier-sirnice-e2e-password"
+OBSERVER_PASSWORD = "observer-e2e-password"
+
+
+def seed_request_quotes(stock_sync_api, admin, operator, tenant) -> None:
+    """Synthetic price, stock and clients for the request -> picks -> quote routes (both companies)."""
+    from stock_sync_web.crm_allocation import CrmAllocationRepository
+
+    def rows(prefix: str, warehouse: str, quantity: float) -> list[dict]:
+        return [
+            {"sku": f"{prefix}-100", "name": f"{prefix} позиция с ценой", "price": 1250.0,
+             "quantity": quantity, "warehouse_name": warehouse, "category_name": "E2E"},
+            {"sku": f"{prefix}-200", "name": f"{prefix} позиция без цены", "price": 0.0,
+             "quantity": quantity, "warehouse_name": warehouse, "category_name": "E2E"},
+        ]
+
+    # СМ ТЕХНО: склад, остатки и цены склада; один товар без цены.
+    stock_sync_api.SERVICE.db.import_stock_rows(rows("CMT", "Склад E2E", 10.0))
+    stock_sync_api.SERVICE.db.create_crm_client_card(
+        {"document_name": "Клиент СМ ТЕХНО E2E", "is_buyer": True}, owner_user_id=operator["id"],
+    )
+    # SIRNICE: каталог без складов, цена только в каталоге; один товар без цены. Клиент выдан operator.
+    tenant.db.import_stock_rows(rows("SRN", "", 0.0), catalog_only=True)
+    client = tenant.db.create_crm_client_card({"document_name": "Тест-клиент SIRNICE E2E", "is_buyer": True})
+    CrmAllocationRepository(tenant.db).change(admin["id"], client["id"], operator["id"], None)
 
 
 def main() -> None:
@@ -49,6 +74,7 @@ def main() -> None:
         try:
             company = stock_sync_api.SERVICE.company_registry.create_company(
                 admin, name="SIRNICE", operation_key="observer-e2e-company",
+                organization={"document_name": "ООО СИРНАЙС E2E", "inn": "7700000001"},
             )
             supplier = stock_sync_api.SERVICE.create_user(
                 username="supplier", password=SUPPLIER_PASSWORD, role="supplier", full_name="E2E Supplier",
@@ -56,6 +82,18 @@ def main() -> None:
             stock_sync_api.SERVICE.company_registry.set_membership(
                 admin, stock_sync_api.LEGACY_COMPANY_ID, supplier, "supplier",
             )
+            sirnice_supplier = stock_sync_api.SERVICE.create_user(
+                username="supplier-sirnice", password=SIRNICE_SUPPLIER_PASSWORD, role="supplier",
+                full_name="E2E Supplier SIRNICE",
+            )
+            stock_sync_api.SERVICE.company_registry.set_membership(admin, company["id"], sirnice_supplier, "supplier")
+            observer = stock_sync_api.SERVICE.create_user(
+                username="observer", password=OBSERVER_PASSWORD, role="observer", full_name="E2E Observer",
+            )
+            operator = stock_sync_api.SERVICE.db.get_user_by_username("operator")
+            for company_id in (stock_sync_api.LEGACY_COMPANY_ID, company["id"]):
+                stock_sync_api.SERVICE.company_registry.set_membership(admin, company_id, observer, "observer")
+            stock_sync_api.SERVICE.company_registry.set_membership(admin, company["id"], operator["id"], "manager")
         finally:
             os.environ.pop("SM_TECHNO_OWNER_USER_ID")
         tenant = stock_sync_api.SERVICE.company_registry.resolve(admin, company["id"]).service
@@ -63,6 +101,8 @@ def main() -> None:
             "document_name": "Клиент SIRNICE для просмотра",
             "is_buyer": True,
         })
+
+        seed_request_quotes(stock_sync_api, admin, operator, tenant)
 
         uvicorn.run(stock_sync_api.app, host=host, port=port, log_level="warning")
 

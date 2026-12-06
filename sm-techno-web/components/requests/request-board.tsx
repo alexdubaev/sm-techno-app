@@ -20,6 +20,7 @@ import { sortByUrgency, type SupplyKey } from './request-status';
 import { RequestsToolbar, StageSettings } from './requests-toolbar';
 import { matchesPreset, requestListQuery, useRequestFilters, type RequestPreset } from './use-request-filters';
 import { isAccessLoss, useRequestData } from './use-request-data';
+import type { OfferCreateBlocker } from './request-lines-api';
 
 export type Stage = { id: number; name: string };
 export type Client = { id: number; name: string; phone: string | null; contact_person: string | null };
@@ -55,6 +56,13 @@ export type RequestRecord = {
   unread_count?: number;
   last_message_id?: number | null;
   personal_message_count?: number;
+  /** Позиции и КП заявки. Нет у старых ответов; у снабженца offer_count = 0, latest_offer = null. */
+  line_count?: number;
+  lines_need_supply?: number;
+  offer_count?: number;
+  latest_offer?: { id: number; number: string; status: string; sent_at: string | null } | null;
+  /** Только в карточке заявки (не в списке и не у снабженца): почему «Создать КП» не пройдёт. */
+  offer_create_blocker?: OfferCreateBlocker | null;
 };
 export type Listing = { requests: RequestRecord[]; can_create: boolean; can_manage_stages: boolean };
 export type Detail = { request: RequestRecord; events: BoardEvent[] };

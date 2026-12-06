@@ -7,8 +7,10 @@ import { createPortal } from 'react-dom';
 import { Camera, MoreHorizontal, Paperclip, Send } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { CrmSheet } from '@/components/crm/crm-sheet';
+import type { RequestLines } from '@/components/requests/request-lines-api';
 import { DueBadge, RequestStatusChip } from '@/components/requests/request-status-chip';
 import { dueView, managerStatus, supplyStatus } from '@/components/requests/request-status';
+import { useRequestData } from '@/components/requests/use-request-data';
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 import {
@@ -20,6 +22,7 @@ import {
   clearRequestDraft, emptyRequestDraft, matchesRequestAttempt, readRequestDraft, requestDraftKey, requestDraftSession,
   writeRequestDraft, type RequestAttempt, type RequestDraft,
 } from './request-drafts';
+import { buildLineQuotes, quotesSignature, SupplyLineQuotes } from './supply-line-quotes';
 import { useVisibleRequestCursor } from './use-visible-request-cursor';
 
 function isAccessLost(issue: unknown) {
@@ -123,8 +126,9 @@ export function operationKey(prefix = '') {
 }
 
 /** Форма отправки: передача, сообщение или итоговый ответ. */
-function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerCycle, locked, compact = false, fileOnly = false, bare = false }: {
-  mode: Mode; actorId: number; companyId: string; url: string; sent: () => void; refresh: () => void; close?: () => void;
+function Composer({ mode, actorId, companyId, url, requestId, handoffNote, sent, refresh, close, answerCycle, locked, compact = false, fileOnly = false, bare = false }: {
+  mode: Mode; actorId: number; companyId: string; url: string; requestId: number; handoffNote?: string;
+  sent: () => void; refresh: () => void; close?: () => void;
   answerCycle?: number; locked?: string; compact?: boolean; fileOnly?: boolean;
   /** Без собственной панели — внутри шторки. */
   bare?: boolean;
@@ -132,6 +136,14 @@ function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerC
   const key = requestDraftKey(actorId, companyId, url, `${mode}${fileOnly ? ':files' : ''}${answerCycle === undefined ? '' : `:${answerCycle}`}`);
   const [draft, setDraft] = useState(() => restoreDraft(key));
   const { text, due, files, attempt } = draft;
+  // Ответ снабжения: цены по позициям, которые запросил менеджер (или одна цена по заявке без позиций).
+  // Снабженцу сервер отдаёт только отмеченные строки, поэтому «позиций нет» решает общий `line_count`, а не длина списка:
+  // «Цена по заявке» — только у заявки без позиций; позиции есть, но ни одна не запрошена — блока цен нет.
+  const linesData = useRequestData<RequestLines & { line_count?: number }>(mode === 'answer' ? `/api/requests/${requestId}/lines` : null, 0)?.data;
+  const quoteLines = linesData?.lines.filter((line) => line.needs_supply) ?? [];
+  const lineCount = linesData ? linesData.line_count ?? linesData.lines.length : null;
+  const showQuotes = lineCount !== null && (lineCount === 0 || quoteLines.length > 0);
+  const quotes = draft.quotes ?? {};
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [verification, retryVerification] = useState(0);
@@ -202,8 +214,13 @@ function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerC
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current || locked || session !== requestDraftSession()) return;
-    if (!files.length && (fileOnly || (mode !== 'handoff' && !text.trim()))) {
-      setError(fileOnly ? 'Приложите хотя бы один файл.' : 'Добавьте текст или файл.');
+    const priced = mode === 'answer' && showQuotes ? buildLineQuotes(quoteLines, quotes) : { quotes: [] };
+    if ('error' in priced) {
+      setError(priced.error);
+      return;
+    }
+    if (!files.length && !priced.quotes.length && (fileOnly || (mode !== 'handoff' && !text.trim()))) {
+      setError(fileOnly ? 'Приложите хотя бы один файл.' : showQuotes && mode === 'answer' ? 'Добавьте текст, файл или цену.' : 'Добавьте текст или файл.');
       return;
     }
     const lateDue = mode === 'handoff' ? dueError(due.value) : '';
@@ -227,7 +244,10 @@ function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerC
         sending = undefined;
       }
       if (!sending) {
-        sending = { key: operationKey(), text, dueValue: due.value, hasFiles: files.length > 0, files };
+        sending = {
+          key: operationKey(), text, dueValue: due.value, hasFiles: files.length > 0, files,
+          quotesValue: quotesSignature(quotes),
+        };
         update({ attempt: sending });
       }
       const form = new FormData();
@@ -236,6 +256,7 @@ function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerC
       if (mode === 'handoff' && due.value) form.set('due_at', new Date(due.value).toISOString());
       if (mode === 'answer' && answerCycle !== undefined) form.set('expected_answer_id', String(answerCycle));
       for (const file of files) form.append('files', file);
+      if (priced.quotes.length) form.set('line_quotes', JSON.stringify(priced.quotes));
       await supplyRequest(companyId, `${url}/${mode}`, { method: 'POST', body: form });
       acknowledge(sending);
     } catch (issue) {
@@ -255,6 +276,9 @@ function Composer({ mode, actorId, companyId, url, sent, refresh, close, answerC
       <span className={compact ? 'sr-only' : undefined}>{mode === 'messages' ? 'Сообщение' : mode === 'handoff' ? 'Комментарий (необязательно)' : 'Итоговый ответ'}</span>
       <textarea className={compact ? `${FIELD} block max-h-32 resize-y text-[16px]!` : FIELD} placeholder={compact ? "Сообщение…" : undefined} value={text} onChange={(event) => update({ text: event.target.value })} maxLength={4000} rows={compact ? 1 : 3} disabled={busy} readOnly={!!locked} />
     </label>
+    {mode === 'handoff' && handoffNote && <p className="text-sm font-medium">{handoffNote}</p>}
+    {mode === 'answer' && showQuotes && <SupplyLineQuotes lines={quoteLines} value={quotes} disabled={busy || !!locked}
+      onChange={(next) => { setError(''); update({ quotes: next }); }} />}
     {mode === 'handoff' && <DuePicker optional legend="Срок ответа (необязательно)" value={due} disabled={busy || !!locked}
       onChange={(value) => { setError(''); update({ due: value }); }} />}
     <div className={compact ? "col-start-1 row-start-1 flex gap-1" : "flex flex-wrap gap-2"}>
@@ -324,6 +348,8 @@ export type RequestChatBridge = {
   report: (state: RequestThreadState) => void;
   /** Обновить карточку (история) и список после отправки из переписки. */
   reloadDetail: () => void;
+  /** Позиции заявки: лист передачи показывает, сколько из них уйдёт в снабжение. */
+  lines?: { total: number; needSupply: number };
 };
 /** Даёт карточка заявки (request-detail.tsx); без неё переписка работает сама по себе. */
 export const RequestChatBridgeContext = createContext<RequestChatBridge | null>(null);
@@ -686,7 +712,9 @@ function RequestConversation({
   const answerLocked = thread?.supply?.answered_at ? 'Ответ менеджеру уже отправлен.'
     : answerCycle !== answerSheetCycle ? 'Открыт новый цикл ответа. Закройте эту форму, чтобы начать новый ответ.'
       : !thread?.can_answer ? 'Отправка ответа сейчас недоступна.' : undefined;
-  const composerProps = { actorId, companyId, url, sent, refresh };
+  const handoffNote = bridge?.lines
+    ? `Уйдут в снабжение: ${bridge.lines.needSupply} из ${bridge.lines.total} позиций` : undefined;
+  const composerProps = { actorId, companyId, url, requestId, handoffNote, sent, refresh };
   const supplyActions = supplyPrimary || thread?.can_release ? <>
     {supplyPrimary === 'claim' && <button className={`${PRIMARY} flex-1`} type="button" disabled={claiming}
       onClick={() => void claim()}>Взять в работу</button>}

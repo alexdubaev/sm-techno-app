@@ -1,11 +1,12 @@
 import type { DueChoice } from './request-chat';
+import { quotesSignature, type QuotesDraft } from './supply-line-quotes';
 
 const prefix = 'request-draft:';
 const memory = new Map<string, RequestDraft>();
 let session = 0;
 
-export type RequestAttempt = { key: string; text: string; dueValue: string; hasFiles: boolean; files?: File[] };
-export type RequestDraft = { text: string; due: DueChoice; files: File[]; attempt?: RequestAttempt };
+export type RequestAttempt = { key: string; text: string; dueValue: string; hasFiles: boolean; files?: File[]; quotesValue?: string };
+export type RequestDraft = { text: string; due: DueChoice; files: File[]; attempt?: RequestAttempt; quotes?: QuotesDraft };
 
 export function emptyRequestDraft(): RequestDraft {
   return { text: '', due: { preset: 'none', value: '' }, files: [] };
@@ -37,11 +38,11 @@ export function readRequestDraft(key: string): RequestDraft {
 export function writeRequestDraft(key: string, draft: RequestDraft) {
   memory.set(key, draft);
   try {
-    if (!draft.text && !draft.due.value && !draft.attempt) window.sessionStorage.removeItem(key);
+    if (!draft.text && !draft.due.value && !draft.attempt && !quotesSignature(draft.quotes)) window.sessionStorage.removeItem(key);
     else {
-      const { attempt, text, due } = draft;
+      const { attempt, text, due, quotes } = draft;
       window.sessionStorage.setItem(key, JSON.stringify({
-        text, due, attempt: attempt && { ...attempt, files: undefined },
+        text, due, quotes, attempt: attempt && { ...attempt, files: undefined },
       }));
     }
   } catch {
@@ -51,6 +52,7 @@ export function writeRequestDraft(key: string, draft: RequestDraft) {
 
 export function matchesRequestAttempt(draft: RequestDraft, attempt: RequestAttempt) {
   return draft.text === attempt.text && draft.due.value === attempt.dueValue
+    && quotesSignature(draft.quotes) === (attempt.quotesValue ?? '')
     && (attempt.hasFiles
       ? draft.files.length === attempt.files?.length && draft.files.every((file, index) => file === attempt.files?.[index])
       : draft.files.length === 0);

@@ -13,6 +13,8 @@ OBSERVER_READ_ROUTES = frozenset({
     "/api/requests/{request_id}/messages",
     "/api/requests/{request_id}/files/{file_id}",
     "/api/requests/{request_id}/deal",
+    "/api/requests/{request_id}/lines",
+    "/api/requests/{request_id}/offers",
     "/api/companies",
     "/api/companies/{company_id}/seller",
     "/api/companies/{company_id}/members",

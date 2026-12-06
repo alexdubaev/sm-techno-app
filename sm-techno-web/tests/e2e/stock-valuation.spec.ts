@@ -24,7 +24,7 @@ test('stock valuation review is temporary and produces both downloads', async ({
   await page.getByRole('button', { name: 'Распознать' }).click();
   await expect(page.getByLabel('Артикул строки 1')).toHaveValue('00123');
   await page.getByRole('button', { name: 'Проверить остатки' }).click();
-  await expect(page.getByRole('cell', { name: 'Склад тест' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Склад тест', exact: true })).toBeVisible();
   for (const [button, filename, contents] of [
     ['Скачать Excel', 'stock-valuation.xlsx', 'ordinary workbook'],
     ['Скачать Excel по шаблону КП', 'stock-offer.xlsx', 'offer workbook'],

@@ -22,6 +22,7 @@ from starlette.datastructures import UploadFile
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.request_board import BoardInput, RequestBoard
+from stock_sync_web.request_lines import QUOTES_BODY, RequestLines, parse_line_quotes
 from stock_sync_web.shortcut_routes import bounded_body
 from stock_sync_web.stock_valuation import PrivateRoute
 
@@ -29,6 +30,9 @@ LOGGER = logging.getLogger(__name__)
 MAX_FILES = 5
 FILE_LIMIT = 8 * 1024 * 1024
 TOTAL_LIMIT = 24 * 1024 * 1024
+FIELD_LIMIT = 32 * 1024
+# Цены по позициям (до 300 строк с примечаниями) не помещаются в обычный предел текстового поля.
+QUOTES_LIMIT = 320 * 1024
 NotificationQueue = Callable[[sqlite3.Connection, str, int, str, int | None], None]
 
 _SCHEMA = (
@@ -192,11 +196,13 @@ def _supported_file(name, content):
     return extension in signatures and content.startswith(signatures[extension])
 
 
-async def _upload(request):
+async def _upload(request, *, quotes_allowed=False):
+    # Расширенный предел только у ответа снабжения: в нём бывают цены по позициям (`line_quotes`).
+    quotes_room = QUOTES_LIMIT if quotes_allowed else 0
     content_type = request.headers.get("content-type", "").split(";")[0].lower()
     if content_type not in {"multipart/form-data", "application/x-www-form-urlencoded"}:
         raise HTTPException(415, "Неподдерживаемый тип отправки.")
-    maximum = TOTAL_LIMIT + 64 * 1024 if content_type == "multipart/form-data" else 64 * 1024
+    maximum = (TOTAL_LIMIT if content_type == "multipart/form-data" else 0) + 64 * 1024 + quotes_room
     try:
         raw = await bounded_body(request, maximum)
     except ClientDisconnect:
@@ -204,16 +210,20 @@ async def _upload(request):
     clone = Request(request.scope, receive=_receive_once(raw))
     attachments = []
     size = 0
-    async with clone.form(max_files=MAX_FILES, max_fields=4, max_part_size=32 * 1024) as form:
+    async with clone.form(max_files=MAX_FILES, max_fields=5, max_part_size=QUOTES_LIMIT if quotes_allowed else FIELD_LIMIT) as form:
         operation_key = form.get("operation_key", "")
         body = form.get("body", "")
         due_at = form.get("due_at", "")
         expected_answer_id = form.get("expected_answer_id")
+        line_quotes = form.get("line_quotes", "")
         if (
-            not all(isinstance(value, str) for value in (operation_key, body, due_at))
+            not all(isinstance(value, str) for value in (operation_key, body, due_at, line_quotes))
             or len(body) > 4000 or len(due_at) > 64
+            or any(len(value.encode()) > FIELD_LIMIT for value in (operation_key, body, due_at))
             or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", operation_key)
-            or any(len(form.getlist(key)) > 1 for key in ("operation_key", "body", "due_at", "expected_answer_id"))
+            or any(len(form.getlist(key)) > 1 for key in (
+                "operation_key", "body", "due_at", "expected_answer_id", "line_quotes",
+            ))
             or len(form.getlist("files")) > MAX_FILES
         ):
             raise HTTPException(422, "Проверьте текст сообщения и данные отправки.")
@@ -236,10 +246,11 @@ async def _upload(request):
             or int(expected_answer_id) > 2**63 - 1
         ):
             raise HTTPException(422, "Проверьте данные отправки.")
-        if any(key not in {"operation_key", "body", "due_at", "files", "expected_answer_id"} for key in form):
+        if any(key not in {"operation_key", "body", "due_at", "files", "expected_answer_id", "line_quotes"} for key in form):
             raise HTTPException(422, "Проверьте данные отправки.")
     expected_answer = int(expected_answer_id) if expected_answer_id is not None else None
-    return operation_key, body.strip(), _due_at(due_at.strip()), attachments, expected_answer
+    quotes = parse_line_quotes(line_quotes.strip())
+    return operation_key, body.strip(), _due_at(due_at.strip()), attachments, expected_answer, quotes
 
 
 def _receive_once(raw):
@@ -527,9 +538,14 @@ class RequestSupply(RequestBoard):
             return {"message_id": prior["id"] if prior is not None else None}
 
     def send(self, request_id, scope, kind, form):
-        operation_key, body, due_at, attachments, expected_answer_id = form
-        if expected_answer_id is not None and kind != "answer":
+        operation_key, body, due_at, attachments, expected_answer_id, quotes = form
+        if (expected_answer_id is not None or quotes) and kind != "answer":
             raise HTTPException(422, "Проверьте данные отправки.")
+        # Пустая цитата ничего не сообщает и не должна стирать прежнюю закупочную цену.
+        quotes = [quote for quote in quotes if quote.has_content()]
+        # Цены по позициям сами по себе — содержательный ответ; лента получает короткую подпись.
+        if not body and quotes:
+            body = QUOTES_BODY
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
             prior = self._find_operation(conn, request_id, kind, operation_key)
@@ -543,7 +559,10 @@ class RequestSupply(RequestBoard):
                 saved_files = conn.execute("""
                     SELECT filename, content FROM request_attachments WHERE message_id = ? ORDER BY id
                     """, (prior["id"],)).fetchall()
-                if prior["body"] != body or [tuple(file) for file in saved_files] != attachments:
+                if (
+                    prior["body"] != body or [tuple(file) for file in saved_files] != attachments
+                    or (kind == "answer" and not RequestLines.quotes_match(conn, request_id, prior["id"], quotes))
+                ):
                     raise HTTPException(409, "Под этим ключом уже сохранена другая версия сообщения.")
                 return {"message_id": prior["id"]}
             if row["archived_at"] is not None:
@@ -585,6 +604,8 @@ class RequestSupply(RequestBoard):
             conn.executemany("INSERT INTO request_attachments(message_id, filename, size, content) VALUES (?, ?, ?, ?)", [
                 (message_id, name, len(content), content) for name, content in attachments
             ])
+            if quotes:
+                RequestLines(self.db, self).apply_supply_quotes_in_tx(conn, request_id, message_id, quotes)
             if event:
                 self._notify(conn, request_id, message_id, now, *event)
             return {"message_id": message_id}
@@ -614,7 +635,7 @@ def create_request_supply_router(current_context, queue_notification: Notificati
 
     async def send(request, request_id, service, scope, kind):
         await run_in_threadpool(service.authorize_send, request_id, scope, kind)
-        upload = await _upload(request)
+        upload = await _upload(request, quotes_allowed=kind == "answer")
         return await run_in_threadpool(service.send, request_id, scope, kind, upload)
 
     @router.get("/api/supply")

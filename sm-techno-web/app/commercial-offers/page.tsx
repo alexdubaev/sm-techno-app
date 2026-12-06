@@ -3,6 +3,10 @@
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
+
+function requestLabel(offer: { requestId: number | null; requestNumber: string | null }) {
+  return offer.requestNumber || (offer.requestId ? `№${offer.requestId}` : "");
+}
 import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -17,6 +21,7 @@ import type { CommercialOffer } from "@/lib/types";
 
 const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
   { key: "number", width: 132, minWidth: 104, maxWidth: 190 },
+  { key: "request", width: 112, minWidth: 92, maxWidth: 170 },
   { key: "date", width: 98, minWidth: 86, maxWidth: 140 },
   { key: "client", width: 310, minWidth: 220, maxWidth: 520 },
   { key: "status", width: 110, minWidth: 92, maxWidth: 160 },
@@ -28,13 +33,13 @@ const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function CommercialOffersPage() {
-  const { isAdmin, isObserver } = useAuth();
+  const { isAdmin, isObserver, companyId } = useAuth();
   const [offers, setOffers] = useState<CommercialOffer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [deletingOfferId, setDeletingOfferId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { containerRef, getWidth, onResizeStart, tableWidth } = useResizableColumns(
-    "sm-techno-commercial-offers-table-widths-v1",
+    "sm-techno-commercial-offers-table-widths-v2",
     OFFERS_TABLE_COLUMNS,
   );
 
@@ -147,6 +152,7 @@ export default function CommercialOffersPage() {
                   <thead className="sticky top-0 z-10 bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">
                     <tr>
                       <ResizableTableHeader columnKey="number" label="Номер" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
+                      <ResizableTableHeader columnKey="request" label="Заявка" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="date" label="Дата" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="client" label="Клиент" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
                       <ResizableTableHeader columnKey="status" label="Статус" onResizeStart={onResizeStart} className="px-3 py-2 text-left font-semibold" />
@@ -165,6 +171,13 @@ export default function CommercialOffersPage() {
                             {offer.number}
                           </Link>
                         </td>
+                        <td className="px-3 py-1.5 tabular-nums">
+                          {offer.requestId ? (
+                            <Link href={withCompanyNavigation(`/requests?request=${offer.requestId}`, companyId)} className="font-semibold underline">
+                              {requestLabel(offer)}
+                            </Link>
+                          ) : <span className="text-[var(--text-secondary)]">—</span>}
+                        </td>
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatShortDate(offer.offerDate)}</td>
                         <td className="px-3 py-1.5">
                           <div className="line-clamp-2 text-[11px] font-medium leading-[15px]">{offer.clientName || "-"}</div>
@@ -172,6 +185,14 @@ export default function CommercialOffersPage() {
                           <div className="mt-0.5 text-[9px] text-[var(--text-secondary)]">
                             {offer.clientSource === "onec" ? "Клиент из 1С" : "Локальный клиент"}
                           </div>
+                          {offer.requestId ? (
+                            <div className="mt-0.5 text-[11px] md:hidden">
+                              Заявка{" "}
+                              <Link href={withCompanyNavigation(`/requests?request=${offer.requestId}`, companyId)} className="font-semibold underline">
+                                {requestLabel(offer)}
+                              </Link>
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-3 py-1.5">
                           <StatusBadge status={offer.status} sentAt={offer.sentAt} />

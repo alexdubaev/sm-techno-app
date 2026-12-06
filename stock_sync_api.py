@@ -47,7 +47,8 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
-from stock_sync_web.request_board import create_request_board_router
+from stock_sync_web.request_board import RequestBoard, create_request_board_router
+from stock_sync_web.request_lines import create_request_lines_router
 from stock_sync_web.request_supply import create_request_supply_router
 from stock_sync_web.request_notifications import (
     create_request_telegram_router,
@@ -60,6 +61,7 @@ from stock_sync_web.crm_allocation import AllocationConflict, CrmAllocationRepos
 from stock_sync_web.crm_phone_statuses import list_phone_statuses, set_phone_status
 from stock_sync_web.crm_pipeline import ActivityKind
 from stock_sync_web.request_deals import create_request_deals_router
+from stock_sync_web.request_offers import RequestOfferLink, create_request_offers_router
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -479,6 +481,8 @@ def _serialize_commercial_offer(row: dict[str, Any]) -> dict[str, Any]:
         "createdAt": row.get("created_at") or "",
         "updatedAt": row.get("updated_at") or "",
         "hasSourceFile": bool(row.get("source_path")),
+        "requestId": int(row["request_id"]) if row.get("request_id") else None,
+        "requestNumber": row.get("request_number") or None,
     }
 
 
@@ -808,6 +812,7 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
 app.include_router(create_request_board_router(get_requests_context))
+app.include_router(create_request_lines_router(get_requests_context))
 def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):
     queue_request_telegram_notification(
         conn, company_id, event_id, kind, creator_user_id, registry=get_company_registry(),
@@ -2168,6 +2173,7 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
 
 
 app.include_router(create_request_deals_router(get_requests_context))
+app.include_router(create_request_offers_router(get_requests_context))
 
 
 def _crm_pipeline(method, current_user, *args, **kwargs):
@@ -2588,14 +2594,30 @@ def create_commercial_offer_from_draft(
     payload: dict[str, Any],
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
+    client_source = str(payload.get("clientSource") or "manual")
+    client_id = _parse_optional_client_id(payload.get("clientId"))
+    operation_key = payload.get("operationKey")
+    request_link = None
+    request_id = payload.get("requestId")
+    if request_id is not None:
+        if type(request_id) is not int or request_id <= 0:
+            raise HTTPException(status_code=422, detail="Некорректная заявка.")
+        if operation_key is None:
+            raise HTTPException(status_code=422, detail="Не передан ключ операции.")
+        context = _selected_context.get()
+        if context is None:
+            raise HTTPException(status_code=404, detail="Заявка не найдена.")
+        request_link = RequestOfferLink(RequestBoard(context), request_id, client_source, client_id)
     try:
         bundle = _company_service().create_commercial_offer_from_draft(
-            client_source=str(payload.get("clientSource") or "manual"),
-            client_id=_parse_optional_client_id(payload.get("clientId")),
+            client_source=client_source,
+            client_id=client_id,
             client_name=str(payload.get("clientName") or "").strip(),
             notes=str(payload.get("notes") or "").strip(),
             lines=payload.get("lines") if isinstance(payload.get("lines"), list) else [],
             created_by_user_id=int(current_user["id"]),
+            operation_key=operation_key,
+            request_link=request_link,
         )
     except Exception as exc:
         _crm_error(exc)
@@ -2633,6 +2655,7 @@ def mark_commercial_offer_sent(
             is_admin=str(current_user.get("role") or "") == "admin",
             sent_to=str(payload.get("sentTo") or payload.get("sent_to") or "").strip(),
             notes=str(payload.get("notes") or "").strip(),
+            actor_name=str(current_user.get("full_name") or current_user.get("username") or current_user["id"]),
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

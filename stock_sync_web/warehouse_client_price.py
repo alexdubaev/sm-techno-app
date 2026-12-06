@@ -22,6 +22,16 @@ def set_client_price(db, warehouse_id, *, include):
     return {**dict(row), 'include_in_client_price': include}
 
 
+def item_hidden_from_client_price(conn, item_id):
+    """Есть остатки товара на активных складах, и все они исключены из клиентского прайса."""
+    row = conn.execute('''SELECT COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN COALESCE(s.value,'1')='1' THEN 1 ELSE 0 END), 0) AS included
+        FROM item_warehouse_balances b JOIN warehouses w ON w.id=b.warehouse_id AND w.is_active=1
+        LEFT JOIN app_settings s ON s.key=? || CAST(w.id AS TEXT)
+        WHERE b.item_id=?''', (SETTING_PREFIX, item_id)).fetchone()
+    return row[0] > 0 and row[1] == 0
+
+
 def filter_client_price_rows(db, rows):
     # One read snapshot keeps flags and the fallback-row check consistent.
     with db.connect() as conn:

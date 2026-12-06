@@ -12,7 +12,7 @@ import sqlite3
 from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -517,6 +517,7 @@ class WebDatabase(Database):
         ("2026-12-03-request-telegram-v1", "_add_request_telegram"),
         ("2026-12-04-request-notice-kinds-v1", "_add_request_notice_kinds"),
         ("2026-12-05-request-number-v1", "_add_request_numbers"),
+        ("2026-12-05-request-offers-v1", "_add_request_offers"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -578,6 +579,11 @@ class WebDatabase(Database):
     def _add_request_numbers(conn: sqlite3.Connection) -> None:
         from stock_sync_web.request_board import migrate_numbers
         migrate_numbers(conn)
+
+    @staticmethod
+    def _add_request_offers(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.request_lines import migrate
+        migrate(conn)
 
     def initialize(self) -> None:
         super().initialize()
@@ -681,6 +687,9 @@ class WebDatabase(Database):
         if version == "2026-12-03-request-supply-v1":
             tables = {"request_supply", "request_messages", "request_attachments", "request_reads", "request_notification_events"}
             return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if version == "2026-12-05-request-offers-v1":
+            from stock_sync_web.request_lines import migration_present as request_offers_present
+            return request_offers_present(conn)
         if version == "2026-12-05-request-number-v1":
             from stock_sync_web.request_board import numbers_migration_present
             return numbers_migration_present(conn)
@@ -2654,7 +2663,9 @@ class WebDatabase(Database):
         notes: str,
         lines: list[dict[str, Any]],
         created_by_user_id: int | None,
+        after_insert: Callable[[sqlite3.Connection, int], None] | None = None,
     ) -> int:
+        """`after_insert(conn, offer_id)` выполняется в той же транзакции (связь с заявкой, ключ операции)."""
         if not lines:
             raise ValueError("Нельзя создать КП без позиций.")
 
@@ -2714,6 +2725,8 @@ class WebDatabase(Database):
                         line.get("warehouse_name"),
                     ),
                 )
+            if after_insert is not None:
+                after_insert(conn, offer_id)
         return offer_id
 
     def list_commercial_offers(self, *, user_id: int | None = None, include_all: bool = False) -> list[dict[str, Any]]:
@@ -2739,9 +2752,13 @@ class WebDatabase(Database):
                 co.created_at,
                 co.updated_at,
                 u.username AS created_by_username,
-                COALESCE(NULLIF(u.full_name, ''), u.username) AS created_by_name
+                COALESCE(NULLIF(u.full_name, ''), u.username) AS created_by_name,
+                ro.request_id,
+                cr.request_number
             FROM commercial_offers co
             LEFT JOIN users u ON u.id = co.created_by_user_id
+            LEFT JOIN request_offers ro ON ro.offer_id = co.id
+            LEFT JOIN customer_requests cr ON cr.id = ro.request_id
         """
         params: list[Any] = []
         if not include_all and user_id is not None:
@@ -2777,9 +2794,13 @@ class WebDatabase(Database):
                     co.created_at,
                     co.updated_at,
                     u.username AS created_by_username,
-                    COALESCE(NULLIF(u.full_name, ''), u.username) AS created_by_name
+                    COALESCE(NULLIF(u.full_name, ''), u.username) AS created_by_name,
+                    ro.request_id,
+                    cr.request_number
                 FROM commercial_offers co
                 LEFT JOIN users u ON u.id = co.created_by_user_id
+                LEFT JOIN request_offers ro ON ro.offer_id = co.id
+                LEFT JOIN customer_requests cr ON cr.id = ro.request_id
                 WHERE co.id = ?
                 """,
                 (offer_id,),
@@ -2802,12 +2823,17 @@ class WebDatabase(Database):
             "lines": self._rows_to_dicts(lines),
         }
 
-    def mark_commercial_offer_sent(self, offer_id: int, *, sent_to: str, notes: str, actor_id: int | None = None) -> None:
+    def mark_commercial_offer_sent(
+        self, offer_id: int, *, sent_to: str, notes: str, actor_id: int | None = None, actor_name: str = "",
+    ) -> None:
         now = utc_now()
         with self.transaction() as conn:
             existing = conn.execute("SELECT id FROM commercial_offers WHERE id = ?", (offer_id,)).fetchone()
             if not existing:
                 raise ValueError("КП не найдено.")
+            if actor_id is not None:
+                from stock_sync_web.request_offers import record_offer_sent_in_tx
+                record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name)
             if self.crm_allocation_enabled and actor_id is not None:
                 from stock_sync_web.crm_pipeline import record_offer_sent
                 record_offer_sent(conn, offer_id, actor_id, now, notes)

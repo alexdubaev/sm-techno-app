@@ -5,8 +5,8 @@
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { withCompanyNavigation } from '@/lib/company-context';
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { AppShell } from "@/components/app-shell";
@@ -35,7 +35,12 @@ const OFFER_LINES_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function CommercialOfferDetailsPage() {
-  const { isObserver } = useAuth();
+  return <Suspense fallback={null}><CommercialOfferDetailsContent /></Suspense>;
+}
+
+function CommercialOfferDetailsContent() {
+  const { isObserver, companyId } = useAuth();
+  const justSaved = useSearchParams().get("saved") === "1";
   const params = useParams<{ id: string }>();
   const offerId = Number(params?.id);
   const invalidOfferId = !Number.isFinite(offerId) || offerId <= 0;
@@ -128,6 +133,8 @@ export default function CommercialOfferDetailsPage() {
   }
 
   const offer = details?.offer;
+  const requestHref = offer?.requestId ? withCompanyNavigation(`/requests?request=${offer.requestId}`, companyId) : null;
+  const requestLabel = offer?.requestId ? offer.requestNumber || `№${offer.requestId}` : "";
 
   return (
     <AppShell>
@@ -150,6 +157,11 @@ export default function CommercialOfferDetailsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
+            {requestHref ? (
+              <Link href={requestHref} className="app-action-button app-action-button--xs">
+                {`Заявка ${requestLabel}`}
+              </Link>
+            ) : null}
             {offer?.crmClientId ? (
               <Link href={withCompanyNavigation(`/crm?documents=${offer.crmClientId}`)} className="app-action-button app-action-button--xs">
                 Документы клиента
@@ -180,6 +192,12 @@ export default function CommercialOfferDetailsPage() {
         {error ? (
           <div className="rounded-[10px] border border-[#F9D4D4] bg-[#FEF2F2] px-3 py-1.5 text-[10px] text-[var(--stock-empty)]">
             {error}
+          </div>
+        ) : null}
+        {justSaved && offer ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-[#BFE8D2] bg-[#F0FDF4] px-3 py-1.5 text-[10px] text-[#166534]">
+            <span>КП сохранено в журнале. Клиенту не отправлено.</span>
+            {requestHref ? <Link href={requestHref} className="font-semibold underline">Вернуться к заявке</Link> : null}
           </div>
         ) : null}
         {notice ? (
@@ -242,6 +260,12 @@ export default function CommercialOfferDetailsPage() {
             <aside className="rounded-[14px] border border-[var(--border-color)] bg-[var(--page-bg)] p-2">
               <div className="grid gap-1.5 text-[10px] text-[var(--text-secondary)]">
                 <MetaRow label="Клиент" value={offer.clientName || "-"} />
+                {requestHref ? (
+                  <div className="rounded-[10px] bg-white px-2.5 py-1.5">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.05em]">Заявка</div>
+                    <Link href={requestHref} className="mt-0.5 block break-words text-[11px] font-medium text-[var(--text-primary)] underline">{requestLabel}</Link>
+                  </div>
+                ) : null}
                 <MetaRow label="Источник" value={offer.clientSource === "onec" ? "1С" : "Локальный"} />
                 <MetaRow label="Создал" value={offer.createdByName || offer.createdByUsername || "-"} />
                 <MetaRow label="Создано" value={formatDateTime(offer.createdAt)} />

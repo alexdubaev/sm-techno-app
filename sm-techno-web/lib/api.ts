@@ -353,6 +353,9 @@ export type CreateCommercialOfferPayload = {
   clientName: string;
   notes?: string;
   lines: CommercialOfferDraftLine[];
+  /** КП из заявки: оба поля идут вместе, ключ стабилен на всё время формы. */
+  requestId?: number;
+  operationKey?: string;
 };
 
 export type CreateDocumentPayload = {

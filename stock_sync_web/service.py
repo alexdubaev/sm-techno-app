@@ -1499,16 +1499,42 @@ class WebStockSyncService:
         notes: str,
         lines: list[dict[str, Any]],
         created_by_user_id: int | None,
+        operation_key: str | None = None,
+        request_link: Any = None,
     ) -> dict[str, Any]:
+        """`operation_key` делает сохранение идемпотентным; `request_link` (RequestOfferLink) привязывает КП к заявке."""
         from stock_sync_web.commercial_offers import generate_commercial_offer_workbook
+        from stock_sync_web import request_offers
 
         parsed_lines = self._parse_draft_offer_lines(lines)
+        payload_hash = None
+        if request_link is not None:
+            request_offers.require_client_prices(lines)
+        if operation_key is not None:
+            request_offers.require_operation_key(operation_key)
+            payload_hash = request_offers.offer_payload_hash({
+                "clientSource": client_source, "clientId": client_id, "clientName": client_name, "notes": notes,
+                "lines": lines, "requestId": request_link.request_id if request_link is not None else None,
+            })
+            replay = self._replayed_commercial_offer(created_by_user_id, operation_key, payload_hash)
+            if replay is not None:
+                return replay
+        if request_link is not None:
+            with self.db.transaction() as conn:
+                request_link.check(conn)
         client = self._resolve_commercial_offer_client(
             client_source=client_source,
             client_id=client_id,
             client_name=client_name,
             actor_user_id=created_by_user_id,
         )
+
+        def link_offer(conn: Any, new_offer_id: int) -> None:
+            if request_link is not None:
+                request_link.link_in_tx(conn, new_offer_id, offer_number)
+            if operation_key is not None:
+                request_offers.insert_operation(conn, created_by_user_id, operation_key, new_offer_id, payload_hash)
+
         now = datetime.now()
         offer_number = f"КП-{now:%Y%m%d-%H%M%S}"
         file_id = uuid.uuid4().hex[:12]
@@ -1527,6 +1553,29 @@ class WebStockSyncService:
                 seller=self._document_seller(),
             )
             with storage_operation_lock(self._storage_operation_root()):
+                if operation_key is not None:
+                    # Параллельная отправка с тем же ключом уже сохранила КП: отдаём его, файл не публикуем.
+                    replay = self._replayed_commercial_offer(created_by_user_id, operation_key, payload_hash)
+                    if replay is not None:
+                        self._cleanup_commercial_offer_paths(staged_output)
+                        return replay
+                # Номер по секундам: КП, сохранённое в ту же секунду, уже мог занять его. Под блокировкой берём
+                # свободный номер с суффиксом и пересобираем файл; прежние номера не меняются.
+                free_number = self._free_commercial_offer_number(offer_number)
+                if free_number != offer_number:
+                    offer_number = free_number
+                    self._cleanup_commercial_offer_paths(staged_output)
+                    output_path = self.commercial_offer_exports_dir / f"{file_id}_{self._safe_filename(offer_number + '.xlsx')}"
+                    staged_output = self._commercial_offer_staging_path(output_path)
+                    generate_commercial_offer_workbook(
+                        template_path=self.commercial_offer_template_path,
+                        output_path=staged_output,
+                        lines=parsed_lines,
+                        offer_number=offer_number,
+                        client_name=client["client_name"],
+                        offer_date=offer_date,
+                        seller=self._document_seller(),
+                    )
                 offer_id = self.db.create_commercial_offer(
                     number=offer_number,
                     client_source=client["client_source"],
@@ -1540,6 +1589,7 @@ class WebStockSyncService:
                     notes=notes,
                     lines=[self._line_to_db(line) for line in parsed_lines],
                     created_by_user_id=created_by_user_id,
+                    after_insert=link_offer if operation_key is not None or request_link is not None else None,
                 )
                 staged_output.replace(output_path)
                 return self.db.get_commercial_offer_bundle(offer_id)
@@ -1554,6 +1604,29 @@ class WebStockSyncService:
             if cleanup_failures:
                 raise exc from CommercialOfferCleanupError(cleanup_failures)
             raise
+
+    def _free_commercial_offer_number(self, base: str) -> str:
+        """`base`, если такого номера в журнале нет, иначе `base-2`, `base-3`… Вызывать под storage-блокировкой."""
+        with self.db.connect() as conn:
+            taken = {row[0] for row in conn.execute(
+                "SELECT number FROM commercial_offers WHERE number = ? OR number LIKE ?", (base, base + "-%"),
+            )}
+        if base not in taken:
+            return base
+        suffix = 2
+        while f"{base}-{suffix}" in taken:
+            suffix += 1
+        return f"{base}-{suffix}"
+
+    def _replayed_commercial_offer(
+        self, actor_user_id: int | None, operation_key: str, payload_hash: str | None,
+    ) -> dict[str, Any] | None:
+        from stock_sync_web.request_offers import find_operation_offer
+
+        with storage_operation_lock(self._storage_operation_root()):
+            with self.db.transaction() as conn:
+                offer_id = find_operation_offer(conn, actor_user_id, operation_key, payload_hash)
+            return None if offer_id is None else self.db.get_commercial_offer_bundle(offer_id)
 
     def list_commercial_offers_for_user(self, *, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
         rows = self.db.list_commercial_offers(user_id=user_id, include_all=is_admin or not self.onec_enabled)
@@ -1575,9 +1648,12 @@ class WebStockSyncService:
         is_admin: bool,
         sent_to: str,
         notes: str,
+        actor_name: str = "",
     ) -> dict[str, Any]:
         self.get_commercial_offer_for_user(offer_id=offer_id, user_id=user_id, is_admin=is_admin)
-        self.db.mark_commercial_offer_sent(offer_id, sent_to=sent_to, notes=notes, actor_id=user_id)
+        self.db.mark_commercial_offer_sent(
+            offer_id, sent_to=sent_to, notes=notes, actor_id=user_id, actor_name=actor_name,
+        )
         return self.db.get_commercial_offer_bundle(offer_id)
 
     def delete_commercial_offer_for_admin(self, *, offer_id: int) -> None:
