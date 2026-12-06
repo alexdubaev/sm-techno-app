@@ -211,8 +211,11 @@ describe('mobile primary client archive', () => {
     const selector = screen.getByRole('combobox', { name: 'Список клиентов' });
     expect(selector).toHaveTextContent(primaryLabel);
     await user.click(selector);
-    expect(screen.queryAllByRole('option', { name: /Архив/ })).toHaveLength(readOnly ? 1 : 0);
+    const listbox = await screen.findByRole('listbox');
+    await within(listbox).findByRole('option', { name: 'В работе' });
+    expect(within(listbox).queryAllByRole('option', { name: /Архив/ })).toHaveLength(readOnly ? 1 : 0);
     await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
 
     expect(screen.getByRole('searchbox', { name: 'Поиск клиента' })).toBeVisible();
     expect(screen.queryAllByRole('button', { name: 'Добавить клиента' })).toHaveLength(canAdd ? 1 : 0);
