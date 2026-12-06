@@ -518,6 +518,7 @@ class WebDatabase(Database):
         ("2026-12-04-request-notice-kinds-v1", "_add_request_notice_kinds"),
         ("2026-12-05-request-number-v1", "_add_request_numbers"),
         ("2026-12-05-request-offers-v1", "_add_request_offers"),
+        ("2026-12-06-offer-actions-v1", "_add_offer_actions"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -583,6 +584,11 @@ class WebDatabase(Database):
     @staticmethod
     def _add_request_offers(conn: sqlite3.Connection) -> None:
         from stock_sync_web.request_lines import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_offer_actions(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.offer_actions import migrate
         migrate(conn)
 
     def initialize(self) -> None:
@@ -690,6 +696,9 @@ class WebDatabase(Database):
         if version == "2026-12-05-request-offers-v1":
             from stock_sync_web.request_lines import migration_present as request_offers_present
             return request_offers_present(conn)
+        if version == "2026-12-06-offer-actions-v1":
+            from stock_sync_web.offer_actions import migration_present as offer_actions_present
+            return offer_actions_present(conn)
         if version == "2026-12-05-request-number-v1":
             from stock_sync_web.request_board import numbers_migration_present
             return numbers_migration_present(conn)
@@ -2742,6 +2751,9 @@ class WebDatabase(Database):
                 co.status,
                 co.sent_at,
                 co.sent_to,
+                co.first_sent_at,
+                co.first_sent_by_user_id,
+                co.first_sent_source,
                 co.source_filename,
                 co.source_path,
                 co.output_path,
@@ -2784,6 +2796,9 @@ class WebDatabase(Database):
                     co.status,
                     co.sent_at,
                     co.sent_to,
+                    co.first_sent_at,
+                    co.first_sent_by_user_id,
+                    co.first_sent_source,
                     co.source_filename,
                     co.source_path,
                     co.output_path,
@@ -2826,17 +2841,28 @@ class WebDatabase(Database):
     def mark_commercial_offer_sent(
         self, offer_id: int, *, sent_to: str, notes: str, actor_id: int | None = None, actor_name: str = "",
     ) -> None:
+        from stock_sync_web.offer_actions import record_first_send_in_tx
+
         now = utc_now()
-        with self.transaction() as conn:
-            existing = conn.execute("SELECT id FROM commercial_offers WHERE id = ?", (offer_id,)).fetchone()
+        with self.transaction(immediate=True) as conn:
+            existing = conn.execute(
+                "SELECT id, crm_client_id FROM commercial_offers WHERE id = ?", (offer_id,),
+            ).fetchone()
             if not existing:
                 raise ValueError("КП не найдено.")
             if actor_id is not None:
                 from stock_sync_web.request_offers import record_offer_sent_in_tx
                 record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name)
+            # Первая отправка пишется один раз; повтор меняет только sent_at/sent_to (последнюю отметку).
+            first_send = record_first_send_in_tx(conn, offer_id, actor_id)
             if self.crm_allocation_enabled and actor_id is not None:
-                from stock_sync_web.crm_pipeline import record_offer_sent
-                record_offer_sent(conn, offer_id, actor_id, now, notes)
+                if first_send:
+                    from stock_sync_web.crm_pipeline import record_offer_sent
+                    record_offer_sent(conn, offer_id, actor_id, now, notes)
+                elif existing["crm_client_id"] is not None:
+                    # Повтор не пишет активность сделки, но проверка доступа к клиенту прежняя.
+                    from stock_sync_web.crm_allocation import CrmAllocationRepository
+                    CrmAllocationRepository.require_client(conn, actor_id, existing["crm_client_id"])
             if notes.strip():
                 conn.execute(
                     """

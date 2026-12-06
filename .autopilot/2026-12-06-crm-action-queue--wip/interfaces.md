@@ -250,3 +250,11 @@ export function formatMoscowDateTime(value: string|null): string;   // чере�
 ## Что построили законченные таски
 
 (дополняется после каждого таска)
+
+### Таск 01 (готов)
+- Миграция `2026-12-06-offer-actions-v1` ровно по B0 (`offer_actions.migrate` / `migration_present`).
+- `offer_actions`: `offer_stage(row)` (читает `closure_reason|closure`, `accepted_at|acceptance`, `first_sent_at`, `sent_at`), `record_first_send_in_tx(conn, offer_id, actor_id) -> bool`, `default_offer_state(row)`, `offer_crm_client_id(db, row)`, `CLOSE_REASONS`. `OfferActions(service)`: `schedule_callback`, `complete_callback`, `close`, `reopen`, `callback_for`, плюс `states(conn, ids) -> {id: {closure, accepted_at, callback}}`, `annotate(actor, rows)` (добавляет camelCase-поля B2), `can_write(actor, offer)` (static). Новые модули 04 используют `states`/`annotate`/`can_write`, а не свои копии.
+- Маршруты B2: `POST /api/commercial-offers/{id}/callback`, `/callback/complete`, `/close`, `/reopen` (ответ `{offer}`); `mark-sent` пишет `first_sent_*` и активность сделки только при первой отправке, транзакция IMMEDIATE.
+- Все сериализации КП (список, деталь, from-draft, from-excel, mark-sent) несут `stage, firstSentAt, closure, callback, acceptedAt, canWrite`. `OfferCallback` дополнительно содержит `offerId`.
+- `operationKey` перезвона проверяется (regex, иначе 422), но не хранится — дубли исключены транзакцией IMMEDIATE и частичным индексом. Не-admin с чужим `assigneeId` → 403.
+- B3: `action_queue.ACTION_BUCKETS`, `ActionQueue(context).build(bucket, responsible_id, only_stuck, now=None)`, `GET /api/crm/action-queue` (неизвестный `bucket` → 422), в `OBSERVER_READ_ROUTES`. `counts` учитывают фильтры `responsible_id` и `only_stuck`, но не `bucket` и не предел 200 — фронт берёт счётчики из ответа без `bucket`. `stuck_count` не зависит от `only_stuck`.
