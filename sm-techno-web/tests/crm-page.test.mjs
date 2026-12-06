@@ -30,7 +30,8 @@ const mobileSheetsUrl = new URL("../components/crm/mobile/mobile-sheets.tsx", im
 const mobileListModuleUrls = [
   mobileWorkspaceUrl,
   new URL("../components/crm/mobile/mobile-crm-header.tsx", import.meta.url),
-  new URL("../components/crm/mobile/mobile-crm-tabs.tsx", import.meta.url),
+  new URL("../components/crm/mobile/mobile-crm-list-selector.tsx", import.meta.url),
+  new URL("../components/crm/mobile/mobile-crm-search.tsx", import.meta.url),
   mobileReminderSummaryUrl,
   mobileClientCardUrl,
   mobileClientActionsUrl,

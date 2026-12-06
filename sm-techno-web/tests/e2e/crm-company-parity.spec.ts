@@ -7,6 +7,7 @@ const sirniceId = '00000000000000000000000000000002';
 const localClient = 'ООО Синтетический клиент SIRNICE';
 const assignedClient = 'ООО Синтетический закреплённый клиент';
 const legacyClient = 'ООО Синтетический клиент СМ ТЕХНО';
+const legacyArchivedClient = 'ООО Синтетическая архивная карточка СМ ТЕХНО';
 const newClient = 'ООО Синтетическая новая карточка';
 const workTabId = 7;
 
@@ -29,6 +30,10 @@ async function installCrmFixture(page: Page, user: { id: number }) {
   const manager = { id: 20, name: 'Тестовый менеджер' };
   let archive: CrmPrimaryArchiveClient | null = null;
   const created = new Date().toISOString();
+  const legacyArchive = {
+    ...card(1402, legacyArchivedClient, 102),
+    archivedAt: created, archivedByUserId: user.id, archivedByFullName: 'Administrator', archiveReason: '',
+  };
 
   await page.route(/\/api\/companies$/, (route) => route.fulfill({ json: { isOwner: true, items: [
     { id: legacyId, name: 'СМ ТЕХНО', role: 'admin', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } },
@@ -71,9 +76,10 @@ async function installCrmFixture(page: Page, user: { id: number }) {
         return respond({ ownerId: user.id, orderVersion: 0, items: searchParams.has('tabId')
           ? active.filter(({ assignment }) => assignment?.tabId === Number(searchParams.get('tabId')))
           : active });
-      case '/api/crm/primary-archive':
-        return respond({ activeCount: active.length, archivedCount: isSirnice && archive ? 1 : 0,
-          items: isSirnice && archive ? [archive] : [] });
+      case '/api/crm/primary-archive': {
+        const items = isSirnice ? (archive ? [archive] : []) : [legacyArchive];
+        return respond({ activeCount: active.length, archivedCount: items.length, items });
+      }
       case '/api/crm/queue':
         expect(isSirnice).toBe(true);
         return respond({ managers: [manager], locations: ['Казань'], items: active.map(({ id, name, city }) => ({
@@ -116,22 +122,56 @@ async function installCrmFixture(page: Page, user: { id: number }) {
   });
 }
 
+function listSelector(workspace: Locator) {
+  return workspace.getByRole('combobox', { name: 'Список клиентов' });
+}
+
+async function selectList(workspace: Locator, page: Page, name: string | RegExp) {
+  await listSelector(workspace).click();
+  await page.getByRole('listbox').getByRole('option', { name }).click();
+}
+
 async function layoutEdges(workspace: Locator, clientName: string) {
-  const regions = [
-    workspace.getByRole('heading', { name: 'CRM', exact: true }).locator('xpath=ancestor::header'),
-    workspace.getByRole('button', { name: 'Добавить клиента', exact: true }),
-    workspace.getByRole('button', { name: /Фильтры и сортировка/ }),
-    workspace.getByRole('navigation', { name: 'Вкладки CRM' }),
-    workspace.getByRole('group', { name: 'Режим основной CRM' }),
-    workspace.getByRole('searchbox', { name: 'Поиск клиента' }),
-    workspace.getByRole('article').filter({ hasText: clientName }),
+  const toolbar = workspace.getByRole('heading', { name: 'CRM', exact: true }).locator('xpath=ancestor::header');
+  const firstRow = [
+    toolbar.getByRole('link', { name: 'Требуют внимания' }),
+    listSelector(toolbar),
+    toolbar.getByRole('button', { name: /Фильтры и сортировка/ }),
+    toolbar.getByRole('button', { name: 'Добавить клиента', exact: true }),
+    toolbar.getByLabel('Ещё действия CRM'),
   ];
-  return Promise.all(regions.map(async (region) => {
+  const search = toolbar.getByRole('searchbox', { name: 'Поиск клиента' });
+  const card = workspace.getByRole('article').filter({ hasText: clientName });
+  const [panel, ...boxes] = await Promise.all([toolbar, ...firstRow, search, card].map(async (region) => {
     await expect(region).toBeVisible();
     const bounds = await region.boundingBox();
     if (!bounds) throw new Error('Видимый элемент CRM не имеет границ');
-    return { left: bounds.x, width: bounds.width };
+    return bounds;
   }));
+  const searchBox = boxes.at(-2)!;
+  const cardBox = boxes.at(-1)!;
+  for (const box of boxes.slice(0, firstRow.length)) {
+    expect(Math.abs(box.y - boxes[0].y)).toBeLessThan(2);
+    expect(box.x).toBeGreaterThanOrEqual(panel.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
+  }
+  expect(searchBox.y).toBeGreaterThanOrEqual(boxes[0].y + boxes[0].height);
+  expect(panel.height).toBeLessThanOrEqual(112);
+  expect(cardBox.y).toBeGreaterThanOrEqual(panel.y + panel.height);
+  expect(Math.abs(searchBox.x - boxes[0].x)).toBeLessThan(2);
+  const lastButton = boxes[firstRow.length - 1];
+  expect(Math.abs(searchBox.x + searchBox.width - lastButton.x - lastButton.width)).toBeLessThan(2);
+  return [panel, ...boxes].map(({ x, width }) => ({ x, width }));
+}
+
+async function checkSearch(workspace: Locator, clientName: string) {
+  const search = workspace.getByRole('searchbox', { name: 'Поиск клиента' });
+  await search.fill('несуществующий клиент');
+  await expect(workspace.getByText('Клиенты не найдены', { exact: true })).toBeVisible();
+  await search.fill(clientName);
+  await expect(workspace.getByRole('heading', { name: clientName, exact: true })).toBeVisible();
+  await workspace.getByRole('button', { name: 'Очистить поиск', exact: true }).click();
+  await expect(search).toHaveValue('');
 }
 
 test('company admins share the mobile CRM and SIRNICE can add, archive and restore a client', async ({ request, page }, testInfo) => {
@@ -174,11 +214,16 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   expect(clientDataRequests).toBe(0);
   await sections.getByRole('link', { name: 'Клиенты', exact: true }).click();
   const workspace = page.locator('[data-mobile-crm-workspace]');
-  const tabs = workspace.getByRole('navigation', { name: 'Вкладки CRM' });
-  await expect(tabs.getByRole('button', { name: 'Клиенты 1С', exact: true })).toBeVisible();
-  await expect(tabs.getByRole('button', { name: 'В работе', exact: true })).toBeVisible();
+  const selector = listSelector(workspace);
+  await expect(selector).toHaveText('Клиенты 1С · Активные');
+  await expect(workspace.getByRole('link', { name: 'Требуют внимания' })).toHaveAttribute('href', `/crm?companyId=${legacyId}`);
+  await checkSearch(workspace, legacyClient);
+  await selectList(workspace, page, 'В работе');
+  await selectList(workspace, page, 'Архив');
+  await expect(workspace.getByRole('article', { name: legacyArchivedClient })).toBeVisible();
+  await selectList(workspace, page, /Клиенты 1С.*Активные 1/);
   const legacyEdges = await layoutEdges(workspace, legacyClient);
-  await page.screenshot({ path: testInfo.outputPath('sm-techno-crm.png') });
+  await page.screenshot({ path: testInfo.outputPath('sm-techno-crm.png'), style: 'nextjs-portal { display: none; }' });
   const addButton = workspace.getByRole('button', { name: 'Добавить клиента', exact: true });
   const legacyAddColor = await addButton.evaluate((button) => getComputedStyle(button).backgroundColor);
   await addButton.click();
@@ -189,14 +234,12 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await page.goto(`/crm?companyId=${sirniceId}`);
   await expect(attention.getByText('Нет событий, требующих внимания.')).toBeVisible();
   await sections.getByRole('link', { name: 'Клиенты', exact: true }).click();
-  const primary = tabs.getByRole('button', { name: 'Общая база', exact: true });
-  const work = tabs.getByRole('button', { name: 'В работе', exact: true });
-  await expect(primary).toBeVisible();
-  await expect(work).toBeVisible();
+  await expect(selector).toHaveText('Общая база · Активные');
+  await checkSearch(workspace, localClient);
   expect(await layoutEdges(workspace, localClient)).toEqual(legacyEdges);
   expect(await addButton.evaluate((button) => getComputedStyle(button).backgroundColor)).toBe(legacyAddColor);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await page.screenshot({ path: testInfo.outputPath('sirnice-crm.png') });
+  await page.screenshot({ path: testInfo.outputPath('sirnice-crm.png'), style: 'nextjs-portal { display: none; }' });
 
   const menu = workspace.getByLabel('Ещё действия CRM');
   await menu.click();
@@ -208,9 +251,9 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await form.getByLabel('Наименование компании *').fill(newClient);
   await form.getByLabel('Город', { exact: true }).fill('Казань');
   await form.getByRole('button', { name: 'Добавить клиента', exact: true }).click();
-  await expect(work).toHaveAttribute('aria-current', 'page');
+  await expect(selector).toHaveText('В работе');
   await expect(workspace.getByRole('heading', { name: newClient, exact: true })).toBeVisible();
-  await primary.click();
+  await selectList(workspace, page, 'Общая база');
 
   const filter = workspace.getByRole('button', { name: /Фильтры и сортировка/ });
   await filter.click();
@@ -231,14 +274,16 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
     .getByRole('button', { name: 'Подтвердить архивирование' }).click();
   await expect(details).toBeHidden();
 
-  await workspace.getByRole('button', { name: 'Архив 1', exact: true }).click();
+  await selectList(workspace, page, 'Архив 1');
   await workspace.getByRole('article', { name: localClient })
     .getByRole('button', { name: 'Открыть архивную карточку' }).click();
   await details.getByRole('button', { name: 'Восстановить', exact: true }).click();
   await page.getByRole('alertdialog', { name: 'Подтверждение восстановления' })
     .getByRole('button', { name: 'Подтвердить восстановление' }).click();
   await expect(details).toBeHidden();
-  await expect(workspace.getByRole('button', { name: 'Архив 0', exact: true })).toBeVisible();
-  await workspace.getByRole('button', { name: 'Активные 3', exact: true }).click();
+  await selector.click();
+  const list = page.getByRole('listbox');
+  await expect(list.getByRole('option', { name: 'Архив 0', exact: true })).toBeVisible();
+  await list.getByRole('option', { name: /Общая база.*Активные 3/ }).click();
   await expect(workspace.getByRole('heading', { name: localClient, exact: true })).toBeVisible();
 });

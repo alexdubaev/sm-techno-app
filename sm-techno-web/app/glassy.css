@@ -62,14 +62,6 @@ html[data-ui-theme='glassy'] .app-shell [data-mobile-crm-workspace] {
   padding-inline: 0;
 }
 
-html[data-ui-theme='glassy'] :is(.app-crm-list-header, .app-crm-list-tabs) {
-  margin-inline: 0;
-}
-
-html[data-ui-theme='glassy'] .app-crm-list-tabs {
-  padding-inline: 2px;
-}
-
 html[data-ui-theme='glassy'] .app-crm-sheet-header {
   background: var(--glass-control);
   border-color: var(--glass-edge);

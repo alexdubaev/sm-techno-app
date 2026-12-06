@@ -12,7 +12,7 @@ export function MobileCrmSearch({ search, onSearchChange, disabled }: {
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <div className="relative mt-3">
+    <div className="relative">
       <label htmlFor={searchId} className="sr-only">Поиск клиента</label>
       <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-[#64748B]" />
       <input
@@ -23,7 +23,7 @@ export function MobileCrmSearch({ search, onSearchChange, disabled }: {
         onChange={(event) => onSearchChange(event.target.value)}
         disabled={disabled}
         placeholder="Поиск клиента"
-        className="h-12 w-full rounded-[14px] border border-[var(--border-color)] bg-white pl-10 pr-12 text-[16px] outline-none placeholder:text-[#64748B] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.14)] disabled:opacity-60"
+        className="app-crm-control h-11 w-full rounded-xl border border-[var(--border-color)] bg-white pl-10 pr-12 text-[16px] [&::-webkit-search-cancel-button]:hidden outline-none placeholder:text-[#64748B] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.14)] disabled:opacity-60"
       />
       {search ? (
         <button
