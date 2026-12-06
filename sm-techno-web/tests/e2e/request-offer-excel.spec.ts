@@ -9,7 +9,7 @@ const companies = [
   { name: 'SIRNICE', client: 'Тест-клиент SIRNICE E2E', supplier: 'supplier-sirnice', password: 'supplier-sirnice-e2e-password' },
 ];
 
-function workbook(finalPrice: boolean) {
+function workbook(mode: 'answer' | 'unclear' | 'original') {
   const program = [
     'import io, sys',
     'from openpyxl import Workbook',
@@ -17,16 +17,21 @@ function workbook(finalPrice: boolean) {
     'book.active.title = "Титульный лист"',
     'book.active.append(["Внутренний документ"])',
     'sheet = book.create_sheet("Позиции")',
-    'sheet.append(["Срок поставки", "Закупочная цена", sys.argv[1], "Артикул", "Запрошенное количество", "Доступное количество", "№"])',
-    'sheet.append(["5 рабочих дней", 953741, 119.5, "00121", 10, 4, 2])',
-    'sheet.append(["в наличии", 953741, 120, 121, 10, 10, 1])',
-    'sheet["D3"].number_format = "00000"',
+    'if sys.argv[1] == "original":',
+    '    sheet.append(["Наименование", "Артикул", "Количество", "№"])',
+    '    sheet.append(["Позиция первая", "00121", 10, 1])',
+    '    sheet.append(["Позиция вторая", "00121", 10, 2])',
+    'else:',
+    '    sheet.append(["Срок поставки", "Закупочная цена", sys.argv[1], "Артикул", "Запрошенное количество", "Доступное количество", "№", "Наименование"])',
+    '    sheet.append(["5 рабочих дней", 953741, 119.5, "00121", 10, 4, 2, "Втулка 953741"])',
+    '    sheet.append(["в наличии", 953741, 120, 121, 10, 10, 1, "Втулка 953741"])',
+    '    sheet["D3"].number_format = "00000"',
     'output = io.BytesIO()',
     'book.save(output)',
     'sys.stdout.buffer.write(output.getvalue())',
   ].join('\n');
   const result = spawnSync(process.env.SM_TECHNO_TEST_PYTHON || 'python', [
-    '-X', 'utf8', '-c', program, finalPrice ? 'Цена клиенту за единицу, руб. с НДС' : 'Цена',
+    '-X', 'utf8', '-c', program, { answer: 'Цена клиенту за единицу, руб. с НДС', unclear: 'Цена', original: 'original' }[mode],
   ]);
   if (result.status !== 0) throw new Error(result.stderr?.toString() || String(result.error));
   return result.stdout;
@@ -60,22 +65,34 @@ for (const company of companies) {
     const { request: { id, request_number } } = await created.json();
     const crm = '/api/requests/' + id;
     const supply = '/api/supply/' + id;
-    const added = await request.post(crm + '/lines', { headers, data: {
-      operation_key: 'add-lines-' + id,
-      lines: ['Позиция первая', 'Позиция вторая'].map((name) => ({ source: 'manual', article: '00121', name, qty: 10 })),
-    } });
-    expect(added.ok(), await added.text()).toBe(true);
+    const throughChat = company.name === 'SIRNICE';
+    const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    async function addLines() {
+      const added = await request.post(crm + '/lines', { headers, data: {
+        operation_key: 'add-lines-' + id,
+        lines: ['Позиция первая', 'Позиция вторая'].map((name) => ({ source: 'manual', article: '00121', name, qty: 10 })),
+      } });
+      expect(added.ok(), await added.text()).toBe(true);
+    }
+    if (!throughChat) await addLines();
     expect((await request.post(crm + '/handoff', { headers, multipart: {
       operation_key: 'handoff-excel',
       files: { name: 'Запрос менеджера.txt', mimeType: 'text/plain', buffer: Buffer.from('manager') },
     } })).ok()).toBe(true);
+    if (throughChat) {
+      const sent = await request.post(crm + '/messages', { headers, multipart: {
+        operation_key: 'send-original-in-chat',
+        files: { name: 'Позиции запроса.xlsx', mimeType: xlsx, buffer: workbook('original') },
+      } });
+      expect(sent.ok(), await sent.text()).toBe(true);
+    }
     expect((await request.post(supply + '/claim', { headers: buyerHeaders })).ok()).toBe(true);
 
     async function answer(confirmed: boolean, expected: number) {
       const result = await request.post(supply + '/answer', { headers: buyerHeaders, multipart: {
         operation_key: confirmed ? 'confirmed' : 'unconfirmed',
         expected_answer_id: String(expected), body: 'Закупка ' + purchase,
-        files: { name: privateFile, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook(confirmed) },
+        files: { name: privateFile, mimeType: xlsx, buffer: workbook(confirmed ? 'answer' : 'unclear') },
       } });
       expect(result.ok(), await result.text()).toBe(true);
       return (await result.json()).message_id as number;
@@ -152,6 +169,7 @@ for (const company of companies) {
 
     const own = managerThread.messages[0].files[0].id;
     expect(await (await request.get(crm + '/files/' + own, { headers })).text()).toBe('manager');
+    if (throughChat) await addLines();
     await page.goto(detail);
     await expect(page.getByRole('region', { name: 'КП заявки' })).toContainText('Черновик');
     await page.getByRole('link', { name: 'Создать КП', exact: true }).click();

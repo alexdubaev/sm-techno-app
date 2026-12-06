@@ -115,10 +115,13 @@ def offer_excel_sources(conn, request_id):
            FROM request_lines WHERE request_id = ? ORDER BY position, id""",
         (request_id,),
     ).fetchall()
-    handoff = conn.execute(
-        "SELECT id FROM request_messages WHERE request_id = ? AND kind = 'handoff' ORDER BY id LIMIT 1", (request_id,),
-    ).fetchone()
-    originals = answer_workbooks(conn, handoff["id"] if handoff else None)
+    originals = [row["id"] for row in conn.execute(
+        f"""SELECT a.id FROM request_attachments a JOIN request_messages m ON m.id = a.message_id
+            WHERE m.request_id = ? AND m.id < ? AND lower(a.filename) GLOB '*.xlsx'
+                AND {MANAGER_MESSAGE}
+            ORDER BY a.id LIMIT 2""",
+        (request_id, answer_id),
+    )]
     if (len(originals) == 1 and len(rows) == 1 and rows[0]["source"] == "manual"
             and rows[0]["supply_answer_message_id"] is not None and not rows[0]["article"]):
         # A purchase quote at request level can create a placeholder without a product identity.

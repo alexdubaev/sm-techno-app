@@ -209,16 +209,20 @@ def test_offer_source_and_attachment_protection(auth_api, monkeypatch, legacy):
 
 
 @COMPANIES
-def test_offer_uses_original_handoff_if_request_has_only_purchase_placeholder(auth_api, monkeypatch, legacy):
+@pytest.mark.parametrize("attachment_at", ["handoff", "messages"])
+def test_offer_uses_original_if_request_has_only_purchase_placeholder(auth_api, monkeypatch, legacy, attachment_at):
     monkeypatch.delenv("DOCUMENT_ASSISTANT_PROVIDER", raising=False)
     ctx = _setup(auth_api, monkeypatch, legacy)
     request_id = _create_request(ctx, client_id=ctx.client_id)["id"]
     crm = f"/api/requests/{request_id}"
     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    sent = ctx.api.post(f"{crm}/handoff", headers=ctx.creator, data={"operation_key": "handoff-xlsx"},
+    if attachment_at == "messages":
+        _hand_off(ctx, request_id)
+    sent = ctx.api.post(f"{crm}/{attachment_at}", headers=ctx.creator, data={"operation_key": "original-xlsx"},
                         files=[("files", ("customer.xlsx", original_workbook(), mime))])
     assert sent.status_code == 200, sent.text
-    assert ctx.api.post(f"/api/supply/{request_id}/claim", headers=ctx.supplier).status_code == 200
+    if attachment_at == "handoff":
+        assert ctx.api.post(f"/api/supply/{request_id}/claim", headers=ctx.supplier).status_code == 200
     answer = _answer(ctx, request_id, "offer-excel", body=BODY, files=[("files", ("answer.xlsx", workbook(), mime))],
                      quotes=[{"line_id": None, "purchase_price_vat": PURCHASE, "note": BODY}])
     assert answer.status_code == 200, answer.text
