@@ -9,6 +9,14 @@ async function login(page: Page, path: string, username: string, password: strin
   await page.getByRole("button", { name: "Войти", exact: true }).press("Enter");
 }
 
+async function crmArchiveAction(page: Page) {
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    await page.getByRole("combobox", { name: "Список клиентов", exact: true }).click();
+    return page.getByRole("listbox").getByRole("option", { name: /^Архив/ });
+  }
+  return page.getByRole("button", { name: /^Архив/ }).filter({ visible: true }).first();
+}
+
 test("an assigned observer can browse across companies without editing controls", async ({ page }, testInfo) => {
   const username = `observer-${testInfo.project.name}`;
   await login(page, "/settings/users", "admin", "admin-e2e-password");
@@ -64,7 +72,7 @@ test("an assigned observer can browse across companies without editing controls"
     await expect(page.getByRole("link", { name: "Создать заявку", exact: true })).toHaveCount(0);
     await sections.getByRole("link", { name: "Клиенты", exact: true }).click();
   }
-  await expect(page.getByRole("button", { name: /^Архив/ }).filter({ visible: true }).first()).toBeVisible();
+  await expect(await crmArchiveAction(page)).toBeVisible();
 
   await page.goto("/settings");
   const company = page.getByRole("combobox", { name: "Компания", exact: true });
@@ -88,7 +96,7 @@ test("an assigned observer can browse across companies without editing controls"
   await expect(page.getByText("Назначений пока не было.").filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByRole("combobox", { name: /^Ответственный за/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^(Назначить|Передать|Открепить)$/ })).toHaveCount(0);
-  await page.getByRole("button", { name: /^Архив/ }).filter({ visible: true }).first().press("Enter");
+  await (await crmArchiveAction(page)).click();
   await expect(page.getByText("Архив пуст").filter({ visible: true }).first()).toBeVisible();
   expect(writeRequests).toEqual([]);
 });
