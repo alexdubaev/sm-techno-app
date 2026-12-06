@@ -64,6 +64,8 @@ from stock_sync_web.request_deals import create_request_deals_router
 from stock_sync_web.request_offers import RequestOfferLink, create_request_offers_router
 from stock_sync_web.offer_actions import OfferActions, default_offer_state
 from stock_sync_web.action_queue import ACTION_BUCKETS, ActionQueue
+from stock_sync_web.offer_acceptance import OfferAcceptance
+from stock_sync_web.offer_funnel import OfferFunnel
 from stock_sync_web.crm_repository import CrmRepository
 from stock_sync_web.manager_api import create_manager_router
 from stock_sync_web.bank_api import BankUploadLimitMiddleware, create_bank_router
@@ -2723,6 +2725,49 @@ def reopen_commercial_offer(
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> dict[str, Any]:
     return _offer_response(_offer_actions().reopen(current_user, offer_id), current_user)
+
+
+@app.get("/api/commercial-offers/{offer_id}/acceptance")
+def get_commercial_offer_acceptance(
+    offer_id: int,
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).get(context.actor, offer_id)
+
+
+@app.post("/api/commercial-offers/{offer_id}/acceptance")
+def accept_commercial_offer(
+    offer_id: int,
+    payload: dict[str, Any],
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).accept(
+        context.actor, offer_id, payload.get("lines"), payload.get("note") or "", payload.get("operationKey"),
+    )
+
+
+@app.post("/api/commercial-offers/{offer_id}/acceptance/revoke")
+def revoke_commercial_offer_acceptance(
+    offer_id: int,
+    payload: dict[str, Any],
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferAcceptance(context).revoke(context.actor, offer_id, payload.get("acceptanceId"))
+
+
+@app.get("/api/crm/offer-funnel")
+def get_crm_offer_funnel(
+    start: str | None = Query(None),
+    end: str | None = Query(None),
+    responsible_id: int | None = Query(None, ge=1),
+    metric: str | None = Query(None),
+    items: bool = Query(False),
+    reason: str | None = Query(None),
+    context: CompanyContext = Depends(_get_company_context),
+) -> dict[str, Any]:
+    return OfferFunnel(context).build(
+        start=start, end=end, responsible_id=responsible_id, metric=metric, items=items, reason=reason,
+    )
 
 
 @app.get("/api/crm/action-queue")
