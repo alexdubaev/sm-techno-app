@@ -5,11 +5,12 @@ COPY mail.inc.php config/config.inc.php
 COPY encrypted.php program/lib/Roundcube/session/encrypted.php
 COPY crm_mail/ plugins/crm_mail/
 COPY start.sh /usr/local/bin/start-crm-mail
+# Elastic loads this compiled stylesheet inside its editor and embedded messages.
 RUN grep -Fq "define('RCMAIL_VERSION', '1.7.7');" program/include/iniset.php \
     && test -x bin/initdb.sh && test -f vendor/autoload.php \
-    && test -s program/resources/tinymce/content.css \
-    && printf '\n' >> program/resources/tinymce/content.css \
-    && cat plugins/crm_mail/touch-scroll.css >> program/resources/tinymce/content.css \
+    && test -s skins/elastic/styles/embed.min.css \
+    && printf '\n' >> skins/elastic/styles/embed.min.css \
+    && cat plugins/crm_mail/touch-scroll.css >> skins/elastic/styles/embed.min.css \
     && sed -i 's/\r$//' /usr/local/bin/start-crm-mail && chmod 0755 /usr/local/bin/start-crm-mail \
     && install -d /var/empty && a2enmod headers rewrite \
     && printf 'upload_max_filesize=12M\npost_max_size=13M\ndisplay_errors=Off\nzend.exception_ignore_args=On\n' > /usr/local/etc/php/conf.d/mail.ini
