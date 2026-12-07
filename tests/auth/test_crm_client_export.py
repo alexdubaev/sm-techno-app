@@ -55,7 +55,8 @@ def test_company_export_uses_current_assignment_and_keeps_personal_notes_separat
         assert clients[1][clients[0].index("Личная заметка")] is None
         assert clients[1][clients[0].index("Общие сведения о клиенте")] == "Общие сведения"
         contact_rows = list(workbook["Контакты"].values)
-        assert [row[1:3] for row in contact_rows[1:]] == [("Контакт", "00123"), ("Имя без номера", None)]
+        assert clients[1][clients[0].index("Контакт в карточке")] == "Имя без номера"
+        assert [row[1:3] for row in contact_rows[1:]] == [("Контакт", "00123")]
         assert list(workbook["Звонки"].values)[1][2:4] == (None, "Видимый звонок")
     finally:
         workbook.close()

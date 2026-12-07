@@ -51,20 +51,26 @@ def build_crm_export_xlsx(
     """Write one row per client, with linked contact and call detail sheets."""
     workbook = Workbook()
     clients = workbook.active
-    _prepare_sheet(clients, "Клиенты", _CLIENT_COLUMNS)
+    report_rows = list(client_rows)
+    show_original_contact = any(row.get("original_contact_name") for row in report_rows)
+    columns = _CLIENT_COLUMNS + ((("Контакт в карточке", 27),) if show_original_contact else ())
+    _prepare_sheet(clients, "Клиенты", columns)
     contacts = workbook.create_sheet()
     _prepare_sheet(contacts, "Контакты", _CONTACT_COLUMNS)
     client_details = {}
-    for row_number, row in enumerate(client_rows, start=2):
+    for row_number, row in enumerate(report_rows, start=2):
         name = row.get("document_name") or row.get("full_name") or row.get("name")
         inn = row.get("inn")
-        _write_row(clients, row_number, (
+        values = (
             name, row.get("city"), row.get("phone"), row.get("email"), row.get("contact_name"),
             inn, row.get("kpp"), row.get("region"), row.get("website"), row.get("telegram"),
             row.get("max_link"), row.get("tab_name"), row.get("personal_note"),
             row.get("shared_note"), _date(row.get("reminder_at")),
             _COLOR_LABELS.get(row.get("color_key")), row.get("phone_marks"),
-        ))
+        )
+        if show_original_contact:
+            values += (row.get("original_contact_name"),)
+        _write_row(clients, row_number, values)
         client_details[row.get("id")] = (name, inn, row_number)
 
     contact_number = 2

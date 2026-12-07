@@ -562,8 +562,8 @@ class CrmRepository:
                 if contacts and not (card_contact["phone"] or card_contact["email"]):
                     fallback = card_contact if card_contact["name"] else contacts[0]
                     displayed_contact = next((item for item in contacts if item["phone"] or item["email"]), fallback)
-                    if card_contact["name"] and card_contact["name"] != displayed_contact["name"]:
-                        contacts.append(card_contact)
+                if displayed_contact is not card_contact:
+                    card["original_contact_name"] = card_contact["name"] or "—"
                 card["contact_name"] = displayed_contact.get("name")
                 card["phone"] = displayed_contact.get("phone")
                 card["email"] = displayed_contact.get("email")
