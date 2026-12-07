@@ -37,8 +37,10 @@ test('populated overview shows sales and plan', async ({page}, testInfo) => {
   await page.goto('/');
   await page.getByLabel('Логин').fill('admin'); await page.getByLabel('Пароль').fill('admin-e2e-password');
   await page.getByRole('button',{name:'Войти',exact:true}).click();
-  await expect(page.getByText('Тестовый менеджер')).toBeVisible();
-  await expect(page.getByText(/150%/)).toBeVisible();
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', {name:'Открыть кабинет: Тестовый менеджер', exact:true})).toBeVisible();
+  await expect(page.getByText(/150%/).filter({visible:true})).toBeVisible();
   const preview = page.getByRole('button', {name:'Открыть подробный график продаж'});
   await preview.locator('.recharts-bar-rectangle').first().hover();
   await expect(preview.getByText(/^Продажи\s*:/)).not.toBeVisible();

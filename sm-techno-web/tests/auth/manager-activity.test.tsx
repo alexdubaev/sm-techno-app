@@ -35,6 +35,15 @@ it('shows flat team metrics and the labeled funnel immediately when expanded', a
   expect(screen.getAllByRole('button', { name: /Звонки/ }).length).toBeGreaterThan(0);
 });
 
+it('keeps the legacy summary visible when the sales request fails', () => {
+  render(<ManagerActivityPanel companyId="00000000000000000000000000000001" salesFailed />);
+
+  const summary = screen.getByText('Работа менеджеров').closest('details');
+  expect(summary).not.toHaveAttribute('open');
+  expect(screen.getByText('Не удалось загрузить продажи за выбранный период')).toBeVisible();
+  expect(api.request).not.toHaveBeenCalled();
+});
+
 it('keeps the common manager activity section collapsed and explains unavailable CRM data without zeroes', async () => {
   render(<ManagerActivityPanel companyId="00000000000000000000000000000001" sales={{
     period: { kind: 'month', anchorDate: '2026-12-01', start: '2026-12-01', end: '2026-12-08' },

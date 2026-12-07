@@ -16,7 +16,7 @@ const categories = {
 type Filter = keyof typeof categories;
 const labels = { ...callOutcomes, ...dealStages, active: 'Запланировано', completed: 'Выполнено', overdue: 'Просрочено' };
 
-export function ManagerActivityPanel({ companyId, sales }: { companyId: string; sales?: SalesOverview }) {
+export function ManagerActivityPanel({ companyId, sales, salesFailed }: { companyId: string; sales?: SalesOverview; salesFailed?: boolean }) {
   const salesOnly = companyId === LEGACY_COMPANY_ID;
   const id = useId();
   const [period, setPeriod] = useState('');
@@ -42,6 +42,18 @@ export function ManagerActivityPanel({ companyId, sales }: { companyId: string; 
   const report = current?.report;
   const selectedManager = report?.managers.find((item) => item.id === manager);
   const recap = selectedManager?.metrics ?? report?.totals;
+  let summary = 'Загружаем краткую сводку…';
+  if (salesOnly) {
+    summary = 'Продажи за выбранный период загружаются';
+    if (salesFailed) summary = 'Не удалось загрузить продажи за выбранный период';
+    else if (sales) summary = `Продажи за период · ${sales.period.start} — ${sales.period.end} · Сотрудники: ${sales.managers.length}`;
+  } else if (report) {
+    const dates = report.start === report.end
+      ? new Date(report.start).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : `${report.start} — ${report.end}`;
+    summary = `${dates} · Звонки: ${report.totals.attempts} · Сотрудники: ${report.managers.length}`;
+  } else if (current?.error) {
+    summary = current.status === 404 ? 'Нет источника данных по CRM-активности' : 'Не удалось загрузить сводку';
+  }
   const open = (target: number | 'team', category: Filter) => {
     setExpanded(expanded === target && filter === category ? null : target);
     setFilter(category);
@@ -60,9 +72,7 @@ export function ManagerActivityPanel({ companyId, sales }: { companyId: string; 
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <strong id={id} className="block text-lg">Работа менеджеров</strong>
-          <span className="block text-sm text-[var(--text-secondary)]">
-            {salesOnly ? sales ? `Продажи за период · ${sales.period.start} — ${sales.period.end} · ${sales.managers.length} менеджеров` : 'Продажи за выбранный период загружаются' : report ? <>{report.start === report.end ? new Date(report.start).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : `${report.start} — ${report.end}`} · {report.totals.attempts} звонков · Сотрудники: {report.managers.length}</> : current?.error ? current.status === 404 ? 'Нет источника данных по CRM-активности' : 'Не удалось загрузить сводку' : 'Загружаем краткую сводку…'}
-          </span>
+          <span className="block text-sm text-[var(--text-secondary)]">{summary}</span>
         </span>
         <ChevronDown className="size-5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>

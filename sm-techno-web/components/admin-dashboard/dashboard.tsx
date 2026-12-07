@@ -89,6 +89,7 @@ export function Dashboard() {
   const currentSalesValue = sales.key === salesKey && sales.savedAt !== null ? sales.data : cachedSales ?? null;
   const currentUsageValue = usage.key === usageKey && usage.savedAt !== null ? usage.data : cachedUsage ?? null;
   const currentSales = currentSalesValue?.period.kind === period && currentSalesValue.period.anchorDate === date ? currentSalesValue : null;
+  const salesFailed = sales.key === salesKey && sales.error;
   const currentUsage = currentUsageValue?.period.kind === period && currentUsageValue.period.anchorDate === date ? currentUsageValue : null;
   const currentBalance = balance.key === balanceKey && balance.savedAt !== null ? balance.data : cachedBalance ?? null;
   const salesChartTitle = glassy && period === 'year' ? 'Продажи по месяцам' : 'Продажи по дням';
@@ -98,7 +99,7 @@ export function Dashboard() {
       <h1>Обзор</h1>
       <p>Ключевые показатели продаж и выполнение планов</p>
     </header>
-    {companyId && company && <ManagerActivityPanel key={scope} companyId={companyId} sales={currentSales ?? undefined} />}
+    {companyId && company && <ManagerActivityPanel key={scope} companyId={companyId} sales={currentSales ?? undefined} salesFailed={salesFailed} />}
     <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}><div className={styles.toolbar}>
       <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label={bankButtonLabel}>{isObserver ? <Banknote size={18}/> : <Upload size={18}/>}<span className={styles.uploadLabel}>{bankButtonLabel}</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", managerLinkCompanyId)} aria-label={`${managerLinkLabel} →`}><BarChart3 size={18}/><span className={styles.desktopOnly}>{managerLinkLabel}</span></Link></div>
       <section className={styles.controls} aria-label="Период"><div className={styles.tabs}>{periods.map(([key,label]) => <button key={key} aria-pressed={period===key} onClick={() => selectDateAndPeriod(key,date)}>{label}</button>)}</div><div className={styles.dates}><DialogTrigger data-app-action="secondary" aria-label="Выбрать дату"><CalendarDays size={18}/></DialogTrigger><button data-app-action="secondary" className={styles.todayButton} onClick={() => selectDateAndPeriod(period,today())}>Сегодня</button></div><p className={styles.periodInfo}>{currentSales ? `${formatDate(currentSales.period.start)} — ${formatDate(currentSales.period.end)}` : formatDate(date)} · Сегодня: {formatDate(today())}</p></section>
@@ -108,7 +109,7 @@ export function Dashboard() {
     <Dialog>
       <section className={`${styles.panel} app-surface`}>
         <h2>Продажи компании</h2>
-        {sales.key === salesKey && sales.error ? <ErrorState retry={() => retrySales(value => value + 1)} /> : !currentSales ? <p>Загрузка…</p> : (
+        {salesFailed ? <ErrorState retry={() => retrySales(value => value + 1)} /> : !currentSales ? <p>Загрузка…</p> : (
           <>
             <div className={styles.summary}>
               <strong>{money(currentSales.totals.salesTotal)}</strong>
