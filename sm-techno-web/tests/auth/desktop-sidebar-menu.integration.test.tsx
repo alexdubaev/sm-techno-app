@@ -91,10 +91,10 @@ describe('desktop sidebar menu', () => {
 
   it.each(['/crm', '/requests', '/supply'])('shows CRM as an active direct link on %s', async (pathname) => {
     const { sidebar } = await renderShell(pathname);
-    const crm = within(sidebar).getByRole('link', { name: 'CRM', exact: true });
+    const crm = within(sidebar).getByRole('link', { name: /^CRM$/ });
     expect(crm).toHaveAttribute('href', '/crm?view=clients');
     expect(crm).toHaveAttribute('aria-current', 'page');
-    expect(within(sidebar).queryByRole('button', { name: 'CRM' })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole('button', { name: /^CRM$/ })).not.toBeInTheDocument();
   });
 
   it('renders a group with one visible item as a direct link', async () => {
@@ -115,7 +115,7 @@ describe('desktop sidebar menu', () => {
     const documents = groupButton(sidebar, 'Документы');
     expect(documents.className).toContain('bg-[var(--brand-dark)]');
     expect(documents).toHaveAttribute('aria-expanded', 'true');
-    const crm = within(sidebar).getByRole('link', { name: 'CRM', exact: true });
+    const crm = within(sidebar).getByRole('link', { name: /^CRM$/ });
     expect(crm).not.toHaveAttribute('aria-current', 'page');
     expect(within(sidebar).getByRole('link', { name: 'Журнал документов' })).toHaveAttribute('aria-current', 'page');
   });
