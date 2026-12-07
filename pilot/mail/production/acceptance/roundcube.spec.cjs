@@ -74,7 +74,7 @@ async function send(frame) {
   await expect(frame.getByText('Сообщение отправлено.', {exact: true})).toBeVisible();
 }
 
-test('the embedded inbox limits touch gestures to scrolling', async ({browser, request}) => {
+test('the embedded inbox and HTML editor limit touch gestures to scrolling', async ({browser, request}) => {
   const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
   const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));
   const admin = await login(request, adminName, adminPass);
@@ -82,7 +82,14 @@ test('the embedded inbox limits touch gestures to scrolling', async ({browser, r
   const page = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
   try {
     await open(page, request, headers);
-    await expect(inbox(page).locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
+    const mail = inbox(page);
+    await expect(mail.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
+    await mail.locator('a.compose:visible').first().click();
+    await mail.locator('#editor-selector').evaluate((select) => {
+      select.value = 'html';
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    await expect(mail.frameLocator('#composebody_ifr').locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
   } finally {
     await page.close();
   }
