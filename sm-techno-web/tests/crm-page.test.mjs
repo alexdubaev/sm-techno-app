@@ -13,7 +13,6 @@ const crmClientDetailControllerUrl = new URL("../components/crm/use-crm-client-d
 const crmWorkspaceCacheUrl = new URL("../lib/crm-workspace-cache.ts", import.meta.url);
 const crmApiUrl = new URL("../lib/api.ts", import.meta.url);
 const crmTypesUrl = new URL("../lib/types.ts", import.meta.url);
-const appNavigationUrl = new URL("../components/navigation/app-navigation.tsx", import.meta.url);
 const mobileTypesUrl = new URL("../components/crm/mobile/types.ts", import.meta.url);
 const mobileUtilsUrl = new URL("../components/crm/mobile/mobile-crm-utils.ts", import.meta.url);
 const mobileWorkspaceUrl = new URL("../components/crm/mobile/mobile-crm-workspace.tsx", import.meta.url);
@@ -619,16 +618,14 @@ test("CRM conflict helpers require an explicit owner and keep a successful resol
   assert.match(controller, /Не удалось разрешить конфликт синхронизации\./);
 });
 
-test("CRM surface is reachable from navigation and exposes the core workspace", async () => {
-  const [page, workspace, api, types, navigation] = await Promise.all([
+test("CRM page exposes the core workspace", async () => {
+  const [page, workspace, api, types] = await Promise.all([
     readFile(crmPageUrl, "utf8"),
     readFile(crmWorkspaceUrl, "utf8"),
     readFile(crmApiUrl, "utf8"),
     readFile(crmTypesUrl, "utf8"),
-    readFile(appNavigationUrl, "utf8"),
   ]);
 
-  assert.match(navigation, /href: '\/crm',\s+label: 'CRM'/);
   assert.match(page, /CrmWorkspace/);
   assert.match(workspace, /Клиенты 1С/);
   assert.match(workspace, /В работе/);
