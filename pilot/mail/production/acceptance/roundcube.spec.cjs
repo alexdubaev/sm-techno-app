@@ -74,6 +74,20 @@ async function send(frame) {
   await expect(frame.getByText('Сообщение отправлено.', {exact: true})).toBeVisible();
 }
 
+test('the embedded inbox limits touch gestures to scrolling', async ({browser, request}) => {
+  const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
+  const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));
+  const admin = await login(request, adminName, adminPass);
+  const headers = await prepareAccount(request, admin, 'mail-acceptance-sender', 'operator@ya.ru', accounts['operator@ya.ru']);
+  const page = await browser.newPage({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+  try {
+    await open(page, request, headers);
+    await expect(inbox(page).locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
+  } finally {
+    await page.close();
+  }
+});
+
 test('two fixed TLS profiles exchange an attachment and reply, and company switch closes the native URL', async ({browser, request}) => {
   const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
   const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));

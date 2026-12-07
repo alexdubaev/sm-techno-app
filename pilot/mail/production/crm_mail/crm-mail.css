@@ -43,6 +43,13 @@
   --mail-shadow: inset 0 1px 3px #ffffff7a, 0 10px 26px #07162e15;
 }
 
+/* The surrounding CRM cannot set touch-action inside this document. */
+@media (pointer: coarse) {
+  html {
+    touch-action: pan-x pan-y;
+  }
+}
+
 /* Apply the interface typography to Elastic chrome, outside message HTML and the rich-text body. */
 #layout > div > :is(.header, .footer),
 #layout-menu,
