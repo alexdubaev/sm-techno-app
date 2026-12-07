@@ -183,6 +183,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const canEditWorkspace = !isObserver && ownerId === user.id;
   const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
   const [tabs, setTabs] = useState<CrmTab[]>(() => initialWorkspaceCache?.tabs ?? []);
+  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
   const [activeTab, setActiveTab] = useState<ActiveTab>("primary");
   const [primaryArchiveMode, setPrimaryArchiveMode] = useState<PrimaryArchiveMode>("active");
   const [primaryArchive, setPrimaryArchive] = useState<CrmPrimaryArchiveResponse | null>(null);
@@ -765,7 +766,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
   const moveClient = async (client: CrmWorkspaceClient, targetTabId: number) => {
     if (!canEditWorkspace) return;
-    const target = tabs.find((tab) => tab.id === targetTabId);
+    const target = displayTabs.find((tab) => tab.id === targetTabId);
     if (!target) return;
     const requestOwnerId = ownerId;
     const requestTab = activeTab;
@@ -1036,7 +1037,6 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const isPrimaryArchiveView = canViewAdminData && activeTab === "primary" && primaryArchiveMode === "archive";
   const primaryActiveCount = primaryArchive?.activeCount ?? clients.length;
   const primaryArchivedCount = primaryArchive?.archivedCount ?? 0;
-  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
   const isAllocationPrimary = canViewAllocation && activeTab === "primary";
   const shownClients = isAllocationPrimary ? visibleClients.slice(0, primaryPageSize) : visibleClients;
   const showMore = isAllocationPrimary && visibleClients.length > primaryPageSize ? () => setPrimaryPageSize((size) => size + 50) : undefined;
