@@ -5,7 +5,7 @@
 - `stock_sync_web/incoming_mail_extraction.py`: `extract_incoming_mail(raw: bytes) -> MailExtraction`. Не выполняет сетевых операций и не работает с CRM. Возвращает `classification` (request/review/ignore), поля заголовков, безопасный текст, неизменяемые позиции (article, name, quantity, source), реквизиты (inn, kpp, legal_name), вложения (filename, content, media_type), коды проверок. Повреждённые или превышающие пределы входы возвращают контролируемое состояние review либо специальную ошибку предельного размера. Неподдержанные вложения имеют явную причину.
 - `stock_sync_web/incoming_mail_matching.py`: `resolve_incoming_client(sender, requisites, candidates) -> ClientMatch`. Не читает БД. Получает только предварительно отфильтрованных клиентов с идентификатором, ИНН, КПП, адресами и контактами. Возвращает чёткий режим: existing_tax_id, create_local, suggested_address, suggested_domain, multiple, review, none. create_local возвращает решение, карточку создаёт CRM в транзакции. Неиспользуемые пользователем email в результат не возвращаются.
 
-## Границы интеграции для отдельного подтверждения
+## Согласованные границы интеграции
 
 - Почта. Новый модуль читает только INBOX разрешённого `MailAccount` из текущей компании. Переиспользует `get_owned_account`, `account_password` и текущие allowlisted `PROVIDERS`; не использует допуск Roundcube как разрешение для фонового сервиса. Транспорт принимает на вход уже проверенную учётку, выдаёт раздельно метаданные доставки и ограниченный RFC822. Проверки доступа сохраняются в CRM.
 - Общая БД хранит глобальный переключатель по разрешённому ID и выбор действующих ID ящиков (без секретов). БД компании хранит курсор IMAP, события дедупликации, закрытые для иных пользователей почтовые черновики, вложения, версии и единственность автоматической карточки по ИНН. Только добавочные миграции. Активную роль и подключение перепроверять при сохранении. Для ящиков второй компании используется её собственная БД.
@@ -24,3 +24,20 @@ Python с существующим FastAPI/openpyxl и штатной test .venv
 - `resolve_incoming_client(sender, requisites, candidates)` возвращает `ClientMatch(mode, client_id, reason, candidate_ids, create_local)`. Модуль принимает только кандидатов, выбранных CRM с проверкой доступа. Сопоставление по ИНН без конфликта не требует адреса. Режим `create_local` используется только из защищённой транзакции.
 - `establish_boundary(account) -> InboxBoundary(uidvalidity, uidnext)`. `read_new_messages(account, expected_uidvalidity, start_uid, enabled_at, *, max_message_bytes, max_uids, max_batch_bytes) -> InboxBatch`. Активация сохраняет полученную границу. Каждая проверка использует текущий UIDNEXT в выбранном INBOX. Курсор `next_uid` сохраняется только после обработки возвращённых элементов. `MailReadError.code` содержит безопасную причину и не содержит ответ IMAP.
 - `IncomingMailDraftReview({ draft, clientCandidates, onSelectClient, onSaveChanges, onReject, onHandoff, onDownloadAttachment })` не читает API. Родитель проверяет версию, права, доступ к кандидату и возможность скачивания при любом действии. Подтверждение в панели сбрасывается при изменении версии или клиента.
+
+## Контракт новых маршрутов
+
+Все под префиксом `/api/incoming-mail`. Действующий контекст компании определяют стандартные заголовки CRM. В пилоте единственный разрешённый администратор и владелец ящиков видит настройки, список, детали и вложения. Для остальных контур пилота недоступен. Все ответы, включая скачивание и ошибки, закрыты от кэширования.
+
+| Метод и путь | Вход | Результат |
+|---|---|---|
+| GET /settings | — | `{enabled, mailboxes: [{id, companyId, companyName, address, selected, status}]}` |
+| PUT /settings | `{enabled, mailboxIds}` | Настройки после установки границ INBOX |
+| GET /drafts | — | `{drafts, stats: {acceptedUnchanged, acceptedEdited, rejected}}` |
+| GET /drafts/{id} | — | Черновик в формате панели, варианты клиентов, источники и уведомление |
+| GET /drafts/{id}/attachments/{attachmentId} | — | Приватное скачивание с принудительной загрузкой |
+| PATCH /drafts/{id} | `{version, items, requisites?, clientId?}` | Сохранённый черновик |
+| POST /drafts/{id}/reject | `{version}` | Отклонённый черновик |
+| POST /drafts/{id}/handoff | `{version, clientId?, confirmed, dueAt?}` | Переданный черновик с ID обычной заявки |
+
+Настройки работают для выбранных администратором ящиков в обеих компаниях. Черновики, вложения, подтверждения и показатели всегда привязаны к текущей компании. Фронтенд показывает явные ошибки и обновляет данные при устаревшей версии. Передачу выполнять действующими сервисами заявки и снабжения. Конфигурация на стенде использует только выделенные синтетические данные.
