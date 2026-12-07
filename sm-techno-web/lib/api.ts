@@ -270,6 +270,7 @@ export type AppUserPayload = {
   role: AppUser["role"];
   onecUsername: string;
   onecPassword: string;
+  managerCompanyAccess?: Record<string, boolean>;
 };
 
 export type AppUserUpdatePayload = {
@@ -279,6 +280,8 @@ export type AppUserUpdatePayload = {
   isActive: boolean;
   onecUsername: string;
   onecPassword?: string;
+  managerCompanyAccess?: Record<string, boolean>;
+  managerCompanyUsername?: string;
 };
 
 export type CreateClientPayload = {

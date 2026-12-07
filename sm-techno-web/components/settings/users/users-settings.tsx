@@ -1,5 +1,6 @@
 'use client';
 
+import type { Company } from '../../../lib/company-context';
 import type { AppUser } from '../../../lib/types';
 import type { AppUserPayload, AppUserUpdatePayload } from '../../../lib/api';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -9,6 +10,7 @@ import { UserDetail } from './user-detail';
 import {
   buildUserDraft,
   CreateUserCredentials,
+  ManagerCompanyEditor,
   UserEditor,
   type UserDraft,
 } from './user-editor';
@@ -16,7 +18,10 @@ import { PasswordDialog, SettingsDialog } from './password-dialog';
 import { useSettingsDirtyState } from './use-settings-dirty-state';
 import styles from './users.module.css';
 
-export type SettingsUser = AppUser & { hasRecoverableAppPassword?: boolean };
+export type SettingsUser = AppUser & {
+  hasRecoverableAppPassword?: boolean;
+  managerCompanyAccess?: Record<string, boolean>;
+};
 export type RevealedPassword = { available: boolean; password: string | null };
 export type UsersSettingsProps = {
   readOnly?: boolean;
@@ -30,6 +35,7 @@ export type UsersSettingsProps = {
   revealAppPassword: (id: number) => Promise<RevealedPassword>;
   revealOnecPassword: (id: number) => Promise<RevealedPassword>;
   currentUserId?: number;
+  managedCompanies?: readonly Pick<Company, 'id' | 'name'>[];
   onBack?: () => void;
 };
 
@@ -50,6 +56,7 @@ export function UsersSettings({
   revealAppPassword,
   revealOnecPassword,
   currentUserId,
+  managedCompanies,
   onBack,
 }: UsersSettingsProps) {
   const mobile = useSyncExternalStore(
@@ -76,6 +83,9 @@ export function UsersSettings({
     JSON.stringify(draft) !== JSON.stringify(buildUserDraft(selected));
   const dirty = useSettingsDirtyState(changed || passwordDirty);
   const busy = loading || saving;
+  const canEditCompanyAccess = !readOnly && draft.role === 'user'
+    && (creating || selected?.role === 'user' && selected.id !== currentUserId)
+    && Boolean(managedCompanies?.length);
 
   useEffect(() => {
     mounted.current = true;
@@ -144,17 +154,28 @@ export function UsersSettings({
   async function save() {
     if (mutationPending.current || busy) return;
     if (creating && (!draft.username.trim() || !draft.appPassword.trim())) {
-      setError('Укажите логин и пароль СМ ТЕХНО.');
+      setError(canEditCompanyAccess ? 'Укажите логин и пароль CRM.' : 'Укажите логин и пароль СМ ТЕХНО.');
       return;
     }
     if (creating && draft.appPassword.length < 6) {
-      setError('Пароль СМ ТЕХНО должен содержать не менее 6 символов.');
+      setError(canEditCompanyAccess ? 'Пароль CRM должен содержать не менее 6 символов.' : 'Пароль СМ ТЕХНО должен содержать не менее 6 символов.');
       return;
     }
     if (creating && draft.appPassword !== draft.confirmPassword) {
       setError('Пароли не совпадают.');
       return;
     }
+    const previousAccess = selected?.managerCompanyAccess ?? {};
+    const companyChanges = canEditCompanyAccess
+      ? Object.fromEntries(Object.entries(draft.managerCompanyAccess).filter(
+        ([id, enabled]) => creating || enabled !== previousAccess[id],
+      ))
+      : {};
+    if (creating && canEditCompanyAccess && !Object.values(companyChanges).some(Boolean)) {
+      setError('Выберите хотя бы одну компанию для менеджера.');
+      return;
+    }
+    const companyPayload = Object.keys(companyChanges).length ? { managerCompanyAccess: companyChanges } : {};
     mutationPending.current = true;
     setSaving(true);
     setError('');
@@ -169,12 +190,15 @@ export function UsersSettings({
             appPassword: draft.appPassword,
             onecUsername: draft.onecUsername.trim(),
             onecPassword: draft.onecPassword,
+            ...companyPayload,
           })
         : selected
           ? await updateUser(selected.id, {
               fullName: draft.fullName.trim(),
               ...(draft.role !== selected.role ? { role: draft.role } : {}),
               isActive: draft.isActive,
+              ...companyPayload,
+              ...(Object.keys(companyPayload).length ? { managerCompanyUsername: selected.username } : {}),
               onecUsername: draft.onecUsername.trim(),
               ...(draft.appPassword ? { appPassword: draft.appPassword } : {}),
               ...(draft.onecPassword
@@ -328,6 +352,7 @@ export function UsersSettings({
                 <CreateUserCredentials
                   draft={draft}
                   disabled={busy}
+                  sharedPasswordLabel={canEditCompanyAccess}
                   onChange={changeDraft}
                 />
               </>
@@ -345,6 +370,12 @@ export function UsersSettings({
                 onPasswordChange={setPasswordKind}
                 onDelete={() => setDeleting(true)}
               />
+            ) : null}
+            {canEditCompanyAccess && managedCompanies ? (
+              <ManagerCompanyEditor companies={managedCompanies} value={draft.managerCompanyAccess}
+                previous={creating ? undefined : selected?.managerCompanyAccess ?? {}}
+                disabled={busy || !draft.isActive}
+                onChange={(value) => changeDraft({ managerCompanyAccess: value })} />
             ) : null}
             <div className={styles.footer}>
               {changed ? (

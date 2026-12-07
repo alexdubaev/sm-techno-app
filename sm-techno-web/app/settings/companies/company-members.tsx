@@ -138,7 +138,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
             const canManageMember = !readOnly && !member.isOwner && (isOwner || (
               member.role !== 'admin' && (!company.isLegacy || member.platformRole !== 'admin')
             ));
-            const canRevoke = canManageMember && (member.role === 'supplier' || member.role === 'observer' || !company.isLegacy);
+            const canRevoke = canManageMember && (member.role === 'supplier' || member.role === 'observer' || member.role === 'manager' || !company.isLegacy);
             const canChangeRole = canManageMember && (member.role === 'manager' || member.role === 'admin'
               || (member.role === 'supplier' && member.platformRole !== 'supplier'));
             return (
@@ -170,7 +170,12 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                     <button className="app-action-button app-action-button--secondary min-h-11" type="button" disabled={pending}
                       aria-label={`Закрыть доступ: ${member.username}`}
                       onClick={() => {
-                        if (window.confirm(`Закрыть доступ к компании для ${member.username}?`)) void change(member.userId, null);
+                        const warning = company.isLegacy
+                          ? ' Подключённые iPhone будут отключены. Их потребуется привязать заново.'
+                          : '';
+                        if (window.confirm(`Закрыть доступ к компании для ${member.username}?${warning}`)) {
+                          void change(member.userId, null);
+                        }
                       }}>
                       Закрыть доступ
                     </button>

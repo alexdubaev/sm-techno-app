@@ -787,6 +787,7 @@ def _legacy_shortcut_service(request: Request | None = None) -> WebStockSyncServ
         context = _selected_context.get()
         if context is not None and context.company_id != LEGACY_COMPANY_ID:
             raise HTTPException(403, "Устройства доступны в компании СМ ТЕХНО.")
+    get_company_registry()
     return SERVICE
 
 
@@ -1200,6 +1201,43 @@ def save_system_settings(
     return {"ok": True}
 
 
+def _users_with_company_access(actor: dict, rows: list[dict]) -> list[dict]:
+    context = _selected_context.get()
+    company_access = (
+        get_company_registry().manager_company_access(actor, rows)
+        if context and context.company_id == LEGACY_COMPANY_ID and actor["role"] == "admin" else {}
+    )
+    return [
+        {**_serialize_user(row, include_credential_status=actor["role"] != "observer"),
+         **({"managerCompanyAccess": company_access[row["id"]]} if row["id"] in company_access else {})}
+        for row in rows
+    ]
+
+
+def _manager_company_change(payload: dict, actor: dict, role: str | None, *, creating: bool):
+    if "managerCompanyAccess" not in payload:
+        return None
+    changes = payload["managerCompanyAccess"]
+    if (
+        not isinstance(changes, dict) or not changes
+        or any(not company_id or type(enabled) is not bool for company_id, enabled in changes.items())
+        or (creating and not any(changes.values()))
+    ):
+        raise HTTPException(400, "Укажите доступ менеджера к компаниям.")
+    if role is not None and role.casefold() not in {"user", "manager"}:
+        raise HTTPException(400, "Выбрать компании можно только для менеджера.")
+    if creating:
+        # Legacy access is implicit. Record an explicit revocation before the
+        # account is visible to another connection or can obtain a session.
+        changes = {LEGACY_COMPANY_ID: False, **changes}
+    username = payload.get("username" if creating else "managerCompanyUsername")
+    exact_login = username.strip().lower() if isinstance(username, str) else ""
+    registry = get_company_registry()
+    return lambda conn, user_id: registry.change_manager_company_access(
+        conn, actor, user_id, changes, username=exact_login,
+    )
+
+
 @app.get("/api/users")
 def list_users(current_user: dict[str, Any] = Depends(_get_admin_reader)) -> dict[str, Any]:
     rows = _company_service().list_users()
@@ -1209,7 +1247,7 @@ def list_users(current_user: dict[str, Any] = Depends(_get_admin_reader)) -> dic
         context = _selected_context.get()
         visible = {member["userId"] for member in get_company_registry().list_members(current_user, context.company_id)}
         rows = [row for row in rows if row["id"] in visible]
-    return {"items": [_serialize_user(row, include_credential_status=not read_only) for row in rows]}
+    return {"items": _users_with_company_access(current_user, rows)}
 
 
 @app.post("/api/users")
@@ -1225,6 +1263,7 @@ def create_user(
     app_password = str(payload.get("appPassword") or payload.get("app_password") or password)
     onec_username = str(payload.get("onecUsername") or payload.get("onec_username") or "").strip()
     onec_password = str(payload.get("onecPassword") or payload.get("onec_password") or "")
+    set_company_access = _manager_company_change(payload, current_user, role, creating=True)
 
     try:
         user_id = _company_service().create_user(
@@ -1234,14 +1273,17 @@ def create_user(
             full_name=full_name,
             onec_username=onec_username,
             onec_password=onec_password,
+            set_company_access=set_company_access,
         )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     created_user = _company_service().get_user(user_id)
     if not created_user:
         raise HTTPException(status_code=500, detail="РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ СЃРѕР·РґР°РЅ, РЅРѕ РЅРµ РЅР°Р№РґРµРЅ РїРѕСЃР»Рµ СЃРѕС…СЂР°РЅРµРЅРёСЏ.")
-    return {"user": _serialize_user(created_user)}
+    return {"user": _users_with_company_access(current_user, [created_user])[0]}
 
 
 @app.patch("/api/users/{user_id}")
@@ -1255,15 +1297,24 @@ def update_user_account(
     if role and role.casefold() in {"observer", "supplier"} and user_id == CompanyRegistry.owner_user_id():
         raise HTTPException(403, "Владелец не может быть наблюдателем." if role.casefold() == "observer"
                             else "Владелец не может быть снабженцем.")
-    is_active = bool(payload.get("isActive", payload.get("is_active", True)))
+    changes_companies = "managerCompanyAccess" in payload
+    is_active = (
+        None if changes_companies and "isActive" not in payload and "is_active" not in payload
+        else bool(payload.get("isActive", payload.get("is_active", True)))
+    )
     app_password = str(payload.get("appPassword") or payload.get("app_password") or payload.get("newPassword") or payload.get("new_password") or "")
     full_name = str(payload.get("fullName") or payload.get("full_name") or "").strip()
+    if changes_companies and "fullName" not in payload and "full_name" not in payload:
+        full_name = None
     onec_username = str(payload.get("onecUsername") or payload.get("onec_username") or "").strip()
+    if changes_companies and "onecUsername" not in payload and "onec_username" not in payload:
+        onec_username = None
     onec_password = (
         str(payload.get("onecPassword") or payload.get("onec_password") or "")
         if "onecPassword" in payload or "onec_password" in payload
         else None
     )
+    set_company_access = _manager_company_change(payload, current_user, role, creating=False)
 
     try:
         _company_service().update_user_account(
@@ -1274,14 +1325,17 @@ def update_user_account(
             onec_username=onec_username,
             onec_password=onec_password,
             new_password=app_password or None,
+            set_company_access=set_company_access,
         )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     updated_user = _company_service().get_user(user_id)
     if not updated_user:
         raise HTTPException(status_code=404, detail="РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РЅРµ РЅР°Р№РґРµРЅ РїРѕСЃР»Рµ РѕР±РЅРѕРІР»РµРЅРёСЏ.")
-    return {"user": _serialize_user(updated_user)}
+    return {"user": _users_with_company_access(current_user, [updated_user])[0]}
 
 
 def _reveal_user_password_response(user_id: int, actor_user_id: int, *, onec: bool) -> JSONResponse:
