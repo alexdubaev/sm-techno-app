@@ -1,0 +1,231 @@
+"""Short-lived, process-local Roundcube grants for the single-worker CRM runtime."""
+
+import asyncio
+import hashlib
+import hmac
+import logging
+import os
+import re
+import secrets
+import socket
+import threading
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, replace
+from time import monotonic
+from urllib.parse import urlsplit
+
+import uvicorn
+from fastapi import APIRouter, FastAPI, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from stock_sync_desktop.database import utc_now
+from stock_sync_web.company_context import CompanyAccessDenied
+from stock_sync_web.mail_accounts import account_password, get_owned_account
+
+ACCESS_ROLES = {"user", "manager", "admin"}
+OPAQUE = r"^[A-Za-z0-9_-]{32,128}$"
+
+
+def unavailable():
+    return HTTPException(503, "Веб-почта временно недоступна.")
+
+
+def denied():
+    return HTTPException(403, "Доступ к почте закрыт.")
+
+
+def runtime_settings():
+    crm = os.getenv("SM_TECHNO_MAIL_CRM_ORIGIN", "")
+    mail = os.getenv("SM_TECHNO_MAIL_ORIGIN", "")
+    key = os.getenv("SM_TECHNO_MAIL_BRIDGE_SECRET", "")
+    if not re.fullmatch(OPAQUE, key):
+        raise unavailable()
+    try:
+        hosts = [urlsplit(s) for s in (crm, mail)]
+        for raw, url in zip((crm, mail), hosts):
+            if (not re.fullmatch(r"https?://[a-z0-9.-]+(?::[1-9][0-9]{0,4})?", raw)
+                    or not url.hostname or url.hostname.endswith(".") or url.port == 0):
+                raise unavailable()
+        loopback = os.getenv("SM_TECHNO_MAIL_LOCAL_LOOPBACK") == "1"
+        if loopback:
+            if not (hosts[0].hostname == hosts[1].hostname in {"localhost", "127.0.0.1"}
+                    and all(url.scheme == "http" for url in hosts)
+                    and (hosts[0].port or 80) != (hosts[1].port or 80)):
+                raise unavailable()
+        elif not (all(url.scheme == "https" and "." in url.hostname for url in hosts)
+                  and hosts[0].hostname != hosts[1].hostname):
+            raise unavailable()
+    except ValueError:
+        raise unavailable() from None
+    return mail, key
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Grant:
+    session_hash: str
+    owner: int
+    company: str
+    account: str
+    revision: int
+    expiry: float
+
+
+class Ticket(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(pattern=OPAQUE)
+
+
+class Lease(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lease: str = Field(pattern=OPAQUE)
+
+
+class MailBridge:
+    def __init__(self, service, route_class):
+        self.service = service
+        self.lock = threading.Lock()
+        self.tickets = {}
+        self.leases = {}
+        self.available = threading.Event()
+
+        @asynccontextmanager
+        async def lifespan(_):
+            self.available.set()
+            try:
+                yield
+            finally:
+                self.available.clear()
+
+        self.private_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+        private = APIRouter(prefix="/_internal/mail", route_class=route_class)
+
+        @private.post("/redeem")
+        def redeem(payload: Ticket, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            lease = secrets.token_urlsafe(32)
+            lease_key = digest(lease)
+            with self.lock:
+                grant = self.tickets.pop(digest(payload.ticket), None)
+                if not grant or grant.expiry <= monotonic():
+                    raise denied()
+                self.leases[lease_key] = replace(grant, expiry=monotonic() + 1800)
+            account = self.checked_lease(lease_key)
+            password = account_password(account)
+            return {"mailbox": account.address, "provider": account.provider, "lease": lease, "password": password}
+
+        @private.post("/check")
+        def check(payload: Lease, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            account = self.checked_lease(digest(payload.lease))
+            return {"mailbox": account.address, "provider": account.provider}
+
+        self.private_app.include_router(private)
+
+    @staticmethod
+    def authorize_service(value):
+        _, expected = runtime_settings()
+        if not value.isascii() or not hmac.compare_digest(value, expected):
+            raise denied()
+
+    def checked_lease(self, key):
+        with self.lock:
+            grant = self.leases.get(key)
+        try:
+            account = self.live_account(grant)
+        except HTTPException:
+            with self.lock:
+                self.leases.pop(key, None)
+            raise
+        with self.lock:
+            if key not in self.leases:
+                raise denied()
+        return account
+
+    def live_account(self, grant):
+        if not grant or grant.expiry <= monotonic():
+            raise denied()
+        service = self.service()
+        now = utc_now()
+        with service.db.transaction() as conn:
+            live = conn.execute("""SELECT 1 FROM app_sessions JOIN users ON users.id=app_sessions.user_id
+                                   WHERE token_hash=? AND user_id=? AND users.is_active=1
+                                   AND expires_at>? AND absolute_expires_at>?""",
+                                (grant.session_hash, grant.owner, now, now)).fetchone()
+        if not live:
+            raise denied()
+        try:
+            context = service.company_registry.resolve({"id": grant.owner}, grant.company)
+        except CompanyAccessDenied:
+            raise denied() from None
+        if context.actor["role"] not in ACCESS_ROLES:
+            raise denied()
+        with context.service.db.transaction() as conn:
+            account = get_owned_account(conn, grant.company, grant.owner)
+        if not account or account.id != grant.account or account.revision != grant.revision:
+            raise denied()
+        return account
+
+    def forget(self, session_hash, keep_company=None, only_company=None):
+        now = monotonic()
+        for store in (self.tickets, self.leases):
+            for key, grant in list(store.items()):
+                scoped = (grant.session_hash == session_hash and grant.company != keep_company
+                          and (only_company is None or grant.company == only_company))
+                if scoped or grant.expiry <= now:
+                    del store[key]
+
+    def revoke(self, token, company):
+        with self.lock:
+            self.forget(digest(token), only_company=company)
+
+    def observe_company(self, token, company):
+        if not token or not (self.tickets or self.leases):
+            return
+        with self.lock:
+            self.forget(digest(token), keep_company=company)
+
+    def launch(self, token, context):
+        if not self.available.is_set():
+            raise unavailable()
+        origin, _ = runtime_settings()
+        with context.service.db.transaction() as conn:
+            owner = context.actor["id"]
+            account = get_owned_account(conn, context.company_id, owner)
+            if account is None:
+                raise HTTPException(404, "Почтовый ящик не подключён.")
+        with self.lock:
+            session_hash = digest(token)
+            self.forget(session_hash)
+            ticket = secrets.token_urlsafe(32)
+            self.tickets[digest(ticket)] = Grant(session_hash, owner, context.company_id, account.id,
+                                                 account.revision, monotonic() + 45)
+        return {"ticket": ticket, "launchUrl": origin + "/webmail/"}
+
+    @contextmanager
+    def listener(self):
+        # Only the optional overlay assigns this alias on the private network.
+        if os.getenv("SM_TECHNO_MAIL_PRIVATE_LISTENER") != "1":
+            yield
+            return
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            try:
+                runtime_settings()
+                listener.bind((socket.gethostbyname("mail-authority"), 8011))
+                listener.listen()
+            except (OSError, HTTPException) as exc:
+                logging.getLogger(__name__).error("Private mail listener unavailable (%s)", type(exc).__name__)
+                yield
+                return
+            server = uvicorn.Server(uvicorn.Config(self.private_app, lifespan="on", access_log=False,
+                                                    log_config=None, proxy_headers=False))
+            worker = threading.Thread(target=lambda: asyncio.run(server.serve(sockets=[listener])), daemon=True)
+            worker.start()
+            try:
+                yield
+            finally:
+                server.should_exit = True
+                worker.join(timeout=5)

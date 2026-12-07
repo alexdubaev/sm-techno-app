@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends bind9-dnsutils && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY stock_sync_api.py .
+COPY stock_sync_web stock_sync_web
+COPY stock_sync_desktop stock_sync_desktop
+COPY document_runtime document_runtime
+COPY assets/templates assets/templates
+CMD ["uvicorn", "stock_sync_api:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]

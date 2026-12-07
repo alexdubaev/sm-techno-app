@@ -124,7 +124,6 @@ function MailWorkspace({ companyId, userId, isAdmin }: { companyId: string; user
       } else if (event.data?.type === 'sm-techno-mail' && event.data.status === 'denied') fail();
     };
     window.addEventListener('message', onMessage);
-    localStorage.setItem(`sm-techno-mail-grant:${userId}`, '1');
     void mailRequest<LaunchResponse>('/launch', companyId, { method: 'POST', signal: controller.signal }).then((grant) => {
       if (!active || !frame.current) return;
       const target = validMailLaunchUrl(grant.launchUrl);

@@ -1,0 +1,42 @@
+services:
+  backend:
+    environment:
+      SM_TECHNO_MAIL_PRIVATE_LISTENER: "1"
+      SM_TECHNO_MAIL_ORIGIN: ${SM_TECHNO_MAIL_ORIGIN:?}
+      SM_TECHNO_MAIL_CRM_ORIGIN: ${SM_TECHNO_MAIL_CRM_ORIGIN:?}
+      SM_TECHNO_MAIL_LOCAL_LOOPBACK: ${SM_TECHNO_MAIL_LOCAL_LOOPBACK:-0}
+      SM_TECHNO_MAIL_CREDENTIAL_KEY: ${SM_TECHNO_MAIL_CREDENTIAL_KEY:?}
+      SM_TECHNO_MAIL_BRIDGE_SECRET: ${SM_TECHNO_MAIL_BRIDGE_SECRET:?}
+    networks:
+      default:
+      mail_bridge:
+        aliases: [mail-authority]
+
+  roundcube:
+    build: ./pilot/mail/production
+    restart: unless-stopped
+    environment:
+      SM_TECHNO_MAIL_ORIGIN: ${SM_TECHNO_MAIL_ORIGIN:?}
+      SM_TECHNO_MAIL_CRM_ORIGIN: ${SM_TECHNO_MAIL_CRM_ORIGIN:?}
+      SM_TECHNO_MAIL_LOCAL_LOOPBACK: ${SM_TECHNO_MAIL_LOCAL_LOOPBACK:-0}
+      SM_TECHNO_MAIL_BRIDGE_SECRET: ${SM_TECHNO_MAIL_BRIDGE_SECRET:?}
+      SM_TECHNO_MAIL_SESSION_KEY: ${SM_TECHNO_MAIL_SESSION_KEY:?}
+    ports:
+      - "127.0.0.1:${SM_TECHNO_MAIL_PORT:-18082}:80"
+    networks: [mail_bridge, mail_egress]
+    volumes:
+      - mail_roundcube_state:/var/roundcube/db
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1/webmail/static.php/plugins/crm_mail/bridge.js"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+
+networks:
+  mail_bridge:
+    internal: true
+  mail_egress:
+
+volumes:
+  mail_roundcube_state:

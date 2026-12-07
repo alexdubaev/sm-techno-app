@@ -7,7 +7,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from stock_sync_web import mail_accounts as mail
-from stock_sync_web.company_context import CompanyContext
+from stock_sync_web.company_context import LEGACY_COMPANY_ID, CompanyContext
 
 
 class MailRoute(APIRoute):
@@ -16,6 +16,22 @@ class MailRoute(APIRoute):
 
         async def protected(request: Request):
             try:
+                if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+                    limit = 16 * 1024
+                    length = request.headers.get("content-length", "0")
+                    if not length.isascii() or not length.isdigit():
+                        raise HTTPException(400, "Некорректный размер запроса.")
+                    if len(length) > 8 or int(length) > limit:
+                        raise HTTPException(413, "Слишком большой запрос.")
+                    data = bytearray()
+                    async for chunk in request.stream():
+                        if len(chunk) + len(data) > limit:
+                            raise HTTPException(413, "Слишком большой запрос.")
+                        data.extend(chunk)
+
+                    async def receive():
+                        return {"type": "http.request", "body": bytes(data), "more_body": False}
+                    request = Request(request.scope, receive)
                 response = await handler(request)
             except RequestValidationError:
                 # Validation errors include raw input, even for malformed secret fields.
@@ -54,13 +70,23 @@ def owned_account(context):
         return mail.get_owned_account(conn, context.company_id, context.actor["id"])
 
 
-def create_mail_router(company_dependency):
+def create_mail_router(company_dependency, session_dependency, bearer_token, bridge):
     router = APIRouter(prefix="/api/mail", route_class=MailRoute)
 
     def mail_context(context: CompanyContext = Depends(company_dependency)):
         if context.actor["role"] not in {"user", "manager", "admin"}:
             raise HTTPException(403, "Почта недоступна.")
         return context
+
+    @router.post("/launch")
+    def launch(request: Request, context=Depends(mail_context)):
+        return bridge.launch(bearer_token(request.headers.get("authorization")), context)
+
+    @router.post("/revoke")
+    def revoke(request: Request, actor=Depends(session_dependency)):
+        company = request.headers.get("X-Company-Id", LEGACY_COMPANY_ID)
+        bridge.revoke(bearer_token(request.headers.get("authorization")), company)
+        return {"revoked": True}
 
     @router.get("/account")
     def account(context=Depends(mail_context)):

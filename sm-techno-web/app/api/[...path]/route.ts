@@ -103,6 +103,9 @@ async function proxyRequest(request: Request, context: RouteContext) {
     `/api/${path.map(encodeURIComponent).join("/")}`,
     `${backendApiBaseUrl}/`,
   );
+  if (!targetUrl.pathname.startsWith("/api/") || path[0] === "_internal") {
+    return Response.json({ detail: "Маршрут недоступен." }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
   targetUrl.search = new URL(request.url).search;
 
   const headers = new Headers();
@@ -112,6 +115,9 @@ async function proxyRequest(request: Request, context: RouteContext) {
   }
 
   try {
+    if (path[0] === "mail" && ["POST", "PUT", "DELETE", "PATCH"].includes(request.method)) {
+      return await streamNative(request, targetUrl, headers, 16 * 1024);
+    }
     const nativeShortcut = request.method === "POST" && path.length === 3 && path[0] === "shortcuts" && path[1] === "stock" && (path[2] === "intake" || path[2] === "resolve");
     if (nativeShortcut) return await streamNative(request, targetUrl, headers);
     const supplyUpload = request.method === "POST" && path.length === 3 && (
