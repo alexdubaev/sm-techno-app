@@ -48,6 +48,7 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
+from stock_sync_web.mail_api import create_mail_router
 from stock_sync_web.request_board import RequestBoard, create_request_board_router
 from stock_sync_web.request_lines import create_request_lines_router
 from stock_sync_web.request_supply import create_request_supply_router
@@ -828,6 +829,7 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
+app.include_router(create_mail_router(_get_company_context))
 app.include_router(create_request_board_router(get_requests_context))
 app.include_router(create_request_lines_router(get_requests_context))
 def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):

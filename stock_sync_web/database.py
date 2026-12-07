@@ -523,6 +523,7 @@ class WebDatabase(Database):
         ("2026-12-05-request-number-v1", "_add_request_numbers"),
         ("2026-12-05-request-offers-v1", "_add_request_offers"),
         ("2026-12-06-offer-actions-v1", "_add_offer_actions"),
+        ("2026-12-07-personal-mail-v1", "_add_personal_mail"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -539,6 +540,11 @@ class WebDatabase(Database):
         if is_observer_read():
             connection.execute("PRAGMA query_only = ON")
         return connection
+
+    @staticmethod
+    def _add_personal_mail(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.mail_accounts import migrate
+        migrate(conn)
 
     @staticmethod
     def _add_request_telegram(conn: sqlite3.Connection) -> None:
@@ -684,6 +690,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-07-personal-mail-v1":
+            tables = {"mail_accounts", "mail_domain_profiles"}
+            return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if version == "2026-12-04-request-notice-kinds-v1":
             from stock_sync_web.request_notifications import notice_kinds_present
             return notice_kinds_present(conn)
