@@ -68,8 +68,8 @@ export function ManagerActivityPanel({ companyId, sales, salesFailed }: { compan
     }
   };
   return (
-    <details className="app-surface group min-w-0 rounded-2xl p-4 sm:p-5">
-      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+    <details className="app-surface group min-w-0 rounded-2xl p-3 sm:p-4">
+      <summary className="grid min-h-11 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <strong id={id} className="block text-lg">Работа менеджеров</strong>
           <span className="block text-sm text-[var(--text-secondary)]">{summary}</span>
