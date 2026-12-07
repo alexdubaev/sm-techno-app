@@ -671,6 +671,8 @@ def _observer_read_allowed(request: Request) -> bool:
         return False
     if request.method == "GET" and route_path in OBSERVER_READ_ROUTES:
         return True
+    if request.method == "POST" and route_path == "/api/crm/export":
+        return True
     raise HTTPException(403, "Наблюдателю доступен только просмотр.")
 
 
@@ -2061,6 +2063,29 @@ async def import_crm_excel(
                                         owner_id=owner_id, current_user=current_user)
 
 
+def _crm_export_response(
+    current_user: dict[str, Any], owner_id: int | None, scope: str,
+    tab_id: int | None, ordered_ids: list[int] | None = None,
+) -> StreamingResponse:
+    try:
+        repo, actor_id, resolved_owner_id = _crm_context(current_user, owner_id)
+        clients, contacts, calls = repo.collect_export_for_actor(
+            actor_id=actor_id, owner_id=resolved_owner_id, tab_id=tab_id,
+            primary_only=scope == "view" and tab_id is None, ordered_ids=ordered_ids,
+        )
+        content = build_crm_export_xlsx(client_rows=clients, contact_rows=contacts, call_rows=calls)
+        name = {"all": "Все доступные клиенты", "tab": "Личная вкладка", "view": "Текущий срез"}[scope]
+        filename = f"{name} {datetime.now():%Y-%m-%d}.xlsx"
+        return StreamingResponse(
+            iter([content]),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={**_download_headers(filename), "Cache-Control": "no-store"},
+        )
+    except Exception as exc:
+        _crm_error(exc)
+    raise AssertionError("unreachable")
+
+
 @app.get("/api/crm/export")
 def export_crm_clients(
     scope: str = Query("all"),
@@ -2068,56 +2093,40 @@ def export_crm_clients(
     owner_id: int | None = Query(None, alias="ownerId"),
     current_user: dict[str, Any] = Depends(_get_current_user),
 ) -> StreamingResponse:
+    normalized_scope = scope.strip().lower()
+    if normalized_scope not in {"all", "tab"}:
+        raise HTTPException(400, "Область выгрузки должна быть all или tab.")
+    if normalized_scope == "tab" and tab_id is None:
+        raise HTTPException(400, "Для выгрузки вкладки укажите tabId.")
+    return _crm_export_response(current_user, owner_id, normalized_scope, tab_id if normalized_scope == "tab" else None)
+
+
+@app.post("/api/crm/export")
+async def export_crm_current_view(
+    request: Request,
+    tab_id: int | None = Query(None, alias="tabId"),
+    owner_id: int | None = Query(None, alias="ownerId"),
+    current_user: dict[str, Any] = Depends(_get_current_user),
+) -> StreamingResponse:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Список клиентов превышает допустимый размер.")
+        body.extend(chunk)
     try:
-        normalized_scope = scope.strip().lower()
-        if normalized_scope not in {"all", "tab"}:
-            raise ValueError("Область выгрузки должна быть all или tab.")
-        if normalized_scope == "tab" and tab_id is None:
-            raise ValueError("Для выгрузки вкладки укажите tabId.")
-        repo, actor_id, resolved_owner_id = _crm_context(current_user, owner_id)
-        if normalized_scope == "tab":
-            cards = repo.list_cards_for_actor(
-                actor_id=actor_id,
-                owner_id=resolved_owner_id,
-                tab_id=tab_id,
-            )
-        else:
-            personal_cards = repo.list_cards_for_actor(
-                actor_id=actor_id,
-                owner_id=resolved_owner_id,
-            )
-            primary_cards = repo.list_cards_for_actor(
-                actor_id=actor_id,
-                owner_id=resolved_owner_id,
-                primary_only=True,
-            )
-            cards = list({int(card["id"]): card for card in [*primary_cards, *personal_cards]}.values())
-        cards = [card for card in cards if card.get("crm_archived_at") is None]
-        export_rows: list[dict[str, Any]] = []
-        contact_rows: list[dict[str, Any]] = []
-        for card in cards:
-            client_id = int(card["id"])
-            assignment = repo.get_assignment_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
-            tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
-            contacts = repo.list_contacts_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
-            primary = next((contact for contact in contacts if contact.get("is_primary")), None)
-            row = dict(card)
-            row["tab_name"] = (tab or {}).get("name") or "Без вкладки"
-            row["contact_name"] = (primary or {}).get("name") or ""
-            row["phone"] = (primary or {}).get("phone") or row.get("phone") or ""
-            row["email"] = (primary or {}).get("email") or row.get("email") or ""
-            export_rows.append(row)
-            for contact in contacts:
-                contact_rows.append({**contact, "client_id": client_id, "company_name": row["document_name"]})
-        content = build_crm_export_xlsx(client_rows=export_rows, contact_rows=contact_rows)
-        filename = f"crm_{normalized_scope}_{datetime.now().strftime('%Y-%m-%d')}.xlsx"
-        return StreamingResponse(
-            iter([content]),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers=_download_headers(filename),
-        )
-    except Exception as exc:
-        _crm_error(exc)
+        payload = json.loads(body)
+    except ValueError:
+        raise HTTPException(400, "Передайте список клиентов текущего среза.") from None
+    ordered_ids = payload.get("clientIds") if isinstance(payload, dict) else None
+    if (
+        not isinstance(ordered_ids, list)
+        or payload.keys() != {"clientIds"}
+        or len(ordered_ids) >= 1_048_576
+        or any(type(client_id) is not int or not 0 < client_id <= 2**63 - 1 for client_id in ordered_ids)
+        or len(ordered_ids) != len(set(ordered_ids))
+    ):
+        raise HTTPException(400, "Передайте список клиентов текущего среза без повторов.")
+    return await run_in_threadpool(_crm_export_response, current_user, owner_id, "view", tab_id, ordered_ids)
 
 
 @app.post("/api/crm/clients/{client_id}/contacts", status_code=201)

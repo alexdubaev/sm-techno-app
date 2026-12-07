@@ -85,6 +85,12 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
                 raise ValueError("В книге слишком много строк или колонок.")
             iterator = sheet.iter_rows()
             header = [text(cell.value) for cell in next(iterator, ())]
+            # Workspace reports use the user-facing "Клиент" label.
+            if "Клиент" in header and "Компания" not in header:
+                header[header.index("Клиент")] = "Компания"
+                if name == "Клиенты" and "Контактное лицо" in header and "Основной контакт" not in header:
+                    header[header.index("Контактное лицо")] = "Основной контакт"
+
             columns[name] = header
             required = "Компания" if name == "Клиенты" else "Контактное лицо"
             if required not in header or len([h for h in header if h]) != len(set(h for h in header if h)):

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from typing import Any
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.database import WebDatabase
 from stock_sync_web.crm_allocation import CrmAllocationRepository
+from stock_sync_web.crm_phone_statuses import describe_phone_marks
 from stock_sync_web.observer_access import is_observer_reader
 from stock_sync_web.crm_import import ImportValidationError, plan_crm_import, read_crm_workbook
 
@@ -415,13 +417,18 @@ class CrmRepository:
         return [dict(row) for row in rows]
 
     def list_cards_for_actor(
-        self, *, actor_id: int, owner_id: int, tab_id: int | None = None, primary_only: bool = False
+        self, *, actor_id: int, owner_id: int, tab_id: int | None = None, primary_only: bool = False,
+        _snapshot: sqlite3.Connection | None = None,
+
     ) -> list[dict[str, Any]]:
         """List shared 1C cards or one owner's assigned cards without leaking personal data."""
-        self._require_owner_access(actor_id, owner_id)
+        if _snapshot is None:
+            self._require_owner_access(actor_id, owner_id)
+        elif actor_id != owner_id and not self._can_view_admin_data(_snapshot, actor_id):
+            raise PermissionError("Нельзя открывать чужую CRM.")
         if bool(tab_id) and primary_only:
             raise ValueError("Нельзя одновременно выбрать основную и личную вкладку.")
-        with self.db.connect() as conn:
+        with (nullcontext(_snapshot) if _snapshot is not None else self.db.connect()) as conn:
             if tab_id is not None:
                 self._require_row(
                     conn, "SELECT id FROM crm_tabs WHERE id = ? AND owner_user_id = ?", (tab_id, owner_id), "Вкладка не найдена."
@@ -445,7 +452,7 @@ class CrmRepository:
                 # is private.  Materialize a missing owner/card preference only
                 # when that owner opens the primary list; 1C synchronization does
                 # not write CRM presentation state.
-                if int(actor_id) == int(owner_id) and not is_observer_reader(actor_id):
+                if _snapshot is None and actor_id == owner_id and not is_observer_reader(actor_id):
                     with self.db.transaction() as write_conn:
                         self._ensure_primary_preferences(write_conn, owner_id)
                         rows = write_conn.execute(
@@ -478,6 +485,97 @@ class CrmRepository:
                 allowed = {row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", params)}
                 rows = [row for row in rows if row["id"] in allowed]
         return [dict(row) for row in rows]
+
+
+    def collect_export_for_actor(
+        self, *, actor_id: int, owner_id: int, tab_id: int | None = None,
+        primary_only: bool = False, ordered_ids: list[int] | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Resolve the export against one read-only company snapshot."""
+        with closing(self.db.connect()) as conn:
+            conn.execute("PRAGMA query_only = ON")
+            conn.execute("BEGIN")
+            workspace = dict(actor_id=actor_id, owner_id=owner_id, _snapshot=conn)
+            cards = self.list_cards_for_actor(tab_id=tab_id, primary_only=primary_only, **workspace)
+            if tab_id is None and not primary_only:
+                cards = self.list_cards_for_actor(primary_only=True, **workspace) + cards
+            can_view_all = self._can_view_admin_data(conn, actor_id)
+            shared = self.db.crm_allocation_enabled
+            allowed = {
+                int(card["id"]): card for card in cards
+                if card["is_buyer"] and (
+                    shared or can_view_all or card["linked_counterparty_id"] is not None
+                    or card["crm_owner_user_id"] == actor_id
+                )
+            }
+            if ordered_ids is not None and any(client_id not in allowed for client_id in ordered_ids):
+                raise PermissionError("Список клиентов изменился или недоступен. Обновите вкладку.")
+            ids = list(allowed) if ordered_ids is None else ordered_ids
+            # Personal notes and reminders follow the workspace owner.
+            # SIRNICE shares contacts and call history for currently assigned clients.
+            contacts_by_id = {client_id: [] for client_id in ids}
+            calls_by_id = {client_id: [] for client_id in ids}
+            phone_marks_by_id = {client_id: {} for client_id in ids}
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset:offset + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                for row in conn.execute(
+                    f"""SELECT c.id, t.name AS tab_name, n.body AS personal_note,
+                        p.color_key AS tab_color, pp.color_key AS primary_color,
+                        (SELECT min(r.due_at) FROM crm_reminders r
+                         WHERE r.crm_client_id=c.id AND r.owner_user_id=? AND r.status='active') AS reminder_at
+                        FROM crm_clients c
+                        LEFT JOIN crm_assignments a ON a.crm_client_id=c.id AND a.owner_user_id=? AND a.archived_at IS NULL
+                        LEFT JOIN crm_tabs t ON t.id=a.tab_id AND t.owner_user_id=a.owner_user_id
+                        LEFT JOIN crm_client_notes n ON n.crm_client_id=c.id AND n.owner_user_id=?
+                        LEFT JOIN crm_row_preferences p ON p.crm_client_id=c.id AND p.owner_user_id=a.owner_user_id AND p.tab_id=a.tab_id
+                        LEFT JOIN crm_primary_row_preferences pp ON pp.crm_client_id=c.id AND pp.owner_user_id=?
+                        WHERE c.id IN ({placeholders})""", (owner_id, owner_id, owner_id, owner_id, *chunk),
+                ):
+                    allowed[row["id"]].update(dict(row))
+                for row in conn.execute(
+                    f"""SELECT crm_client_id, name, position, phone, email, is_primary
+                        FROM crm_contacts WHERE (owner_user_id=? OR ?) AND crm_client_id IN ({placeholders})
+                        ORDER BY is_primary DESC, id""", (owner_id, shared, *chunk),
+                ):
+                    contacts_by_id[row["crm_client_id"]].append(dict(row))
+                for row in conn.execute(
+                    f"""SELECT crm_client_id, coalesce(author_user_id, owner_user_id)=? AS personal,
+                               body, created_at FROM crm_events
+                        WHERE kind='call' AND (owner_user_id=? OR ?) AND crm_client_id IN ({placeholders})
+                        ORDER BY created_at, id""", (owner_id, owner_id, shared, *chunk),
+                ):
+                    calls_by_id[row["crm_client_id"]].append(dict(row))
+                if shared:
+                    for row in conn.execute(
+                        f"SELECT client_id, phone_key, status FROM crm_client_phone_statuses WHERE client_id IN ({placeholders})",
+                        chunk,
+                    ):
+                        phone_marks_by_id[row["client_id"]][row["phone_key"]] = row["status"]
+            client_rows, contact_rows, call_rows = [], [], []
+            for client_id in ids:
+                card = allowed[client_id]
+                contacts = contacts_by_id[client_id]
+                card_contact = dict(name=card["contact_person"], phone=card["phone"], email=card["email"])
+                # Keep phone and email paired with their original contact.
+                displayed_contact = card_contact
+                if contacts and not (card_contact["phone"] or card_contact["email"]):
+                    fallback = card_contact if card_contact["name"] else contacts[0]
+                    displayed_contact = next((item for item in contacts if item["phone"] or item["email"]), fallback)
+                    if card_contact["name"] and card_contact["name"] != displayed_contact["name"]:
+                        contacts.append(card_contact)
+                card["contact_name"] = displayed_contact.get("name")
+                card["phone"] = displayed_contact.get("phone")
+                card["email"] = displayed_contact.get("email")
+                card["shared_note"] = card["notes"] if shared else None
+                card["color_key"] = card["primary_color"] if primary_only or not card["tab_name"] else card["tab_color"]
+                card["phone_marks"] = describe_phone_marks(
+                    [card_contact["phone"], *(contact["phone"] for contact in contacts)], phone_marks_by_id[client_id],
+                )
+                client_rows.append(card)
+                contact_rows.extend(dict(contact, client_id=client_id) for contact in contacts)
+                call_rows.extend(dict(call, client_id=client_id) for call in calls_by_id[client_id])
+            return client_rows, contact_rows, call_rows
 
     def list_company_workspace_metadata(
         self, *, actor_id: int, owner_id: int, client_ids: list[int]

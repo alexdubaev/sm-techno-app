@@ -1,244 +1,150 @@
-"""CRM-specific XLSX export construction.
-
-The API layer is responsible for authorizing the requested export scope and
-collecting *all* active rows (not just the current page).  It then calls::
-
-    build_crm_export_xlsx(client_rows=rows, contact_rows=contacts)
-
-``client_rows`` and ``contact_rows`` are mappings from the CRM list/detail
-queries.  Both snake_case and camelCase field names are accepted so the module
-can be used directly while the API contract is being integrated.  This module
-has no database or FastAPI dependency and never mutates its inputs.
-"""
+"""Readable XLSX reports from the authorized CRM workspace snapshot."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 
-MOSCOW_TIMEZONE = ZoneInfo("Europe/Moscow")
-
-CLIENT_HEADERS = (
-    "Компания",
-    "ИНН",
-    "КПП",
-    "Город",
-    "Сайт",
-    "Основной контакт",
-    "Телефон",
-    "Почта",
-    "Telegram",
-    "MAX",
-    "Комментарий",
-    "Дата звонка",
-    "Напоминание",
-    "Личная вкладка",
-    "Связь с 1С",
+_CLIENT_COLUMNS = (
+    ("Клиент", 32), ("Город", 20), ("Телефон", 24), ("Почта", 29),
+    ("Контактное лицо", 25), ("ИНН", 16), ("КПП", 15), ("Регион", 21),
+    ("Сайт", 28), ("Telegram", 22), ("MAX", 22), ("Личная вкладка", 24),
+    ("Личная заметка", 42), ("Общие сведения о клиенте", 42), ("Ближайшее напоминание", 24),
+    ("Личная цветовая пометка", 24), ("Общие пометки о телефонах", 36),
 )
-CONTACT_HEADERS = ("Компания", "Контактное лицо", "Телефон", "Почта", "Основной контакт")
-_CLIENT_COLUMN_WIDTHS = (30, 15, 14, 18, 28, 24, 20, 28, 24, 30, 42, 20, 20, 22, 24)
-_CONTACT_COLUMN_WIDTHS = (30, 24, 20, 28, 18)
-
+_CONTACT_COLUMNS = (
+    ("Клиент", 32), ("Контактное лицо", 26), ("Телефон", 24), ("Почта", 29),
+    ("Должность", 25), ("Основной контакт", 18), ("ИНН", 16),
+)
+_CALL_COLUMNS = (
+    ("Клиент", 32), ("Дата звонка", 22), ("Личный итог звонка", 48),
+    ("Общий итог звонка", 48), ("ИНН", 16),
+)
+_COLOR_LABELS = {
+    "blue": "Синий", "cyan": "Бирюзовый", "teal": "Тёмно-бирюзовый",
+    "green": "Зелёный", "lime": "Лаймовый", "yellow": "Жёлтый", "amber": "Янтарный",
+    "orange": "Оранжевый", "red": "Красный", "pink": "Розовый", "purple": "Фиолетовый", "gray": "Серый",
+}
+_MOSCOW = ZoneInfo("Europe/Moscow")
 _HEADER_FILL = PatternFill("solid", fgColor="1F4E78")
 _HEADER_FONT = Font(bold=True, color="FFFFFF")
-_TEXT_FORMAT = "@"
-_DATE_FORMAT = "DD.MM.YYYY HH:MM"
-_DATE_ONLY_FORMAT = "DD.MM.YYYY"
-_FORMULA_PREFIXES = ("=", "+", "-", "@")
-_ROW_COLOR_HEX = {
-    "red": "FCE4D6",
-    "orange": "FCE4D6",
-    "amber": "FFF2CC",
-    "yellow": "FFF2CC",
-    "lime": "E2F0D9",
-    "green": "E2F0D9",
-    "teal": "DDEBF7",
-    "cyan": "DDEBF7",
-    "blue": "DDEBF7",
-    "indigo": "D9EAD3",
-    "purple": "EADCF8",
-    "pink": "FCE4EC",
-    "gray": "D9EAD3",
-}
+_LINK_FONT = Font(color="1F4E78", underline="single")
+_WRAP = Alignment(vertical="top", wrap_text=True)
 
 
 def build_crm_export_xlsx(
     *,
     client_rows: Iterable[Mapping[str, Any]],
     contact_rows: Iterable[Mapping[str, Any]],
+    call_rows: Iterable[Mapping[str, Any]] = (),
 ) -> bytes:
-    """Return a safe CRM workbook with ``Клиенты`` and ``Контакты`` sheets.
-
-    Required client information is represented by readable Russian headers.
-    Compatible camelCase aliases are accepted. The caller should provide
-    contacts already filtered to the same authorized companies; a contact's
-    company can be supplied as
-    ``company_name``/``companyName`` or resolved from ``client_id``/``clientId``.
-
-    Every user-controlled string is written as text.  Values whose first
-    non-space character could start an Excel formula receive a leading
-    apostrophe; INN, KPP and telephone columns additionally use Excel's Text
-    format to retain leading zeroes.
-    """
-    materialized_clients = list(client_rows)
-    materialized_contacts = list(contact_rows)
-    client_names = {
-        _value(row, "id", "client_id", "clientId"): _safe_text(
-            _value(row, "document_name", "documentName", "full_name", "fullName", "company_name", "companyName", "name")
-        )
-        for row in materialized_clients
-        if _value(row, "id", "client_id", "clientId") is not None
-    }
-
+    """Write one row per client, with linked contact and call detail sheets."""
     workbook = Workbook()
-    clients_sheet = workbook.active
-    clients_sheet.title = "Клиенты"
-    contacts_sheet = workbook.create_sheet("Контакты")
+    clients = workbook.active
+    _prepare_sheet(clients, "Клиенты", _CLIENT_COLUMNS)
+    contacts = workbook.create_sheet()
+    _prepare_sheet(contacts, "Контакты", _CONTACT_COLUMNS)
+    client_details = {}
+    for row_number, row in enumerate(client_rows, start=2):
+        name = row.get("document_name") or row.get("full_name") or row.get("name")
+        inn = row.get("inn")
+        _write_row(clients, row_number, (
+            name, row.get("city"), row.get("phone"), row.get("email"), row.get("contact_name"),
+            inn, row.get("kpp"), row.get("region"), row.get("website"), row.get("telegram"),
+            row.get("max_link"), row.get("tab_name"), row.get("personal_note"),
+            row.get("shared_note"), _date(row.get("reminder_at")),
+            _COLOR_LABELS.get(row.get("color_key")), row.get("phone_marks"),
+        ))
+        client_details[row.get("id")] = (name, inn, row_number)
 
-    _prepare_sheet(
-        clients_sheet,
-        CLIENT_HEADERS,
-        column_widths=_CLIENT_COLUMN_WIDTHS,
-    )
-    _prepare_sheet(
-        contacts_sheet,
-        CONTACT_HEADERS,
-        column_widths=_CONTACT_COLUMN_WIDTHS,
-    )
+    contact_number = 2
+    for row in contact_rows:
+        client = client_details.get(row.get("client_id"))
+        if client is None:
+            continue
+        name, inn, client_row = client
+        _write_row(contacts, contact_number, (
+            name, row.get("name"), row.get("phone"), row.get("email"), row.get("position"),
+            "Да" if row.get("is_primary") else "Нет", inn,
+        ))
+        _link_to_client(contacts, contact_number, client_row)
+        contact_number += 1
 
-    for row in materialized_clients:
-        values = [
-            _safe_text(_value(row, "document_name", "documentName", "full_name", "fullName", "company_name", "companyName", "name")),
-            _safe_text(_value(row, "inn", "INN")),
-            _safe_text(_value(row, "kpp", "KPP")),
-            _safe_text(_value(row, "city")),
-            _safe_text(_value(row, "website", "site")),
-            _safe_text(_value(row, "contact_name", "contactName", "primary_contact_name", "primaryContactName")),
-            _safe_text(_value(row, "phone", "telephone")),
-            _safe_text(_value(row, "email")),
-            _safe_text(_value(row, "telegram")),
-            _safe_text(_value(row, "max_link", "maxLink")),
-            _safe_text(_value(row, "last_comment", "lastComment", "comment", "notes")),
-            _as_excel_date(_value(row, "last_call_at", "lastCallAt", "call_at", "callAt")),
-            _as_excel_date(_value(row, "reminder_at", "reminderAt", "next_reminder_at", "nextReminderAt")),
-            _safe_text(_value(row, "tab_name", "tabName") or "Без вкладки"),
-            _sync_status_label(_value(row, "sync_status", "syncStatus", "onec_status", "onecStatus")),
-        ]
-        clients_sheet.append(values)
-        current_row = clients_sheet.max_row
-        _format_client_row(clients_sheet, current_row)
-        _apply_row_color(clients_sheet, current_row, _value(row, "color_key", "colorKey"))
+    calls = None
+    call_number = 2
+    for row in call_rows:
+        client = client_details.get(row.get("client_id"))
+        if client is None:
+            continue
+        if calls is None:
+            calls = workbook.create_sheet()
+            _prepare_sheet(calls, "Звонки", _CALL_COLUMNS)
+        name, inn, client_row = client
+        body = row.get("body")
+        _write_row(calls, call_number, (
+            name, _date(row.get("created_at")), body if row["personal"] else None,
+            None if row["personal"] else body, inn,
+        ))
+        _link_to_client(calls, call_number, client_row)
+        call_number += 1
 
-    for row in materialized_contacts:
-        company = _value(row, "company_name", "companyName", "company", "client_name", "clientName")
-        if company is None:
-            company = client_names.get(_value(row, "client_id", "clientId"), "")
-        contacts_sheet.append(
-            [
-                _safe_text(company),
-                _safe_text(_value(row, "name", "contact_name", "contactName")),
-                _safe_text(_value(row, "phone", "telephone")),
-                _safe_text(_value(row, "email")),
-                "Да" if _value(row, "is_primary", "isPrimary") else "Нет",
-            ]
-        )
-        _format_contact_row(contacts_sheet, contacts_sheet.max_row)
-
-    _finish_sheet(clients_sheet, len(CLIENT_HEADERS))
-    _finish_sheet(contacts_sheet, len(CONTACT_HEADERS))
+    for sheet in workbook:
+        sheet.auto_filter.ref = sheet.dimensions
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
 
 
-def _value(row: Mapping[str, Any], *keys: str) -> Any:
-    for key in keys:
-        if key in row and row[key] is not None:
-            return row[key]
-    return None
-
-
-def _safe_text(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value)
-    if text.lstrip().startswith(_FORMULA_PREFIXES):
-        return "'" + text
-    return text
-
-
-def _as_excel_date(value: Any) -> date | datetime | str:
-    if value is None or value == "":
-        return ""
-    if isinstance(value, datetime):
-        return value.astimezone(MOSCOW_TIMEZONE).replace(tzinfo=None) if value.tzinfo else value
-    if isinstance(value, date):
+def _date(value: str | None) -> datetime | str | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
         return value
-    if isinstance(value, str):
-        normalized = value.replace("Z", "+00:00")
-        try:
-            parsed = datetime.fromisoformat(normalized)
-        except ValueError:
-            return _safe_text(value)
-        return parsed.astimezone(MOSCOW_TIMEZONE).replace(tzinfo=None) if parsed.tzinfo else parsed
-    return _safe_text(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(_MOSCOW).replace(tzinfo=None)
 
 
-def _sync_status_label(value: Any) -> str:
-    labels = {
-        "linked": "Связан с 1С",
-        "synced": "Связан с 1С",
-        "local": "Локальный",
-        "pending": "Ожидает синхронизации",
-        "error": "Ошибка синхронизации",
-    }
-    text = _safe_text(value)
-    return labels.get(text.lower(), text)
+def _write_row(sheet, row: int, values) -> None:
+    for column, value in enumerate(values, start=1):
+        cell = sheet.cell(row, column)
+        if value is None:
+            continue
+        if isinstance(value, datetime):
+            cell.value = value
+            cell.number_format = "DD.MM.YYYY HH:MM"
+        else:
+            cell.value = ILLEGAL_CHARACTERS_RE.sub("", str(value))
+            # Explicit inline strings preserve leading zeroes and Excel never evaluates them.
+            cell.data_type = "s"
+            cell.number_format = "@"
+            cell.alignment = _WRAP
 
 
-def _prepare_sheet(sheet: Any, headers: tuple[str, ...], *, column_widths: tuple[int, ...]) -> None:
-    sheet.append(list(headers))
-    for cell in sheet[1]:
+def _link_to_client(sheet, row: int, client_row: int) -> None:
+    cell = sheet.cell(row, 1)
+    cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'Клиенты'!A{client_row}")
+    cell.font = _LINK_FONT
+
+
+def _prepare_sheet(sheet, title: str, columns: tuple[tuple[str, int], ...]) -> None:
+    sheet.title = title
+    sheet.freeze_panes = "A2"
+    sheet.append([header for header, _ in columns])
+    for column, (cell, (_, width)) in enumerate(zip(sheet[1], columns), start=1):
         cell.fill = _HEADER_FILL
         cell.font = _HEADER_FONT
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for column_index, width in enumerate(column_widths, start=1):
-        sheet.column_dimensions[get_column_letter(column_index)].width = width
-
-
-def _format_client_row(sheet: Any, row_number: int) -> None:
-    for column in (2, 3, 7):
-        sheet.cell(row_number, column).number_format = _TEXT_FORMAT
-    for column in (12, 13):
-        cell = sheet.cell(row_number, column)
-        if isinstance(cell.value, datetime):
-            cell.number_format = _DATE_FORMAT
-        elif isinstance(cell.value, date):
-            cell.number_format = _DATE_ONLY_FORMAT
-    sheet.cell(row_number, 11).alignment = Alignment(vertical="top", wrap_text=True)
-
-
-def _format_contact_row(sheet: Any, row_number: int) -> None:
-    sheet.cell(row_number, 3).number_format = _TEXT_FORMAT
-
-
-def _apply_row_color(sheet: Any, row_number: int, color_key: Any) -> None:
-    color = _ROW_COLOR_HEX.get(str(color_key or "").lower())
-    if color is None:
-        return
-    fill = PatternFill("solid", fgColor=color)
-    for cell in sheet[row_number]:
-        cell.fill = fill
-
-
-def _finish_sheet(sheet: Any, column_count: int) -> None:
-    sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = f"A1:{get_column_letter(column_count)}{sheet.max_row}"
+        cell.alignment = _WRAP
+        sheet.column_dimensions[get_column_letter(column)].width = width
