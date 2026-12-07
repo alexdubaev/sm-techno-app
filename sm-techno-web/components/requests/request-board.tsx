@@ -317,8 +317,9 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
     {listLoading && <output className="text-sm">Загрузка заявок…</output>}
   </>;
 
-  return <section aria-labelledby={requestId === null || mobile === false ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
-    className="grid w-full min-w-0 content-start gap-3 pb-4 md:gap-4">
+  return <>
+  <section aria-labelledby={requestId === null || mobile === false ? 'requests-heading' : undefined} data-mobile-request-detail={requestId !== null ? '' : undefined}
+    className={`grid w-full min-w-0 content-start gap-3 ${mobile && requestId === null && offerCreate ? 'crm-fab-scroll-region' : 'pb-4'} md:gap-4`}>
     {mobile !== null && (requestId === null || !mobile) && <RequestsToolbar mobile={mobile} filters={filters} setFilters={setFilters}
       activeCount={activeCount} reset={reset} showMine={role === 'manager' || role === 'admin'} presetCounts={presetCounts}
       stages={columns} stageCounts={stageCounts} visibleCount={visible.length} stale={Boolean(listing?.stale)} onRefresh={reloadAll}
@@ -373,9 +374,10 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
       </aside>
       {selectedDetail}
     </div>}
-    {mobile && requestId === null && offerCreate && <CrmFab label="Новая заявка" onClick={startCreate} />}
     {requestId === null && !canCreate && listing?.data && clientId && <p className="text-sm text-[var(--text-secondary)]">Создавать заявки может только менеджер или администратор.</p>}
-  </section>;
+  </section>
+  {mobile && requestId === null && offerCreate && <CrmFab label="Новая заявка" onClick={startCreate} />}
+  </>;
 }
 
 export default RequestBoard;

@@ -207,6 +207,8 @@ test('admin startup opens overview and personal sales remain available from the 
     session,
   );
   await page.goto('/');
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole('link', { name: 'Мои продажи →' }).click();
   await expect(page).toHaveURL(/\/manager$/);

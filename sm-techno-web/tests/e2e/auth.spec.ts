@@ -197,7 +197,7 @@ async function tabCycleWithinDialog(page: Page, dialog: Locator, tabbableCount: 
 test("CRM tab editor dialog traps focus in a cycle and restores the launcher after Escape", async ({ page }, testInfo) => {
   skipNonDesktopProject(testInfo);
   await login(page, "admin", ADMIN_PASSWORD);
-  await page.goto("/crm");
+  await page.goto("/crm?view=clients");
   const launcher = page.getByRole("button", { name: "+ Новая вкладка" });
   await expect(launcher).toBeVisible();
   await launcher.click();
@@ -216,7 +216,7 @@ test("CRM tab editor dialog traps focus in a cycle and restores the launcher aft
 test("CRM import dialog traps focus in a cycle and restores the launcher after Escape", async ({ page }, testInfo) => {
   skipNonDesktopProject(testInfo);
   await login(page, "admin", ADMIN_PASSWORD);
-  await page.goto("/crm");
+  await page.goto("/crm?view=clients");
   const launcher = page.getByRole("button", { name: "Загрузить клиентов" });
   await expect(launcher).toBeVisible();
   await launcher.click();

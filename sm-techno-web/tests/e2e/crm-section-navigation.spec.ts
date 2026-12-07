@@ -12,8 +12,11 @@ test('CRM keeps the same section menu when changing lists and using Back', async
   } else {
     await sidebar.getByRole('link', { name: 'CRM', exact: true }).click();
   }
-  await expect(page).toHaveURL(/\/crm\?view=clients(?:&|$)/);
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
   const menu = page.getByRole('navigation', { name: 'Разделы CRM' });
+  await expect(menu.getByRole('link', { name: 'Главная' })).toHaveAttribute('aria-current', 'page');
+  await menu.getByRole('link', { name: 'Клиенты' }).click();
+  await expect(page).toHaveURL(/\/crm\?view=clients(?:&|$)/);
   await expect(menu.getByRole('link', { name: 'Клиенты' })).toBeVisible();
   await expect(menu.locator('[aria-current="page"]')).toHaveText('Клиенты');
   const original = await menu.elementHandle();

@@ -129,6 +129,7 @@ test('start screen shows requests first: phone list and desktop board', async ({
     await page.screenshot({ path: testInfo.outputPath('requests-start-390.png') });
 
     const header = page.getByTestId('mobile-shell-header');
+    await items.first().hover();
     await page.mouse.wheel(0, 600);
     await expect(header).toHaveAttribute('data-collapsed', 'true');
     await expect(header).not.toBeInViewport();

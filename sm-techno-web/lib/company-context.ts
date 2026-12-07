@@ -36,7 +36,7 @@ export function withCompanyNavigation(href: string, companyId = activeCompanyId)
 }
 
 export function companyHome(company: Company) {
-  return company.role === 'supplier' ? '/supply' : '/manager';
+  return company.role === 'supplier' ? '/supply' : '/crm';
 }
 
 export function resolveTabCompany(items: Company[], userId: number) {

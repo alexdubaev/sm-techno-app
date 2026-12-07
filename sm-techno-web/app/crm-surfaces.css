@@ -91,6 +91,67 @@ html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria
     min-height: 16rem;
     flex: 1;
   }
+
+  .app-shell-frame > div:has(.crm-fab-footer) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  :is(.app-shell-main, .app-shell-content, .crm-layout):has(.crm-fab-footer) {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .crm-layout:has(.crm-fab-footer) > nav,
+  .app-shell-frame > div:has(.crm-fab-footer) > .app-shell-mobile-header {
+    flex: none;
+  }
+
+  .app-shell-main:has(.crm-fab-footer),
+  html[data-ui-theme='glassy'] .app-shell-main:has(.crm-fab-footer) {
+    padding-bottom: 12px;
+  }
+
+  .app-shell-frame > div:has(.crm-fab-footer) > .app-shell-dock {
+    position: relative;
+    inset: auto;
+    flex: none;
+  }
+
+  html[data-ui-theme='glassy'] .app-shell-frame > div:has(.crm-fab-footer) > .app-shell-dock {
+    margin: 0 9px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .crm-layout:has(.crm-fab-footer) > .crm-home-shell,
+  .crm-layout:has(.crm-fab-footer) > .crm-fab-scroll-region {
+    min-height: 0;
+    flex: 1;
+  }
+
+  .crm-home-shell {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .crm-home-scroll,
+  .crm-fab-scroll-region {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .crm-fab-footer {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+    padding: 0.5rem 0.25rem 0;
+  }
 }
 
 @media (pointer: coarse) {
@@ -373,40 +434,37 @@ html[data-ui-theme='glassy'] .crm-request-ui .app-action-button:not(.app-action-
 }
 
 /* Плавающая кнопка (components/crm/crm-fab.tsx): только телефон, над нижним доком. */
-.crm-request-ui .crm-fab {
-  position: fixed;
-  right: 1rem;
-  bottom: calc(5.5rem + env(safe-area-inset-bottom));
-  z-index: 41;
+.crm-fab {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 3.25rem;
-  padding: 0 1.25rem 0 1rem;
+  height: 3.25rem;
+  min-width: 3.25rem;
+  padding: 0 1rem;
   border: 1px solid color-mix(in srgb, var(--brand-yellow-hover) 60%, transparent);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--brand-yellow);
   color: var(--brand-dark);
   font-weight: 700;
   box-shadow: 0 10px 26px #07162e2e;
 }
 
-.crm-request-ui .crm-fab:hover {
+.crm-fab:hover {
   background: var(--brand-yellow-hover);
 }
 
-.crm-request-ui .crm-fab:focus-visible {
+.crm-fab:focus-visible {
   outline: 2px solid #966e05;
   outline-offset: 2px;
 }
 
-html[data-ui-theme='glassy'] .crm-request-ui .crm-fab {
+html[data-ui-theme='glassy'] .crm-fab {
   background: linear-gradient(160deg, #ffda52f0, #ffc400f0 55%, #f1ae00f0);
   backdrop-filter: blur(12px) saturate(120%);
 }
 
 @media (width >= 48rem) {
-  .crm-request-ui .crm-fab {
+  .crm-fab-footer {
     display: none;
   }
 }

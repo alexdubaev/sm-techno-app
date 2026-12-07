@@ -2,7 +2,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ActionQueuePage } from '@/components/crm/action-queue/action-queue-page';
 import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
 import { DuePicker, noDue } from '@/components/supply/request-chat';
 import {
@@ -13,11 +12,11 @@ import type { ActionItem, ActionQueue } from '@/lib/types';
 
 const LEGACY = '00000000000000000000000000000001';
 const SIRNICE = '00000000000000000000000000000002';
-const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }));
+const nav = vi.hoisted(() => ({ search: '', path: '/crm/actions', replace: vi.fn(), push: vi.fn() }));
 const auth = vi.hoisted(() => ({ companyId: '', role: 'manager' }));
 vi.mock('next/navigation', () => ({
-  usePathname: () => '/crm/actions',
-  useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
+  usePathname: () => nav.path,
+  useRouter: () => ({ replace: nav.replace, push: nav.push }),
   useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock('@/components/auth-provider', () => ({
@@ -64,7 +63,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   nav.search = '';
+  nav.path = '/crm/actions';
   nav.replace.mockReset();
+  nav.push.mockReset();
   auth.companyId = SIRNICE;
   auth.role = 'manager';
   vi.mocked(fetchActionQueue).mockResolvedValue(counted([]));
@@ -79,33 +80,54 @@ afterEach(() => {
   vi.mocked(closeCommercialOffer).mockReset();
 });
 
-describe('блок «Требует действия» на главной CRM', () => {
-  it('показывает 4 счётчика-ссылки, срочные у «пора связаться» и до 5 карточек', async () => {
+describe('главная CRM', () => {
+  it('показывает первую задачу и следующие три, без плиток пустых категорий', async () => {
+    nav.path = '/crm';
+    nav.search = `companyId=${SIRNICE}`;
     const many = Array.from({ length: 7 }, (_, index) => item({ key: `offer:${index}`, offer: { ...item().offer!, id: index, number: `КП-${index}` } }));
-    const contact = item({ key: 'offer:90', bucket: 'contact_due', primary_action: 'schedule_callback', urgent: true,
-      offer: { ...item().offer!, id: 90, number: 'КП-90', stage: 'sent' } });
-    vi.mocked(fetchActionQueue).mockResolvedValue(counted([...many, contact]));
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted(many));
     render(<ActionQueuePanel companyId={SIRNICE} />);
     const region = within(await screen.findByRole('region', { name: 'Требует действия' }));
-    expect(await region.findAllByRole('article')).toHaveLength(5);
-    const groups = within(region.getByRole('list', { name: 'Группы действий' })).getAllByRole('link');
-    expect(groups.map((link) => link.getAttribute('href'))).toEqual([
-      `/crm/actions?bucket=answer_no_offer&companyId=${SIRNICE}`, `/crm/actions?bucket=offer_not_sent&companyId=${SIRNICE}`,
-      `/crm/actions?bucket=contact_due&companyId=${SIRNICE}`, `/crm/actions?bucket=accepted_no_invoice&companyId=${SIRNICE}`,
-    ]);
-    expect(groups[2]).toHaveTextContent('срочных: 1');
-    expect(groups[1]).toHaveTextContent('7');
-    expect(region.getByRole('link', { name: 'Все действия' })).toHaveAttribute('href', `/crm/actions?companyId=${SIRNICE}`);
+    expect(await region.findAllByRole('article')).toHaveLength(3);
+    expect(region.getByRole('button', { name: /Показать все · 7/ })).toBeInTheDocument();
+    expect(region.queryByRole('list', { name: 'Группы действий' })).toBeNull();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(region.getByRole('button', { name: /Показать все/ }));
+    expect(nav.push).toHaveBeenLastCalledWith(`/crm?companyId=${SIRNICE}&queue=all`);
   });
 
-  it('при пустой очереди говорит, что делать нечего', async () => {
+  it('при пустой очереди говорит, что делать нечего и оставляет фильтры доступными по кнопке', async () => {
+    nav.path = '/crm';
     render(<ActionQueuePanel companyId={LEGACY} />);
-    expect(await screen.findByText(/Действий нет — все КП и ответы снабжения обработаны/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Все действия' })).toHaveAttribute('href', '/crm/actions');
+    expect(await screen.findByText(/Очередь пуста/)).toBeInTheDocument();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole('button', { name: 'Фильтры' }));
+    expect(screen.getByRole('group', { name: 'Тип задачи' })).toBeInTheDocument();
+  });
+
+  it('в раскрытом состоянии показывает все записи, которые вернул сервер', async () => {
+    nav.path = '/crm';
+    nav.search = `companyId=${SIRNICE}&queue=all`;
+    const many = Array.from({ length: 205 }, (_, index) => item({ key: `offer:${index}`, offer: { ...item().offer!, id: index, number: `КП-${index}` } }));
+    vi.mocked(fetchActionQueue).mockResolvedValue(counted(many));
+    render(<ActionQueuePanel companyId={SIRNICE} />);
+    expect(await screen.findAllByRole('article')).toHaveLength(205);
+  });
+
+  it('обозначает серверный предел категории, когда он достигнут', async () => {
+    nav.path = '/crm';
+    nav.search = `companyId=${SIRNICE}&queue=all&bucket=offer_not_sent`;
+    const many = Array.from({ length: 200 }, (_, index) => item({ key: `offer:${index}`, offer: { ...item().offer!, id: index, number: `КП-${index}` } }));
+    const response = counted(many);
+    response.counts.offer_not_sent = 201;
+    vi.mocked(fetchActionQueue).mockResolvedValue(response);
+    render(<ActionQueuePanel companyId={SIRNICE} />);
+    expect(await screen.findAllByRole('article')).toHaveLength(200);
+    expect(screen.getByText('Показаны первые 200 задач в категориях: КП готово, не отправлено.')).toBeInTheDocument();
   });
 
   it('при ошибке показывает «Повторить» и перезагружает', async () => {
     vi.mocked(fetchActionQueue).mockRejectedValueOnce(new Error('Сервер недоступен'));
+    nav.path = '/crm';
     render(<ActionQueuePanel companyId={LEGACY} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Сервер недоступен');
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Повторить' }));
@@ -114,46 +136,55 @@ describe('блок «Требует действия» на главной CRM',
   });
 });
 
-describe('страница /crm/actions', () => {
+describe('фильтры очереди на главной CRM', () => {
   it('читает группу, ответственного и «застрявшее» из адреса', async () => {
-    nav.search = `bucket=contact_due&responsible=6&stuck=1&companyId=${SIRNICE}`;
+    nav.path = '/crm';
+    nav.search = `queue=all&bucket=contact_due&responsible=6&stuck=1&companyId=${SIRNICE}`;
     auth.role = 'admin';
     vi.mocked(fetchActionQueue).mockResolvedValue(counted([
       item({ key: 'offer:1', bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, id: 1, number: 'КП-1', stage: 'sent' } }),
       item({ key: 'offer:2' }),
     ], { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }, { user_id: 6, name: 'Второй' }] }));
-    render(<ActionQueuePage />);
+    render(<ActionQueuePanel companyId={SIRNICE} />);
     expect(await screen.findAllByRole('article')).toHaveLength(1);
     expect(vi.mocked(fetchActionQueue).mock.calls[0][1]).toEqual({ bucket: undefined, responsibleId: 6, onlyStuck: true });
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Фильтры' }));
     expect(screen.getByRole('button', { name: /Отправлено, пора связаться/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('combobox', { name: 'Ответственный' })).toHaveValue('6');
   });
 
   it('пишет фильтры в адрес, сохраняя компанию', async () => {
-    nav.search = `companyId=${SIRNICE}`;
+    nav.path = '/crm';
+    nav.search = `companyId=${SIRNICE}&queue=all`;
     auth.role = 'admin';
     vi.mocked(fetchActionQueue).mockResolvedValue(counted([item()], { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }] }));
-    render(<ActionQueuePage />);
+    render(<ActionQueuePanel companyId={SIRNICE} />);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(await screen.findByRole('button', { name: 'Фильтры' }));
     await user.click(await screen.findByRole('button', { name: /КП готово, не отправлено/ }));
-    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&bucket=offer_not_sent`);
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm?companyId=${SIRNICE}&queue=all&bucket=offer_not_sent`);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Ответственный' }), '5');
-    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&responsible=5`);
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm?companyId=${SIRNICE}&queue=all&responsible=5`);
     await user.click(screen.getByRole('button', { name: /Только просроченные и без шага/ }));
-    expect(nav.replace).toHaveBeenLastCalledWith(`/crm/actions?companyId=${SIRNICE}&stuck=1`);
+    expect(nav.replace).toHaveBeenLastCalledWith(`/crm?companyId=${SIRNICE}&queue=all&stuck=1`);
   });
 
   it('у менеджера нет фильтра по ответственному', async () => {
     vi.mocked(fetchActionQueue).mockResolvedValue(counted([item()]));
-    render(<ActionQueuePage />);
+    nav.path = '/crm';
+    nav.search = 'queue=all';
+    render(<ActionQueuePanel companyId={SIRNICE} />);
     await screen.findAllByRole('article');
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Фильтры' }));
     expect(screen.queryByRole('combobox', { name: 'Ответственный' })).toBeNull();
   });
 
   it('у наблюдателя карточки без кнопок действий, но со ссылкой в запись', async () => {
     auth.role = 'observer';
     vi.mocked(fetchActionQueue).mockResolvedValue(counted([item({ can_write: false })], { can_filter_responsible: true }));
-    render(<ActionQueuePage />);
+    nav.path = '/crm';
+    nav.search = 'queue=all';
+    render(<ActionQueuePanel companyId={SIRNICE} />);
     const card = within(await screen.findByRole('article'));
     expect(card.queryByRole('button')).toBeNull();
     expect(card.getByRole('link', { name: /КП-20261205-101500/ })).toHaveAttribute('href', `/commercial-offers/34?companyId=${SIRNICE}`);
@@ -163,8 +194,10 @@ describe('страница /crm/actions', () => {
 describe('карточка очереди', () => {
   async function open(entry: ActionItem, companyId = SIRNICE) {
     auth.companyId = companyId;
+    nav.path = '/crm';
+    nav.search = 'queue=all';
     vi.mocked(fetchActionQueue).mockResolvedValue(counted([entry]));
-    render(<ActionQueuePage />);
+    render(<ActionQueuePanel companyId={companyId} />);
     return within(await screen.findByRole('article'));
   }
 
@@ -244,7 +277,9 @@ describe('карточка очереди', () => {
       [item({ bucket: 'contact_due', primary_action: 'schedule_callback', offer: { ...item().offer!, stage: 'sent' } })],
       { can_filter_responsible: true, responsibles: [{ user_id: 5, name: 'Менеджер' }, { user_id: 6, name: 'Второй' }] },
     ));
-    render(<ActionQueuePage />);
+    nav.path = '/crm';
+    nav.search = 'queue=all';
+    render(<ActionQueuePanel companyId={SIRNICE} />);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(await screen.findByRole('button', { name: 'Назначить перезвон' }));
     await user.click(screen.getByRole('button', { name: 'Через 3 дня в 10:00' }));

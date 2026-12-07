@@ -98,7 +98,8 @@ describe('«Требуют внимания» у менеджера', () => {
     await attention().findAllByRole('link');
     const fab = screen.getByRole('link', { name: 'Новая заявка' });
     expect(fab).toHaveClass('crm-fab');
-    expect(fab.closest('.crm-request-ui')).toBe(container.firstElementChild);
+    expect(fab.closest('.crm-fab-footer')).not.toBeNull();
+    expect(container.firstElementChild).toHaveClass('crm-home-shell');
     const params = target(fab);
     expect(new URL(fab.getAttribute('href')!, 'http://x').pathname).toBe('/requests');
     expect(params.get('new')).toBe('1');
