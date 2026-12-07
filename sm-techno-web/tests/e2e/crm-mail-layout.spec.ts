@@ -85,7 +85,8 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
         const link = tab?.getBoundingClientRect();
         const badge = tab?.querySelector('.crm-section-counter')?.getBoundingClientRect();
         return link && range.getClientRects().length === 1 && text.left >= link.left - 1 && text.right <= link.right + 1
-          && (!badge || badge.bottom <= text.top + 1);
+          && (!badge || (badge.left >= text.right - 1 && badge.right <= link.right + 1
+            && Math.abs((badge.top + badge.bottom) - (text.top + text.bottom)) <= 4));
       }))).toBe(true);
       await expect.poll(async () => {
         const [mail, dock] = await Promise.all([
