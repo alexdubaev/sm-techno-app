@@ -1,0 +1,10 @@
+/* The surrounding CRM cannot set touch-action inside these documents. */
+@media (pointer: coarse) {
+  html {
+    touch-action: pan-x pan-y;
+  }
+
+  body.mce-content-body[contenteditable='true'] {
+    font-size: 16px;
+  }
+}

@@ -93,6 +93,12 @@ html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria
   }
 }
 
+@media (pointer: coarse) {
+  .crm-mail-settings :is(input, select) {
+    font-size: 16px;
+  }
+}
+
 .crm-mail-inbox {
   height: 72dvh;
   min-height: 20rem;

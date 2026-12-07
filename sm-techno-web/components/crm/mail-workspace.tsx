@@ -197,7 +197,7 @@ function MailWorkspace({ companyId, mode, isAdmin }: { companyId: string; mode: 
     </section>;
   }
 
-  return <div className="space-y-3 text-[var(--text-primary)]">
+  return <div className="crm-mail-settings space-y-3 text-[var(--text-primary)]">
     <section aria-label="Подключение ящика" className="app-surface space-y-4 rounded-2xl border border-[var(--border-color)] bg-[var(--panel-bg)] p-4 sm:p-5">
       {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {!account ? <form onSubmit={connect} className="max-w-xl space-y-3">

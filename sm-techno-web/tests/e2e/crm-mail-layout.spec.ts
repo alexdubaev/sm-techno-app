@@ -52,6 +52,9 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
   await expect(page.getByLabel('Новый пароль почты')).not.toBeVisible();
   await page.getByText('Сменить пароль', { exact: true }).click();
   await expect(page.getByLabel('Новый пароль почты')).toBeVisible();
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+    await expect(page.getByLabel('Новый пароль почты')).toHaveCSS('font-size', '16px');
+  }
   await expect(page.getByLabel('Домен', { exact: true })).not.toBeVisible();
   await page.getByText('Профили доменов почты', { exact: true }).click();
   await expect(page.getByLabel('Домен', { exact: true })).toBeVisible();

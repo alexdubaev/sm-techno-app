@@ -1,3 +1,5 @@
+@import url("touch-scroll.css");
+
 /* CRM tokens from app/globals.css, app/glassy.css and app/crm-surfaces.css. */
 :root {
   --mail-font: "Segoe UI Variable", "Segoe UI", Arial, sans-serif;
