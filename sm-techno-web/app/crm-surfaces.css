@@ -6,10 +6,96 @@ html:has(.crm-layout) {
   html:has(.crm-layout) { scrollbar-gutter: stable; }
 }
 
+.crm-layout .crm-section-nav {
+  border-radius: var(--app-control-radius);
+  padding: 3px;
+}
+
+.crm-layout .crm-section-link {
+  color: var(--text-primary);
+}
+
+.crm-layout .crm-section-nav .crm-section-link[aria-current='page'] {
+  background: var(--brand-dark);
+  color: #fff;
+}
+
+html[data-ui-theme='glassy'] .crm-layout .crm-section-nav {
+  box-shadow: var(--glass-shadow);
+}
+
+html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria-current='page'] {
+  background: linear-gradient(140deg, #203652, #07162e);
+}
+
 @media (width < 48rem) {
   .crm-layout:has([data-mobile-request-detail]) > nav {
     display: none;
   }
+
+  .crm-layout .crm-section-nav {
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .crm-layout .crm-section-link {
+    min-width: 0;
+    min-height: 34px;
+    flex: 1 1 auto;
+    gap: 3px;
+    padding: 0 2px;
+    font-size: clamp(0.625rem, 3vw, 0.75rem);
+    font-weight: 500;
+    line-height: 1.15;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .crm-layout .crm-section-link[aria-current='page'] {
+    font-weight: 650;
+  }
+
+  .crm-layout .crm-section-counter {
+    min-width: 0.875rem;
+    padding-inline: 3px;
+    min-height: 14px;
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .crm-layout .crm-section-link:not([aria-current='page']) .crm-section-counter {
+    background: color-mix(in srgb, var(--brand-dark) 9%, transparent);
+  }
+
+  .app-shell-frame > div:has(.crm-mail-inbox) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  :is(.app-shell-main, .app-shell-content, .crm-layout):has(.crm-mail-inbox) {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .crm-layout:has(.crm-mail-inbox) > nav,
+  .app-shell-frame > div:has(.crm-mail-inbox) > .app-shell-mobile-header {
+    flex: none;
+  }
+
+  .crm-layout .crm-mail-inbox {
+    height: auto;
+    min-height: 16rem;
+    flex: 1;
+  }
+}
+
+.crm-mail-inbox {
+  height: 72dvh;
+  min-height: 20rem;
 }
 
 .crm-request-ui {

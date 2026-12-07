@@ -7,7 +7,7 @@ import { Suspense } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ActionCard } from '@/components/crm/action-queue/action-card';
 import { useActionQueue } from '@/components/crm/action-queue/use-action-queue';
-import { BUCKET_LABELS, BUCKETS, type ActionBucket } from '@/components/offers/offer-status';
+import { BUCKET_LABELS, BUCKETS, countActionQueue, type ActionBucket } from '@/components/offers/offer-status';
 import { requestUi } from '@/components/requests/request-api';
 
 const tabClass = 'min-h-11 px-3 text-sm';
@@ -35,7 +35,7 @@ function QueueContent({ companyId }: { companyId: string }) {
   }
 
   const items = (data?.items ?? []).filter((item) => !bucket || item.bucket === bucket);
-  const total = data ? BUCKETS.reduce((sum, name) => sum + data.counts[name], 0) : 0;
+  const total = data ? countActionQueue(data.counts) : 0;
 
   return <div className="grid min-w-0 gap-3">
     <section className="crm-panel min-w-0 p-3" aria-labelledby="crm-actions-title" aria-busy={loading}>

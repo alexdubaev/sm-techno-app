@@ -1,12 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { ApiRequestError } from '@/lib/api';
 import { useAuth } from '@/components/auth-provider';
 import { MAIL_CHANGED_EVENT, mailRequest, type MailUnread } from '@/lib/mail';
 
 type DisplayCount = { companyId: string; userId: number; accountId: string | null; count: number | null; stale: boolean };
 const storageKey = (companyId: string, userId: number) => `sm-techno-mail-unread:${companyId}:${userId}`;
+
+export function CrmCountBadge(props: ComponentProps<'span'>) {
+  return <span {...props} className="crm-section-counter inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--brand-yellow)] px-0.5 text-[10px] font-bold leading-tight text-[#07162E] md:min-w-5 md:px-1.5 md:py-0.5 md:text-[11px]" />;
+}
 
 export function MailUnreadBadge() {
   const { companyId, user } = useAuth();
@@ -91,9 +95,8 @@ export function MailUnreadBadge() {
   }, [companyId, user?.id]);
 
   if (!companyId || !user?.id || !display || display.companyId !== companyId || display.userId !== user.id) return null;
-  return <span aria-label={display.stale ? display.count === null ? 'Связь с почтой недоступна' : `Непрочитанных писем: ${display.count}, данные устарели` : `Непрочитанных писем: ${display.count}`}
-    title={display.stale ? 'Не удалось обновить счётчик' : undefined}
-    className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--brand-yellow)] px-1.5 py-0.5 text-[11px] font-bold text-[#07162E]">
+  return <CrmCountBadge aria-label={display.stale ? display.count === null ? 'Связь с почтой недоступна' : `Непрочитанных писем: ${display.count}, данные устарели` : `Непрочитанных писем: ${display.count}`}
+    title={display.stale ? 'Не удалось обновить счётчик' : undefined}>
     {display.stale ? display.count === null ? '!' : `${display.count} ·` : display.count}
-  </span>;
+  </CrmCountBadge>;
 }

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ChevronRight, Mail } from "lucide-react";
+import Link from "next/link";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
@@ -11,6 +13,7 @@ import { SettingsShell } from "@/components/settings/shared/settings-shell";
 import { fetchUsers } from "@/lib/api";
 import { StockShortcutsPanel } from "@/components/stock/stock-shortcuts-panel";
 import { CompanySwitcher } from "@/components/settings/company-switcher";
+import { withCompanyContext } from "@/lib/company-context";
 
 type UserCounts = {
   total: number;
@@ -18,7 +21,7 @@ type UserCounts = {
 };
 
 export default function SettingsPage() {
-  const { isAdmin, isObserver, company } = useAuth();
+  const { isAdmin, isObserver, company, companyId } = useAuth();
   const isLegacy = company?.isLegacy ?? true;
 
   return (
@@ -26,6 +29,16 @@ export default function SettingsPage() {
       <SettingsShell title="Настройки" description={isAdmin && isLegacy ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
         <div className="mb-6"><CompanySwitcher /></div>
         <AppearanceSettings />
+        {(company?.role === "admin" || company?.role === "manager") && (
+          <Link
+            href={withCompanyContext("/settings/mail", companyId)}
+            className="app-surface mb-6 flex min-h-12 items-center gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--panel-bg)] px-4 py-2 text-sm font-semibold text-[var(--text-primary)] hover:border-[var(--text-secondary)]"
+          >
+            <Mail size={18} aria-hidden="true" />
+            <span className="flex-1">Почта</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        )}
         {isLegacy && !isObserver && <StockShortcutsPanel />}
         {(isAdmin && isLegacy || isObserver) && <AdminSettingsLanding showOneC={isLegacy} />}
       </SettingsShell>
