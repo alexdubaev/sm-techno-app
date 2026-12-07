@@ -70,7 +70,8 @@ function storedToken(value: string | null) {
   }
 }
 
-async function revokeMailBeforeSwitch(companyId: string) {
+async function revokeMailBeforeSwitch(companyId: string, role?: Company['role']) {
+  if (role === 'observer' || role === 'supplier') return;
   try {
     const token = loadAuthSessionFromStorage()?.token;
     if (!token) return;
@@ -123,7 +124,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         previousCompany ??= window.sessionStorage.getItem(`sm-techno-active-company:${userId}`);
       } catch { /* Browser storage is optional. */ }
       if (previousCompany && previousCompany !== nextCompany?.id) {
-        await revokeMailBeforeSwitch(previousCompany);
+        const previousRole = nextAccess.items.find(({ id }) => id === previousCompany)?.role;
+        await revokeMailBeforeSwitch(previousCompany, previousRole);
         if (!isCurrent()) return;
         invalidateApiCache();
       }
@@ -386,7 +388,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!session || !target || companyId === company?.id) return;
     const navigate = async () => {
       const current = sessionRevisionRef.current;
-      if (company?.id) await revokeMailBeforeSwitch(company.id);
+      if (company) await revokeMailBeforeSwitch(company.id, company.role);
       if (current !== sessionRevisionRef.current) return;
       rememberCompany(session.user.id, companyId);
       // A fresh document cancels in-flight page work and resets data held outside React.

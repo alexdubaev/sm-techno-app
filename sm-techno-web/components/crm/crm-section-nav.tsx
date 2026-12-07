@@ -34,11 +34,11 @@ export function CrmSectionNav() {
   );
   // Полоса из одной вкладки (снабженец) ничего не переключает — не показываем.
   if (visible.length < 2) return null;
-  return <nav className="crm-panel mb-3 flex flex-wrap gap-1.5 p-2 md:gap-2" aria-label="Разделы CRM">
+  return <nav className="crm-panel mb-3 flex gap-1 p-2 max-md:overflow-x-auto md:flex-wrap md:gap-2" aria-label="Разделы CRM">
     {visible.map(({ id, path, label, icon: Icon }) => <Link key={id}
       href={withCompanyContext(path, companyId)} aria-current={active === id ? 'page' : undefined}
-      className={`app-action-button ${active === id ? '' : 'app-action-button--secondary'} min-h-11 flex-1 gap-1.5 px-1 text-xs min-[370px]:text-sm md:flex-none md:px-4`}>
-      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      className={`app-action-button ${active === id ? '' : 'app-action-button--secondary'} min-h-11 flex-auto px-1 max-md:text-xs! md:flex-none md:px-4`}>
+      <Icon className="hidden size-4 shrink-0 md:block" aria-hidden="true" />
       {label}{id === 'mail' && <MailUnreadBadge />}
     </Link>)}
   </nav>;
