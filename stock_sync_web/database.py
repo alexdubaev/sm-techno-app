@@ -524,6 +524,7 @@ class WebDatabase(Database):
         ("2026-12-05-request-offers-v1", "_add_request_offers"),
         ("2026-12-06-offer-actions-v1", "_add_offer_actions"),
         ("2026-12-07-personal-mail-v1", "_add_personal_mail"),
+        ("2026-12-08-incoming-mail-pilot-v1", "_add_incoming_mail_pilot"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -544,6 +545,11 @@ class WebDatabase(Database):
     @staticmethod
     def _add_personal_mail(conn: sqlite3.Connection) -> None:
         from stock_sync_web.mail_accounts import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_incoming_mail_pilot(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.incoming_mail_store import migrate
         migrate(conn)
 
     @staticmethod
@@ -690,6 +696,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-08-incoming-mail-pilot-v1":
+            from stock_sync_web.incoming_mail_store import migration_present
+            return migration_present(conn)
         if version == "2026-12-07-personal-mail-v1":
             tables = {"mail_accounts", "mail_domain_profiles"}
             return tables <= {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -2163,88 +2172,93 @@ class WebDatabase(Database):
         return len(records)
 
     def create_crm_client_card(self, values: dict[str, Any], *, owner_user_id: int | None = None) -> dict[str, Any]:
+        with self.transaction() as conn:
+            return self.create_crm_client_card_in_tx(conn, values, owner_user_id=owner_user_id)
+
+    def create_crm_client_card_in_tx(
+        self, conn: sqlite3.Connection, values: dict[str, Any], *, owner_user_id: int | None = None
+    ) -> dict[str, Any]:
         document_name = str(values.get("document_name") or "").strip()
         if not document_name:
             raise ValueError("Укажите наименование для документов.")
 
         now = utc_now()
-        with self.transaction() as conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO crm_clients(
-                    name,
-                    legal_type,
-                    document_name,
-                    full_name,
-                    inn,
-                    kpp,
-                    is_buyer,
-                    is_supplier,
-                    is_inactive,
-                    bank_name_or_bik,
-                    bank_name,
-                    bank_bik,
-                    bank_account,
-                    correspondent_account,
-                    contact_person,
-                    city,
-                    website,
-                    email,
-                    email_note,
-                    phone,
-                    phone_note,
-                    legal_address,
-                    actual_address,
-                    ogrn,
-                    signer_position,
-                    signer_name,
-                    signer_basis,
-                    notes,
-                    crm_owner_user_id,
-                    sync_status,
-                    created_at,
-                    updated_at
-                )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?)
-                """,
-                (
-                    document_name,
-                    values.get("legal_type") or "legal_entity",
-                    document_name,
-                    values.get("full_name") or document_name,
-                    values.get("inn") or None,
-                    values.get("kpp") or None,
-                    1 if values.get("is_buyer") else 0,
-                    1 if values.get("is_supplier") else 0,
-                    1 if values.get("is_inactive") else 0,
-                    values.get("bank_name_or_bik") or None,
-                    values.get("bank_name") or None,
-                    values.get("bank_bik") or None,
-                    values.get("bank_account") or None,
-                    values.get("correspondent_account") or None,
-                    values.get("contact_person") or None,
-                    values.get("city") or None,
-                    values.get("website") or None,
-                    values.get("email") or None,
-                    values.get("email_note") or None,
-                    values.get("phone") or None,
-                    values.get("phone_note") or None,
-                    values.get("legal_address") or None,
-                    values.get("actual_address") or None,
-                    values.get("ogrn") or None,
-                    values.get("signer_position") or None,
-                    values.get("signer_name") or None,
-                    values.get("signer_basis") or None,
-                    values.get("notes") or None,
-                    owner_user_id,
-                    now,
-                    now,
-                ),
+        cursor = conn.execute(
+            """
+            INSERT INTO crm_clients(
+                name,
+                legal_type,
+                document_name,
+                full_name,
+                inn,
+                kpp,
+                is_buyer,
+                is_supplier,
+                is_inactive,
+                bank_name_or_bik,
+                bank_name,
+                bank_bik,
+                bank_account,
+                correspondent_account,
+                contact_person,
+                city,
+                website,
+                email,
+                email_note,
+                phone,
+                phone_note,
+                legal_address,
+                actual_address,
+                ogrn,
+                signer_position,
+                signer_name,
+                signer_basis,
+                notes,
+                crm_owner_user_id,
+                sync_status,
+                created_at,
+                updated_at
             )
-            row = conn.execute(
-                self._crm_client_select() + " WHERE id = ?",
-                (int(cursor.lastrowid),),
-            ).fetchone()
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?)
+            """,
+            (
+                document_name,
+                values.get("legal_type") or "legal_entity",
+                document_name,
+                values.get("full_name") or document_name,
+                values.get("inn") or None,
+                values.get("kpp") or None,
+                1 if values.get("is_buyer") else 0,
+                1 if values.get("is_supplier") else 0,
+                1 if values.get("is_inactive") else 0,
+                values.get("bank_name_or_bik") or None,
+                values.get("bank_name") or None,
+                values.get("bank_bik") or None,
+                values.get("bank_account") or None,
+                values.get("correspondent_account") or None,
+                values.get("contact_person") or None,
+                values.get("city") or None,
+                values.get("website") or None,
+                values.get("email") or None,
+                values.get("email_note") or None,
+                values.get("phone") or None,
+                values.get("phone_note") or None,
+                values.get("legal_address") or None,
+                values.get("actual_address") or None,
+                values.get("ogrn") or None,
+                values.get("signer_position") or None,
+                values.get("signer_name") or None,
+                values.get("signer_basis") or None,
+                values.get("notes") or None,
+                owner_user_id,
+                now,
+                now,
+            ),
+        )
+        row = conn.execute(
+            self._crm_client_select() + " WHERE id = ?",
+            (int(cursor.lastrowid),),
+        ).fetchone()
         return dict(row)
 
     def upsert_crm_clients_from_counterparties(self, records: list[dict[str, Any]]) -> int:
