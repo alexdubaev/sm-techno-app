@@ -85,7 +85,10 @@ test('the embedded inbox and HTML editor limit touch gestures to scrolling', asy
     const mail = inbox(page);
     await expect(mail.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
     await mail.locator('a.compose:visible').first().click();
-    await mail.locator('#editor-selector').evaluate((select) => {
+    const format = mail.locator('#editor-selector');
+    await expect.poll(() => format.evaluate(() =>
+      !!window.rcmail?.commands['toggle-editor']).catch(() => false)).toBe(true);
+    await format.evaluate((select) => {
       select.value = 'html';
       select.dispatchEvent(new Event('change', {bubbles: true}));
     });
