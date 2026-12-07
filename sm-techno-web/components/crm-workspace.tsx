@@ -1,5 +1,6 @@
 "use client";
 
+import type { CrmExportScope } from "@/lib/types";
 import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
@@ -938,16 +939,19 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     setOwnershipFilters(defaultCrmOwnershipFilters);
   };
 
-  const exportCrm = async (scope: "all" | "tab") => {
-    if (scope === "tab" && activeTab === "primary") {
-      setError("Для вкладки «Клиенты 1С» доступна только выгрузка всех клиентов.");
-      return;
-    }
+  const exportCrm = async (scope: CrmExportScope) => {
+    if (isExporting || isLoading || (scope === "tab" && activeTab === "primary")) return;
+    const tabId = activeTab === "primary" || scope === "all" ? undefined : activeTab;
     setIsExporting(true);
     setError(null);
+    setNotice(null);
     try {
-      await downloadCrmExportFile({ scope, tabId: activeTab === "primary" ? undefined : activeTab, ownerId });
-      setNotice(scope === "tab" ? "Выгрузка текущей вкладки началась." : "Выгрузка всех клиентов началась.");
+      await downloadCrmExportFile(scope === "view"
+        ? { scope, tabId, ownerId, clientIds: visibleClients.map(({ id }) => id) }
+        : { scope, tabId, ownerId });
+      setNotice(scope === "view" && visibleClients.length === 0
+        ? "В текущем срезе нет клиентов. Выгружен файл с заголовками."
+        : "Выгрузка Excel началась.");
     } catch (cause) {
       setError(errorMessage(cause, "Не удалось выгрузить CRM в Excel."));
     } finally {
@@ -1160,8 +1164,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
           {!isPrimaryArchiveView ? <details className="relative">
             <summary className="flex h-10 cursor-pointer list-none items-center rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD]">{isExporting ? "Выгружаем…" : "Выгрузить Excel"}</summary>
             <div className="absolute right-0 z-20 mt-1 grid w-52 gap-1 rounded-[12px] border border-[var(--border-color)] bg-white p-2 shadow-[0_12px_28px_rgba(7,22,46,0.16)]">
-              <button type="button" disabled={isExporting} onClick={() => void exportCrm("all")} className="rounded-[8px] px-2 py-2 text-left text-[11px] font-semibold hover:bg-[#F6F8FB] disabled:opacity-60">Все клиенты</button>
-              <button type="button" disabled={isExporting || activeTab === "primary"} onClick={() => void exportCrm("tab")} className="rounded-[8px] px-2 py-2 text-left text-[11px] font-semibold hover:bg-[#F6F8FB] disabled:opacity-60">Текущая вкладка</button>
+              <button type="button" disabled={isLoading || isExporting} onClick={() => void exportCrm("view")} className="rounded-[8px] px-2 py-2 text-left text-[11px] font-semibold hover:bg-[#F6F8FB] disabled:opacity-60">Текущий срез</button>
+              {activeTab !== "primary" ? <button type="button" disabled={isLoading || isExporting} onClick={() => void exportCrm("tab")} className="rounded-[8px] px-2 py-2 text-left text-[11px] font-semibold hover:bg-[#F6F8FB] disabled:opacity-60">Вся личная вкладка</button> : null}
+              <button type="button" disabled={isLoading || isExporting} onClick={() => void exportCrm("all")} className="rounded-[8px] px-2 py-2 text-left text-[11px] font-semibold hover:bg-[#F6F8FB] disabled:opacity-60">Все доступные клиенты</button>
             </div>
           </details> : null}
           {canEditWorkspace && !usesAllocation && !isPrimaryArchiveView ? <button data-app-action="secondary" type="button" onClick={() => setIsImportDialogOpen(true)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD]">Загрузить клиентов</button> : null}

@@ -85,6 +85,13 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
                 raise ValueError("В книге слишком много строк или колонок.")
             iterator = sheet.iter_rows()
             header = [text(cell.value) for cell in next(iterator, ())]
+            # Workspace reports use the user-facing "Клиент" label.
+            workspace_report = "Клиент" in header and "Компания" not in header
+            if workspace_report:
+                header[header.index("Клиент")] = "Компания"
+                if name == "Клиенты" and "Контактное лицо" in header and "Основной контакт" not in header:
+                    header[header.index("Контактное лицо")] = "Основной контакт"
+
             columns[name] = header
             required = "Компания" if name == "Клиенты" else "Контактное лицо"
             if required not in header or len([h for h in header if h]) != len(set(h for h in header if h)):
@@ -93,6 +100,11 @@ def read_crm_workbook(content: bytes) -> WorkbookRows:
                 if not any(text(cell.value) for cell in cells):
                     continue
                 row = {key: text(cell.value) for key, cell in zip(header, cells) if key}
+                # In this report the displayed channels can belong to a separate person.
+                if workspace_report and name == "Клиенты" and (original := row.get("Контакт в карточке")):
+                    row["Основной контакт"] = "" if original == "—" else original
+                    row.pop("Телефон", None)
+                    row.pop("Почта", None)
                 row["_row"] = number
                 for key, cell in zip(header, cells):
                     if cell.data_type == "f":

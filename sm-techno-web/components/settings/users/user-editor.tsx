@@ -1,5 +1,6 @@
 'use client';
 
+import { LEGACY_COMPANY_ID, type Company } from '@/lib/company-context';
 import { appUserRoleLabels, type AppUserRole } from '@/lib/types';
 import type { SettingsUser } from './users-settings';
 import styles from './users.module.css';
@@ -13,6 +14,7 @@ export type UserDraft = {
   appPassword: string;
   confirmPassword: string;
   onecPassword: string;
+  managerCompanyAccess: Record<string, boolean>;
 };
 
 export function buildUserDraft(user?: SettingsUser | null): UserDraft {
@@ -25,6 +27,7 @@ export function buildUserDraft(user?: SettingsUser | null): UserDraft {
     appPassword: '',
     confirmPassword: '',
     onecPassword: '',
+    managerCompanyAccess: user?.managerCompanyAccess ?? {},
   };
 }
 
@@ -107,22 +110,54 @@ export function UserEditor({
   );
 }
 
+export function ManagerCompanyEditor({ companies, value, previous, disabled, onChange }: {
+  companies: readonly Pick<Company, 'id' | 'name'>[];
+  value: Record<string, boolean>;
+  previous?: Record<string, boolean>;
+  disabled: boolean;
+  onChange: (value: Record<string, boolean>) => void;
+}) {
+  const visible = companies.filter(({ id }) => !previous || Object.hasOwn(previous, id));
+  if (!visible.length) return null;
+  return (
+    <fieldset className={styles.section} disabled={disabled}>
+      <legend className={styles.secretLabel}>Доступ менеджера к компаниям</legend>
+      <div className={styles.fields}>
+        {visible.map(({ id, name }) => (
+          <label key={id} className={styles.check}>
+            <input type="checkbox" checked={value[id] ?? false}
+              onChange={(event) => onChange({ ...value, [id]: event.target.checked })} />
+            {name}
+          </label>
+        ))}
+      </div>
+      {previous?.[LEGACY_COMPANY_ID] && !value[LEGACY_COMPANY_ID] ? (
+        <output className={styles.hint}>
+          При сохранении подключённые к СМ ТЕХНО iPhone будут отключены. Их потребуется привязать заново.
+        </output>
+      ) : null}
+    </fieldset>
+  );
+}
+
 export function CreateUserCredentials({
   draft,
   onChange,
   disabled,
+  sharedPasswordLabel = false,
 }: {
   draft: UserDraft;
   onChange: (patch: Partial<UserDraft>) => void;
   disabled: boolean;
+  sharedPasswordLabel?: boolean;
 }) {
   return (
     <>
       <section className={styles.section}>
-        <h3>Доступ в СМ ТЕХНО</h3>
+        <h3>{sharedPasswordLabel ? "Доступ в CRM" : "Доступ в СМ ТЕХНО"}</h3>
         <div className={styles.fields}>
           <label className={styles.field}>
-            Пароль СМ ТЕХНО
+            {sharedPasswordLabel ? "Пароль CRM" : "Пароль СМ ТЕХНО"}
             <input
               className={styles.input}
               type="password"

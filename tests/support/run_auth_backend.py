@@ -132,6 +132,8 @@ def main() -> None:
 
         seed_request_quotes(stock_sync_api, admin, operator, tenant)
         install_offer_stock_fixture(stock_sync_api)
+        from tests.support.crm_export_e2e import install_crm_export_fixture
+        install_crm_export_fixture(stock_sync_api)
 
         uvicorn.run(stock_sync_api.app, host=host, port=port, log_level="warning")
 

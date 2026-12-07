@@ -1193,6 +1193,7 @@ class WebDatabase(Database):
         onec_username: str = "",
         onec_password: str = "",
         is_active: bool = True,
+        set_company_access: Callable[[sqlite3.Connection, int], None] | None = None,
     ) -> int:
         normalized_username = username.strip().lower()
         if not normalized_username:
@@ -1231,7 +1232,10 @@ class WebDatabase(Database):
                    VALUES (?, 'В работе', 'work', 0, ?, ?)""",
                 (int(cursor.lastrowid), now, now),
             )
-        return int(cursor.lastrowid)
+            user_id = int(cursor.lastrowid)
+            if set_company_access is not None:
+                set_company_access(conn, user_id)
+        return user_id
 
     def update_user_profile(
         self,
@@ -1298,11 +1302,12 @@ class WebDatabase(Database):
         user_id: int,
         *,
         role: str | None,
-        is_active: bool,
+        is_active: bool | None,
         full_name: str | None = None,
         onec_username: str | None = None,
         onec_password: str | None = None,
         new_password: str | None = None,
+        set_company_access: Callable[[sqlite3.Connection, int], None] | None = None,
     ) -> None:
         """Update an account and its session policy in one transaction."""
         password_change = bool(new_password and new_password.strip())
@@ -1327,6 +1332,8 @@ class WebDatabase(Database):
                 raise ValueError("Пользователь не найден.")
 
             normalized_role = self._normalize_role(existing["role"] if role is None else role)
+            if is_active is None:
+                is_active = bool(existing["is_active"])
             if (
                 str(existing["role"] or "") == "admin"
                 and bool(existing["is_active"])
@@ -1337,6 +1344,9 @@ class WebDatabase(Database):
                 ).fetchone()
                 if int(active_admins["total"] if active_admins else 0) <= 1:
                     raise ValueError("Нельзя отключить или разжаловать последнего администратора.")
+
+            if set_company_access is not None:
+                set_company_access(conn, user_id)
 
             conn.execute(
                 """

@@ -270,6 +270,7 @@ export type AppUserPayload = {
   role: AppUser["role"];
   onecUsername: string;
   onecPassword: string;
+  managerCompanyAccess?: Record<string, boolean>;
 };
 
 export type AppUserUpdatePayload = {
@@ -279,6 +280,8 @@ export type AppUserUpdatePayload = {
   isActive: boolean;
   onecUsername: string;
   onecPassword?: string;
+  managerCompanyAccess?: Record<string, boolean>;
+  managerCompanyUsername?: string;
 };
 
 export type CreateClientPayload = {
@@ -540,11 +543,15 @@ function parseDownloadFilename(contentDisposition: string | null, fallbackFilena
   return fallbackFilename;
 }
 
-export async function downloadApiFile(path: string, fallbackMessage: string, fallbackFilename: string) {
+export async function downloadApiFile(
+  path: string, fallbackMessage: string, fallbackFilename: string,
+  init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS,
+) {
   const response = await fetchWithRetry(buildApiUrl(path), {
+    ...init,
     cache: "no-store",
-    headers: createHeaders(),
-  }, { retryTransient: true });
+    headers: createHeaders(init?.headers),
+  }, { retryTransient: true, timeoutMs });
 
   if (!response.ok) {
     await parseJsonResponse<never>(response, fallbackMessage);
@@ -963,15 +970,25 @@ export async function fetchPrimaryCrmClients(ownerId: number, options?: GetReque
   );
 }
 
-export async function downloadCrmExportFile(params: {
-  scope: "all" | "tab";
-  tabId?: number;
-  ownerId?: number;
-}): Promise<void> {
+export async function downloadCrmExportFile(params: (
+  | { scope: "view"; clientIds: readonly number[] }
+  | { scope: "all" | "tab" }
+) & { tabId?: number; ownerId?: number }): Promise<void> {
+  const query = buildCrmQuery({
+    scope: params.scope === "view" ? undefined : params.scope,
+    tabId: params.tabId,
+    ownerId: params.ownerId,
+  });
   await downloadApiFile(
-    `/api/crm/export${buildCrmQuery({ scope: params.scope, tabId: params.tabId, ownerId: params.ownerId })}`,
+    `/api/crm/export${query}`,
     "Не удалось выгрузить CRM в Excel.",
     "crm_export.xlsx",
+    params.scope === "view" ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientIds: params.clientIds }),
+    } : undefined,
+    60_000,
   );
 }
 

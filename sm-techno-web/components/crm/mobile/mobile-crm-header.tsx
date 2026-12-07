@@ -1,5 +1,6 @@
 'use client';
 
+import type { CrmExportScope } from '@/lib/types';
 import {
   ArrowLeft,
   Download,
@@ -41,6 +42,7 @@ type MobileCrmHeaderProps = {
   isAdmin: boolean;
   readOnly?: boolean;
   isExporting: boolean;
+  exportDisabled?: boolean;
   isRefreshing: boolean;
   ownerId: number;
   ownerName: string;
@@ -56,7 +58,7 @@ type MobileCrmHeaderProps = {
   onAddClient: () => void;
   onCreateTab: () => void;
   onDeleteTab: (tab: CrmTab) => void;
-  onExport: (scope: 'all' | 'tab') => void;
+  onExport: (scope: CrmExportScope) => void;
   onImport: () => void;
   onAllocationAction?: (action: CrmAllocationAction) => void;
   allocationReady?: boolean;
@@ -80,6 +82,7 @@ export function MobileCrmHeader({
   isAdmin,
   readOnly = false,
   isExporting,
+  exportDisabled,
   isRefreshing,
   ownerId,
   ownerName,
@@ -272,24 +275,35 @@ export function MobileCrmHeader({
                   <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
                     Выгрузка Excel
                   </p>
-                  <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  <div className="mt-1.5 grid gap-2">
                     <button
                       type="button"
-                      disabled={isExporting}
-                      onClick={() => onExport('all')}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-[11px] border border-[var(--border-color)] px-2 text-[12px] font-semibold disabled:opacity-50"
+                      disabled={isExporting || exportDisabled}
+                      onClick={() => onExport('view')}
+                      className="flex min-h-11 items-center gap-2 rounded-[11px] border border-[var(--border-color)] px-3 text-[12px] font-semibold disabled:opacity-50"
                     >
                       <Download aria-hidden="true" className="size-4" />
-                      Все клиенты
+                      Текущий срез
                     </button>
+                    {activeTab !== 'primary' ? (
+                      <button
+                        type="button"
+                        disabled={isExporting || exportDisabled}
+                        onClick={() => onExport('tab')}
+                        className="flex min-h-11 items-center gap-2 rounded-[11px] border border-[var(--border-color)] px-3 text-[12px] font-semibold disabled:opacity-50"
+                      >
+                        <Download aria-hidden="true" className="size-4" />
+                        Вся личная вкладка
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      disabled={isExporting || activeTab === 'primary'}
-                      onClick={() => onExport('tab')}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-[11px] border border-[var(--border-color)] px-2 text-[12px] font-semibold disabled:opacity-50"
+                      disabled={isExporting || exportDisabled}
+                      onClick={() => onExport('all')}
+                      className="flex min-h-11 items-center gap-2 rounded-[11px] border border-[var(--border-color)] px-3 text-[12px] font-semibold disabled:opacity-50"
                     >
                       <Download aria-hidden="true" className="size-4" />
-                      Эта вкладка
+                      Все доступные клиенты
                     </button>
                   </div>
                   </div>

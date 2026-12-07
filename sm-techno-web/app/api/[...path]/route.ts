@@ -120,6 +120,8 @@ async function proxyRequest(request: Request, context: RouteContext) {
     }
     const nativeShortcut = request.method === "POST" && path.length === 3 && path[0] === "shortcuts" && path[1] === "stock" && (path[2] === "intake" || path[2] === "resolve");
     if (nativeShortcut) return await streamNative(request, targetUrl, headers);
+    const crmViewExport = request.method === "POST" && path.length === 2 && path[0] === "crm" && path[1] === "export";
+    if (crmViewExport) return await streamNative(request, targetUrl, headers, 25 * 1024 * 1024);
     const supplyUpload = request.method === "POST" && path.length === 3 && (
       (path[0] === "requests" && ["handoff", "messages"].includes(path[2]))
       || (path[0] === "supply" && ["answer", "messages"].includes(path[2]))

@@ -1,5 +1,6 @@
 'use client';
 
+import type { CrmExportScope } from '@/lib/types';
 import {
   useState,
   type KeyboardEvent,
@@ -107,7 +108,7 @@ export type MobileCrmWorkspaceProps = {
   onCreateTab: () => void;
   onDeleteTab: (tab: CrmTab) => void;
   onDetailChanged: (ownerId: number, activeTab: ActiveTab) => void;
-  onExport: (scope: 'all' | 'tab') => void;
+  onExport: (scope: CrmExportScope) => void;
   onImportCompleted: (targetTabId: number) => void;
   onMoveClient: (client: CrmWorkspaceClient, tabId: number) => void;
   onOpenClient: (
@@ -429,6 +430,7 @@ export function MobileCrmWorkspace({
               isAdmin={isAdmin}
               readOnly={readOnly}
               isExporting={isExporting}
+              exportDisabled={isLoading}
               isRefreshing={isRefreshing}
               ownerId={ownerId}
               ownerName={ownerName}
