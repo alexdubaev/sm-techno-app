@@ -47,6 +47,7 @@ export function CrmSectionNav() {
       const descriptionId = description ? `${badgeId}-${id}` : undefined;
       return <Link key={id}
         href={withCompanyContext(path, companyId)} aria-current={active === id ? 'page' : undefined}
+        prefetch={false}
         aria-describedby={descriptionId}
         title={description}
         className="app-segmented__item crm-section-link gap-1.5 md:flex-none">
