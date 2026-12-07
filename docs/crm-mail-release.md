@@ -11,10 +11,15 @@ From the repository root, use the project's Python environment to validate and s
 .\.venv\Scripts\python.exe pilot\mail\production\acceptance\run.py synthetic start
 ```
 
-The runner creates isolated synthetic data and runtime settings under the system temporary directory. Its fixed local ports are CRM `17480`, API `17481`, and mail `17482`; the synthetic TLS CA and fixture mailboxes are generated there. Run the Roundcube acceptance spec from `sm-techno-web` with the project's installed Playwright:
+The runner creates isolated synthetic data and runtime settings under the system temporary directory. Its fixed local ports are CRM `17480`, API `17481`, and mail `17482`; the synthetic TLS CA and fixture mailboxes are generated there. From `sm-techno-web`, start the local CRM in one terminal and run the acceptance spec through the isolated Playwright launcher in another:
 
 ```powershell
-npx playwright test --config ..\pilot\mail\production\acceptance\playwright.config.cjs
+$env:BACKEND_API_BASE_URL = 'http://127.0.0.1:17481'
+npm run dev -- --hostname 127.0.0.1 --port 17480
+```
+
+```powershell
+npm run test:auth:e2e -- --config ..\pilot\mail\production\acceptance\playwright.config.cjs
 ```
 
 The spec verifies the two fixed provider profiles, message and attachment exchange, and company-switch closure. Stop the isolated project when finished:
@@ -38,7 +43,7 @@ Synthetic acceptance trusts a generated local CA only inside its fixture contain
 
 The mail UI needs its own HTTPS origin on the same site as the CRM, with Roundcube mounted at `/webmail/`. The origin must be distinct from the CRM origin. The production overlay binds Roundcube to host loopback (`127.0.0.1`, default port `18082`); it is not a public listener. `mail_bridge` is an internal Compose network. Keep the bridge endpoint and `/_internal/mail/` service paths private; do not publish them through the host, public proxy, or browser-facing Next.js API proxy.
 
-The actual production webmail hostname and host-side routing for `/webmail/` have not been supplied. No DNS, Caddy, proxy, or certificate changes are included here. Do not enable the overlay in a live environment until the owner supplies and approves that mapping and both HTTPS origins are configured consistently.
+Confirm the live hostname and the host-side routing for `/webmail/` before enabling the overlay. Verify that both HTTPS origins match the approved configuration. Any DNS, Caddy, proxy, or certificate changes are outside this runbook.
 
 Compose/runtime variable names (values belong only in the protected runtime environment): `SM_TECHNO_MAIL_ORIGIN`, `SM_TECHNO_MAIL_CRM_ORIGIN`, `SM_TECHNO_MAIL_LOCAL_LOOPBACK`, `SM_TECHNO_MAIL_CREDENTIAL_KEY`, `SM_TECHNO_MAIL_BRIDGE_SECRET`, `SM_TECHNO_MAIL_SESSION_KEY`, `SM_TECHNO_MAIL_PORT`, `MAIL_FIXTURE_DIR`, `MAIL_FIXTURE_SUBNET`, `MAIL_TEST_API_PORT`, `SM_TECHNO_CREDENTIAL_KEY`, `SM_TECHNO_INITIAL_ADMIN_PASSWORD`.
 
