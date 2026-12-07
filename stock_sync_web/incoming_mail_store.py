@@ -198,7 +198,7 @@ def request_line_inputs(items):
         return [
             RequestLineInput(
                 source="manual", needs_supply=True, qty=(item["quantity"] or "").replace(",", "."),
-                article=item["article"] or "", name=item["name"] or "",
+                article=item["article"] or "", name=item["name"] or item["article"],
             )
             for item in clean
         ]

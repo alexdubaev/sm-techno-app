@@ -244,7 +244,7 @@ def test_email_suggestion_needs_explicit_confirmation_and_replacement_counts_as_
 
 
 def test_incomplete_items_do_not_reserve_and_remain_editable(auth_api):
-    from stock_sync_web.incoming_mail_store import IncomingMailInvalid
+    from stock_sync_web.incoming_mail_store import IncomingMailInvalid, request_line_inputs
 
     ctx, store, worker, fixture = setup(auth_api)
     fixture.mail["one"] = {
@@ -257,4 +257,6 @@ def test_incomplete_items_do_not_reserve_and_remain_editable(auth_api):
         store.reserve_handoff(ctx, draft_id, version=1, confirmed=True)
     assert store.get_draft(ctx, draft_id)["status"] == "review"
     amended = store.edit_draft(ctx, draft_id, version=1, items=[{"article": "BRG-201", "quantity": "3"}])
+    assert amended["items"][0]["name"] is None
+    assert request_line_inputs(amended["items"])[0].name == "BRG-201"
     assert store.reserve_handoff(ctx, draft_id, version=amended["version"], confirmed=True)["status"] == "transferring"
