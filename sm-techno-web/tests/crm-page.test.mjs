@@ -704,7 +704,7 @@ test("administrator CRM workspace keeps the selected owner explicit across actio
   assert.match(controller, /removeCrmAssignment\(currentClient\.id, ownerId\)/);
   assert.match(workspace, /saveCrmRowPreference\(client\.id, \{ tabId: activeTab, colorKey, expectedOrderVersion: personalOrderVersion \}, ownerId\)/);
   assert.doesNotMatch(workspace, /saveCrmRowPreference\([^\n]+position:/);
-  assert.match(workspace, /downloadCrmExportFile\(\{ scope, tabId: activeTab === "primary" \? undefined : activeTab, ownerId \}\)/);
+  assert.match(workspace, /downloadCrmExportFile\(scope === "view"\s+\? \{ scope, tabId, ownerId, clientIds: visibleClients\.map/);
   assert.match(controller, /fetchCrmContacts\(currentClient\.id, ownerId\)/);
   assert.match(controller, /fetchCrmEvents\(currentClient\.id, ownerId\)/);
   assert.match(controller, /fetchCrmReminders\(ownerId\)/);

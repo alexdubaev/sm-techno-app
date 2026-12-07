@@ -37,6 +37,19 @@ def _phone_key(value: str) -> str | None:
     return digits
 
 
+def describe_phone_marks(numbers: list[str | None], statuses: dict[str, str]) -> str:
+    """Use the same number identity as the CRM controls and retain displayed formatting."""
+    labels = {"reached": "Дозвонились", "unreachable": "Не дозвонились"}
+    marks = {}
+    for value in numbers:
+        for part in _PHONE_SEPARATOR.split(value or ""):
+            number = part.strip()
+            key = _phone_key(number)
+            if key in statuses and statuses[key] in labels:
+                marks.setdefault(key, f"{number} — {labels[statuses[key]]}")
+    return "\n".join(marks.values())
+
+
 def _client_phone_keys(conn: sqlite3.Connection, actor_id: int, client_id: int) -> set[str]:
     client = CrmAllocationRepository.require_client(conn, actor_id, client_id)
     contacts = conn.execute("SELECT phone FROM crm_contacts WHERE crm_client_id=?", (client_id,))

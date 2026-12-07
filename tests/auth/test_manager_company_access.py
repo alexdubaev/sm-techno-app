@@ -1,6 +1,10 @@
 import sqlite3
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
+
+from stock_sync_web.crm_allocation import CrmAllocationRepository
 
 from tests.auth.test_company_context import _owner
 
@@ -69,6 +73,9 @@ def test_open_session_rechecks_company_and_existing_membership_choice(auth_api, 
                        json={"documentName": "Синтетическая карточка"})
     assert target.status_code == 201, target.text
     client_id = target.json()["client"]["id"]
+    tenant_db = registry.resolve(owner, sirnice).service.db
+    allowed = tenant_db.create_crm_client_card({"document_name": "Клиент SIRNICE", "is_buyer": True})
+    CrmAllocationRepository(tenant_db).change(owner["id"], allowed["id"], user_id, None)
     account_url = f"/api/users/{user_id}"
     device = http.post("/api/stock/shortcut-devices", headers=manager, json={"label": "Synthetic iPhone"})
     assert device.status_code == 200
@@ -88,8 +95,21 @@ def test_open_session_rechecks_company_and_existing_membership_choice(auth_api, 
         assert conn.execute("SELECT revoked_at FROM app_shortcut_devices WHERE id=?", (device_id,)).fetchone()[0]
     for route in ("/api/crm/clients", f"/api/crm/clients/{client_id}", "/api/crm/export?scope=all"):
         assert http.get(route, headers={**manager, "X-Company-Id": legacy}).status_code == 403
-    assert http.get("/api/crm/clients", headers={**manager, "X-Company-Id": sirnice}).status_code == 200
-    assert http.get("/api/crm/export?scope=all", headers={**manager, "X-Company-Id": sirnice}).status_code == 200
+    assert http.post("/api/crm/export", headers={**manager, "X-Company-Id": legacy},
+                     json={"clientIds": [client_id]}).status_code == 403
+    tenant = {**manager, "X-Company-Id": sirnice}
+    visible = http.get("/api/crm/clients?primaryOnly=true", headers=tenant)
+    assert visible.status_code == 200 and [row["id"] for row in visible.json()["items"]] == [allowed["id"]]
+    for export in (
+        http.get("/api/crm/export?scope=all", headers=tenant),
+        http.post("/api/crm/export", headers=tenant, json={"clientIds": [allowed["id"]]}),
+    ):
+        assert export.status_code == 200
+        book = load_workbook(BytesIO(export.content), read_only=True)
+        try:
+            assert [row[0] for row in book["Клиенты"].iter_rows(min_row=2, values_only=True)] == ["Клиент SIRNICE"]
+        finally:
+            book.close()
 
     assert http.delete(f"/api/companies/{legacy}/members/{user_id}", headers=admin).status_code == 200
     denied_device = http.post("/api/stock/shortcut-devices", headers=manager, json={"label": "After revocation"})

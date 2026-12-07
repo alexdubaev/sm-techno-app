@@ -435,3 +435,27 @@ def test_explicit_primary_wins_over_existing_primary_with_blank_source_cell(setu
     for _ in range(3):
         run(setup, content, final=True)
         assert {c["name"]: c["is_primary"] for c in rows(db, "crm_contacts")} == {"Анна": 1, "Борис": 0}
+
+
+
+def test_workspace_report_does_not_import_contact_channels_as_client_channels(setup):
+    from stock_sync_web.crm_export import build_crm_export_xlsx
+
+    db, repo, owner, _, _ = setup
+    card = repo.create_local_client(actor_id=owner, values={
+        "document_name": "Локальная карточка", "inn": "00123", "contact_person": "Отдел продаж",
+    })
+    contact = repo.add_contact_for_actor(
+        actor_id=owner, owner_id=owner, client_id=card["id"], name="Анна",
+        phone="00123", email="anna@example.test",
+    )
+    content = build_crm_export_xlsx(
+        client_rows=[dict(card, contact_name="Анна", phone="00123", email="anna@example.test",
+                          original_contact_name="Отдел продаж")],
+        contact_rows=[dict(contact, client_id=card["id"])],
+    )
+    result = run(setup, content, final=True)
+    assert result["clientsToCreate"] == result["contactsToCreate"] == 0
+    saved, = rows(db, "crm_clients")
+    assert saved["contact_person"] == "Отдел продаж"
+    assert saved["phone"] is None and saved["email"] is None

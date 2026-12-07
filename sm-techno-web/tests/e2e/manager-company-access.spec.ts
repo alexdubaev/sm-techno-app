@@ -44,6 +44,7 @@ test("manager company selection and revocation take effect for an open session",
     const actor = await apiSession(request, username, password);
     const access = await (await request.get("/api/companies", { headers: actor.headers })).json();
     expect(access.items.map((company: { id: string }) => company.id)).toEqual(person.ids);
+    if (person.suffix !== "both") await page.goto("/settings/users");
   }
 
   const username = "company-" + info.project.name + "-both";
@@ -74,6 +75,10 @@ test("manager company selection and revocation take effect for an open session",
     for (const route of ["/api/crm/clients", "/api/crm/clients/" + client.id, "/api/crm/export?scope=all"]) {
       expect((await request.get(route, { headers: scoped(legacy) })).status()).toBe(403);
     }
+    const deniedView = await request.post("/api/crm/export", {
+      headers: scoped(legacy), data: { clientIds: [client.id] },
+    });
+    expect(deniedView.status()).toBe(403);
     expect((await request.get("/api/crm/clients", { headers: scoped(sirnice) })).ok()).toBeTruthy();
     expect((await request.get("/api/crm/export?scope=all", { headers: scoped(sirnice) })).ok()).toBeTruthy();
     await manager.goto("/crm?view=clients&companyId=" + legacy);
