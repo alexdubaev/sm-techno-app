@@ -39,17 +39,17 @@ async function prepareAccount(request, admin, username, address, password) {
 }
 
 async function open(page, request, headers) {
+  await page.bringToFront();
+  // A real loopback response establishes the CRM origin without mounting Next's app or dev client.
+  const response = await page.goto(crm + '/api/health');
+  expect(response.status()).toBe(200);
+  expect(await response.headerValue('content-type')).toContain('application/json');
+  await page.setContent('<!doctype html><iframe name="webmail" style="border:0;width:99vw;height:97vh"></iframe>');
+
   const issued = await request.post(api + '/api/mail/launch', {headers});
   expect(issued.status()).toBe(200);
   const {ticket, launchUrl} = await issued.json();
   expect(launchUrl).toBe(mail + '/webmail/');
-  await page.bringToFront();
-  await page.goto(crm + '/crm/mail');
-  await page.evaluate(() => {
-    const frame = Object.assign(document.createElement('iframe'), {name: 'webmail'});
-    frame.style.cssText = 'border:0;width:99vw;height:97vh';
-    document.body.append(frame);
-  });
   await page.evaluate(({ticket, launchUrl}) => {
     const form = Object.assign(document.createElement('form'), {method: 'post', action: launchUrl, target: 'webmail'});
     const input = Object.assign(document.createElement('input'), {type: 'hidden', name: 'crm_ticket', value: ticket});
