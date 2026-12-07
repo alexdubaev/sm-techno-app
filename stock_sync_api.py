@@ -1205,10 +1205,14 @@ def save_system_settings(
 
 def _users_with_company_access(actor: dict, rows: list[dict]) -> list[dict]:
     context = _selected_context.get()
-    company_access = (
-        get_company_registry().manager_company_access(actor, rows)
-        if context and context.company_id == LEGACY_COMPANY_ID and actor["role"] == "admin" else {}
-    )
+    company_access = {}
+    if context and context.company_id == LEGACY_COMPANY_ID and actor["role"] == "admin":
+        try:
+            company_access = get_company_registry().manager_company_access(actor, rows)
+        except PermissionError:
+            # A committed update can remove the administrator's management access.
+            # Omit the optional metadata when the current authorization check fails.
+            pass
     return [
         {**_serialize_user(row, include_credential_status=actor["role"] != "observer"),
          **({"managerCompanyAccess": company_access[row["id"]]} if row["id"] in company_access else {})}

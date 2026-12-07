@@ -467,11 +467,14 @@ def test_concurrent_delete_and_demotion_cannot_remove_every_active_admin(
     monkeypatch.setattr(auth_api.service, "delete_user", scheduled_delete)
 
     def demote_first_admin() -> int:
-        return auth_api.client.patch(
+        response = auth_api.client.patch(
             f"/api/users/{first_admin['id']}",
             headers=auth_api.bearer(first_admin_token),
             json={"role": "user", "isActive": True},
-        ).status_code
+        )
+        assert response.status_code == 200
+        assert "managerCompanyAccess" not in response.json()["user"]
+        return response.status_code
 
     def delete_second_admin() -> int:
         return auth_api.client.delete(
