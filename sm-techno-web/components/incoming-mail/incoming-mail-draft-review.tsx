@@ -1,11 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 
 export type IncomingMailDraftReviewItem = {
   article?: string | null;
@@ -43,11 +42,15 @@ export type IncomingMailDraftReviewDraft = {
 export type IncomingMailDraftReviewProps = {
   draft: IncomingMailDraftReviewDraft;
   clientCandidates: IncomingMailDraftReviewClient[];
-  onSelectClient: (clientId: number) => void;
-  onSaveChanges: (draft: IncomingMailDraftReviewDraft) => void;
+  onSelectClient?: (clientId: number) => void;
+  onSaveChanges: (draft: IncomingMailDraftReviewDraft) => void | Promise<boolean>;
   onReject: () => void;
   onHandoff: (clientId: number | null) => void;
   onDownloadAttachment: (attachmentId: string, filename: string) => void;
+  renderClientSearch?: (onChoose: (client: IncomingMailDraftReviewClient) => void) => ReactNode;
+  busy?: boolean;
+  readOnly?: boolean;
+  transferPending?: boolean;
 };
 
 function valueOrMissing(value: string | null | undefined): string {
@@ -84,6 +87,10 @@ function IncomingMailDraftReviewContent({
   onReject,
   onHandoff,
   onDownloadAttachment,
+  renderClientSearch,
+  busy = false,
+  readOnly = false,
+  transferPending = false,
 }: IncomingMailDraftReviewProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editedDraft, setEditedDraft] = useState(draft);
@@ -94,24 +101,30 @@ function IncomingMailDraftReviewContent({
     isEmailSuggestion(draft.matchKind) || draft.matchKind === 'multiple' ? null : draft.client?.id ?? null,
   );
   const [showHandoffConfirmation, setShowHandoffConfirmation] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [manualClient, setManualClient] = useState<IncomingMailDraftReviewClient | null>(null);
 
   const candidates = useMemo(() => {
     const all = [...clientCandidates];
-    if (draft.suggestedClient && !all.some((item) => item.id === draft.suggestedClient?.id)) {
-      all.push(draft.suggestedClient);
-    }
-    if (draft.client && !all.some((item) => item.id === draft.client?.id)) {
-      all.push(draft.client);
+    for (const candidate of [draft.suggestedClient, draft.client, manualClient]) {
+      if (candidate && !all.some((item) => item.id === candidate.id)) all.push(candidate);
     }
     return all;
-  }, [clientCandidates, draft.client, draft.suggestedClient]);
+  }, [clientCandidates, draft.client, draft.suggestedClient, manualClient]);
 
   const requiresClientConfirmation =
-    isEmailSuggestion(draft.matchKind) || draft.matchKind === 'multiple';
-  const canHandoff =
+    isEmailSuggestion(draft.matchKind) || draft.matchKind === 'multiple' || manualClient !== null;
+  const canHandoff = transferPending ||
     !requiresClientConfirmation ||
     (selectedClientId !== null && confirmedClientId === selectedClientId);
   const selectedClient = candidates.find((candidate) => candidate.id === selectedClientId) ?? null;
+  const canEdit = !readOnly && !transferPending && !busy;
+
+  function chooseClient(id: number | null) {
+    setSelectedClientId(id);
+    setConfirmedClientId(null);
+    setShowHandoffConfirmation(false);
+  }
 
   function setItemField(
     index: number,
@@ -124,6 +137,12 @@ function IncomingMailDraftReviewContent({
         itemIndex === index ? { ...item, [field]: value } : item,
       ),
     }));
+  }
+
+  async function saveChanges() {
+    const confirmedClient = selectedClient && confirmedClientId === selectedClient.id ? selectedClient : draft.client;
+    const result = await onSaveChanges({ ...editedDraft, client: confirmedClient });
+    if (result !== false) setIsEditing(false);
   }
 
   return (
@@ -154,12 +173,8 @@ function IncomingMailDraftReviewContent({
             aria-label="Выбранная карточка"
             className="h-10 rounded-[9px] border border-[var(--border-color)] bg-[var(--surface-color)] px-3 text-sm"
             value={selectedClientId ?? ''}
-            onChange={(event) => {
-              const nextId = event.target.value ? Number(event.target.value) : null;
-              setSelectedClientId(nextId);
-              setConfirmedClientId(null);
-              setShowHandoffConfirmation(false);
-            }}
+            disabled={!canEdit}
+            onChange={(event) => chooseClient(event.target.value ? Number(event.target.value) : null)}
           >
             <option value="">Не выбрана</option>
             {candidates.map((candidate) => (
@@ -167,14 +182,26 @@ function IncomingMailDraftReviewContent({
             ))}
           </select>
         </label>
-        {requiresClientConfirmation && selectedClientId !== null ? (
+        {renderClientSearch && canEdit ? (
+          <div className="grid justify-items-start gap-2">
+            <Button type="button" variant="outline" aria-expanded={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
+              {searchOpen ? 'Скрыть поиск клиента' : 'Найти другого клиента'}
+            </Button>
+            {searchOpen ? renderClientSearch((candidate) => {
+              setManualClient(candidate);
+              chooseClient(candidate.id);
+              setSearchOpen(false);
+            }) : null}
+          </div>
+        ) : null}
+        {requiresClientConfirmation && selectedClientId !== null && !readOnly && !transferPending ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              disabled={confirmedClientId === selectedClientId}
+              disabled={busy || confirmedClientId === selectedClientId}
               onClick={() => {
-                onSelectClient(selectedClientId);
+                onSelectClient?.(selectedClientId);
                 setConfirmedClientId(selectedClientId);
               }}
             >
@@ -192,7 +219,7 @@ function IncomingMailDraftReviewContent({
       <section aria-labelledby="incoming-mail-requisites-title" className="grid gap-2">
         <h3 id="incoming-mail-requisites-title" className="text-sm font-semibold">Реквизиты из письма</h3>
         {isEditing ? (
-          <div className="grid gap-2 sm:grid-cols-3">
+          <fieldset disabled={!canEdit} className="grid gap-2 sm:grid-cols-3">
             <label htmlFor="incoming-mail-edit-inn" className="grid gap-1 text-sm">ИНН
               <Input id="incoming-mail-edit-inn" value={editedDraft.requisites.inn ?? ''} onChange={(event) => setEditedDraft((current) => ({ ...current, requisites: { ...current.requisites, inn: event.target.value } }))} />
             </label>
@@ -202,7 +229,7 @@ function IncomingMailDraftReviewContent({
             <label htmlFor="incoming-mail-edit-legal-name" className="grid gap-1 text-sm">Наименование
               <Input id="incoming-mail-edit-legal-name" value={editedDraft.requisites.legalName ?? ''} onChange={(event) => setEditedDraft((current) => ({ ...current, requisites: { ...current.requisites, legalName: event.target.value } }))} />
             </label>
-          </div>
+          </fieldset>
         ) : (
           <dl className="grid gap-2 sm:grid-cols-3">
             <div><dt className="text-xs text-[var(--text-secondary)]">ИНН</dt><dd>{valueOrMissing(draft.requisites.inn)}</dd></div>
@@ -215,8 +242,8 @@ function IncomingMailDraftReviewContent({
       <section aria-labelledby="incoming-mail-items-title" className="grid gap-2">
         <h3 id="incoming-mail-items-title" className="text-sm font-semibold">Распознанные позиции</h3>
         <div className="grid gap-2">
-          {editedDraft.items.map((item, index) => (
-            <div key={String(index) + '-' + (item.article ?? '')} className="grid gap-2 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-[1fr_2fr_1fr]">
+          {(isEditing ? editedDraft.items : draft.items).map((item, index) => (
+            <fieldset key={index} disabled={!canEdit && isEditing} className="grid min-w-0 gap-2 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-[1fr_2fr_1fr]">
               {isEditing ? (
                 <>
                   <label htmlFor={'incoming-mail-edit-article-' + index} className="grid gap-1 text-xs">Артикул
@@ -228,6 +255,10 @@ function IncomingMailDraftReviewContent({
                   <label htmlFor={'incoming-mail-edit-quantity-' + index} className="grid gap-1 text-xs">Количество
                     <Input id={'incoming-mail-edit-quantity-' + index} aria-label="Количество" value={item.quantity ?? ''} onChange={(event) => setItemField(index, 'quantity', event.target.value)} />
                   </label>
+                  <Button type="button" variant="outline" className="justify-self-start" aria-label={'Убрать позицию ' + (index + 1)}
+                    onClick={() => setEditedDraft((current) => ({ ...current, items: current.items.filter((_, position) => position !== index) }))}>
+                    Убрать позицию
+                  </Button>
                 </>
               ) : (
                 <>
@@ -236,9 +267,15 @@ function IncomingMailDraftReviewContent({
                   <div><p className="text-xs text-[var(--text-secondary)]">Количество</p><p>{valueOrMissing(item.quantity)}</p></div>
                 </>
               )}
-            </div>
+            </fieldset>
           ))}
         </div>
+        {isEditing ? (
+          <Button type="button" variant="outline" className="justify-self-start" disabled={!canEdit}
+            onClick={() => setEditedDraft((current) => ({ ...current, items: [...current.items, {}] }))}>
+            Добавить позицию
+          </Button>
+        ) : null}
       </section>
 
       {draft.reviewFields.length ? (
@@ -270,42 +307,32 @@ function IncomingMailDraftReviewContent({
         </ul>
       </section>
 
-      {isEditing ? (
-        <label htmlFor="incoming-mail-edit-subject" className="grid gap-1 text-sm">Тема заявки
-          <Textarea
-            id="incoming-mail-edit-subject"
-            value={editedDraft.original.subject}
-            onChange={(event) => setEditedDraft((current) => ({ ...current, original: { ...current.original, subject: event.target.value } }))}
-          />
-        </label>
-      ) : null}
-
-      <footer className="flex flex-wrap gap-2 border-t border-[var(--border-color)] pt-3">
-        {isEditing ? (
-          <>
-            <Button type="button" onClick={() => { onSaveChanges(editedDraft); setIsEditing(false); }}>
+      {!readOnly ? <footer className="flex flex-wrap gap-2 border-t border-[var(--border-color)] pt-3">
+        {!transferPending && (isEditing ? (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!canEdit} onClick={() => { void saveChanges(); }}>
               Сохранить исправления
             </Button>
-            <Button type="button" variant="outline" onClick={() => { setEditedDraft(draft); setIsEditing(false); }}>
+            <Button type="button" variant="outline" disabled={!canEdit} onClick={() => { setEditedDraft(draft); setIsEditing(false); }}>
               Отмена
             </Button>
-          </>
+          </div>
         ) : (
-          <Button type="button" variant="outline" onClick={() => { setEditedDraft(draft); setIsEditing(true); }}>
+          <Button type="button" variant="outline" disabled={!canEdit} onClick={() => { setEditedDraft(draft); setIsEditing(true); }}>
             Исправить
           </Button>
-        )}
-        <Button type="button" variant="destructive" onClick={onReject}>Отклонить</Button>
+        ))}
+        {!transferPending ? <Button type="button" variant="destructive" disabled={!canEdit || isEditing} onClick={onReject}>Отклонить</Button> : null}
         <Button
           type="button"
-          disabled={!canHandoff}
+          disabled={!canHandoff || busy || isEditing}
           onClick={() => setShowHandoffConfirmation(true)}
         >
-          Отправить в снабжение
+          {transferPending ? 'Повторить передачу' : 'Отправить в снабжение'}
         </Button>
-      </footer>
+      </footer> : null}
 
-      {showHandoffConfirmation ? (
+      {showHandoffConfirmation && !readOnly ? (
         <section
           aria-labelledby="incoming-mail-handoff-title"
           aria-describedby="incoming-mail-handoff-description"
@@ -315,11 +342,11 @@ function IncomingMailDraftReviewContent({
         >
           <h3 id="incoming-mail-handoff-title" className="font-semibold">Подтвердите передачу в снабжение</h3>
           <p id="incoming-mail-handoff-description" className="text-sm text-[var(--text-secondary)]">
-            Заявка будет передана выбранному клиенту. Проверьте позиции и реквизиты перед продолжением.
+            Проверьте клиента, позиции и реквизиты перед передачей заявки в снабжение.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => setShowHandoffConfirmation(false)}>Отмена</Button>
-            <Button type="button" onClick={() => { setShowHandoffConfirmation(false); onHandoff(selectedClientId); }}>
+            <Button type="button" disabled={busy || !canHandoff} onClick={() => { setShowHandoffConfirmation(false); onHandoff(selectedClientId); }}>
               Подтвердить передачу
             </Button>
           </div>
