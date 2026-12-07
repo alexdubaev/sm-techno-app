@@ -1,0 +1,29 @@
+services:
+  backend:
+    image: crm-mail-release-backend:local
+    build:
+      context: .
+      dockerfile: pilot/mail/production/acceptance/Dockerfile.backend
+    environment:
+      SM_TECHNO_DATA_DIR: /fixture/data
+      SM_TECHNO_STORAGE_ROOT: /fixture/storage
+      SM_TECHNO_CREDENTIAL_KEY: ${SM_TECHNO_CREDENTIAL_KEY:?}
+      SM_TECHNO_INITIAL_ADMIN_PASSWORD: ${SM_TECHNO_INITIAL_ADMIN_PASSWORD:?}
+      SM_TECHNO_OWNER_USER_ID: "1"
+      SM_TECHNO_ALLOWED_ORIGINS: ${SM_TECHNO_MAIL_CRM_ORIGIN:?}
+    ports: ["127.0.0.1:${MAIL_TEST_API_PORT:?}:8000"]
+    volumes: [acceptance_data:/fixture]
+  roundcube:
+    image: crm-mail-release-roundcube:local
+networks:
+  default:
+    ipam:
+      config: [{subnet: "${MAIL_FIXTURE_SUBNET:-198.18.47}.0/28"}]
+  mail_bridge:
+    ipam:
+      config: [{subnet: "${MAIL_FIXTURE_SUBNET:-198.18.47}.16/28"}]
+  mail_egress:
+    ipam:
+      config: [{subnet: "${MAIL_FIXTURE_SUBNET:-198.18.47}.32/28"}]
+volumes:
+  acceptance_data:

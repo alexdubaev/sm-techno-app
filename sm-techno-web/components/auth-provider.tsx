@@ -70,6 +70,25 @@ function storedToken(value: string | null) {
   }
 }
 
+async function revokeMailBeforeSwitch(companyId: string, role?: Company['role']) {
+  if (role === 'observer' || role === 'supplier') return;
+  try {
+    const token = loadAuthSessionFromStorage()?.token;
+    if (!token) return;
+    await fetch('/api/mail/revoke', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'X-Company-Id': companyId },
+      cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(800),
+    });
+  } catch {
+    // The next authenticated request in the new company also invalidates the previous grant.
+  }
+}
+
+function rememberCompany(userId: number, companyId: string) {
+  try { rememberTabCompany(userId, companyId); } catch { /* The URL also carries the selected company. */ }
+}
+
 function clearCrmSessionData() {
   clearRequestDrafts();
   clearPendingRequestCreations();
@@ -93,11 +112,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const nextAccess = await fetchCompanyAccess();
       if (!isCurrent()) return;
-      const nextCompany = resolveTabCompany(nextAccess.items, userId);
-      const previousCompany = getActiveCompanyId();
-      if (previousCompany && previousCompany !== nextCompany?.id) invalidateApiCache();
+      let nextCompany: Company | null;
+      let previousCompany = getActiveCompanyId();
+      try {
+        nextCompany = resolveTabCompany(nextAccess.items, userId);
+      } catch {
+        // resolveTabCompany reads storage only after resolving explicit links and legacy records.
+        nextCompany = nextAccess.items[0] ?? null;
+      }
+      try {
+        previousCompany ??= window.sessionStorage.getItem(`sm-techno-active-company:${userId}`);
+      } catch { /* Browser storage is optional. */ }
+      if (previousCompany && previousCompany !== nextCompany?.id) {
+        const previousRole = nextAccess.items.find(({ id }) => id === previousCompany)?.role;
+        await revokeMailBeforeSwitch(previousCompany, previousRole);
+        if (!isCurrent()) return;
+        invalidateApiCache();
+      }
       setActiveCompanyId(nextCompany?.id ?? null);
-      if (nextCompany) rememberTabCompany(userId, nextCompany.id);
+      if (nextCompany) rememberCompany(userId, nextCompany.id);
       setAccess(nextAccess);
       setCompany(nextCompany);
       setCompanyError(null);
@@ -353,7 +386,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const selectCompany = (companyId: string) => {
     const target = access?.items.find((item) => item.id === companyId);
     if (!session || !target || companyId === company?.id) return;
-    const navigate = () => {
+    const navigate = async () => {
+      const current = sessionRevisionRef.current;
+      if (company) await revokeMailBeforeSwitch(company.id, company.role);
+      if (current !== sessionRevisionRef.current) return;
+      rememberCompany(session.user.id, companyId);
       // A fresh document cancels in-flight page work and resets data held outside React.
       window.location.assign(withCompanyContext(companyHome(target), companyId));
     };
@@ -361,7 +398,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelable: true,
       detail: navigate,
     }));
-    if (accepted) navigate();
+    if (accepted) void navigate();
   };
 
   if (isBooting) {

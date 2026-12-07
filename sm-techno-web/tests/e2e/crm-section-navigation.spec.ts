@@ -10,17 +10,12 @@ test('CRM keeps the same section menu when changing lists and using Back', async
   if (page.viewportSize()!.width < 1280) {
     await dock.getByRole('link', { name: 'CRM', exact: true }).click();
   } else {
-    const group = sidebar.getByRole('button', { name: 'CRM', exact: true });
-    await group.click();
-    const links = sidebar.locator(`[id="${await group.getAttribute('aria-controls')}"]`);
-    await links.getByRole('link', { name: 'Клиенты', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'CRM', exact: true }).click();
   }
-  // «CRM» в доке открывает сразу список заявок; пункт «Клиенты» в боковом меню — клиентов.
-  const viaDock = page.viewportSize()!.width < 1280;
-  await expect(page).toHaveURL(viaDock ? /\/requests(?:\?|$)/ : /\/crm(?:\?|$)/);
+  await expect(page).toHaveURL(/\/crm\?view=clients(?:&|$)/);
   const menu = page.getByRole('navigation', { name: 'Разделы CRM' });
   await expect(menu.getByRole('link', { name: 'Клиенты' })).toBeVisible();
-  await expect(menu.locator('[aria-current="page"]')).toHaveText(viaDock ? 'Заявки' : 'Клиенты');
+  await expect(menu.locator('[aria-current="page"]')).toHaveText('Клиенты');
   const original = await menu.elementHandle();
   const position = await menu.boundingBox();
   for (const section of ['Клиенты', 'Заявки', 'Снабжение', 'Клиенты']) {
@@ -31,10 +26,10 @@ test('CRM keeps the same section menu when changing lists and using Back', async
     await expect(menu.getByRole('link', { name: section })).toHaveAttribute('aria-current', 'page');
     await expect(menu).toBeVisible();
     expect(await original!.evaluate(el => el.isConnected)).toBe(true);
-    if (await dock.isVisible()) {
+    if (page.viewportSize()!.width < 1280) {
       await expect(dock.getByRole('link', { name: 'CRM', exact: true })).toHaveAttribute('aria-current', 'page');
     } else {
-      await expect(sidebar.getByRole('button', { name: 'CRM', exact: true })).toHaveAttribute('aria-expanded', 'true');
+      await expect(sidebar.getByRole('link', { name: 'CRM', exact: true })).toHaveAttribute('aria-current', 'page');
     }
     const current = await menu.boundingBox();
     expect(Math.abs(current!.y - position!.y)).toBeLessThan(2);

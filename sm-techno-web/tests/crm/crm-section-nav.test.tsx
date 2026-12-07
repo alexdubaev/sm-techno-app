@@ -47,12 +47,12 @@ it('снабженцу не показывает полосу разделов �
 it('администратору показывает все три раздела', () => {
   Object.assign(state, { role: 'admin', path: '/supply' });
   render(<CrmSectionNav />);
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Снабжение', 'Требует действия']);
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Снабжение', 'Требует действия', 'Почта']);
 });
 
 it('менеджеру показывает «Требует действия» после заявок, без «Снабжения»', () => {
   render(<CrmSectionNav />);
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Требует действия']);
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Требует действия', 'Почта']);
   expect(screen.getByRole('link', { name: 'Требует действия' })).toHaveAttribute('href', `/crm/actions?companyId=${companyId}`);
 });
 

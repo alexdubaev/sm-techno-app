@@ -120,6 +120,19 @@ describe('AuthProvider', () => {
     return { tenantId, orderScopes };
   }
 
+  test('a failed mail revocation does not block the selected CRM company', async () => {
+    seedCompanyAccess();
+    const attempts: string[] = [];
+    server.use(http.post('/api/mail/revoke', ({request}) => {
+      attempts.push(request.headers.get('x-company-id') ?? '');
+      return HttpResponse.json({detail: 'Unavailable'}, {status: 503});
+    }));
+    window.history.replaceState(null, '', '/orders/1');
+    render(<AuthProvider><Identity /></AuthProvider>);
+    expect(await screen.findByText('operator:user')).toBeVisible();
+    expect(attempts).toEqual(['c'.repeat(32)]);
+  });
+
   test.each(['/orders/1', '/orders/%31', '/commercial-offers/1', '/crm?documents=1', '/documents?clientId=1', '/manager?managerId=1'])(
     'legacy detail %s uses legacy even after SIRNICE was selected',
     async (href) => {

@@ -18,6 +18,8 @@ COPY --from=codex-download /codex /usr/local/bin/codex
 COPY --from=codex-download /codex-code-mode-host /usr/local/bin/codex-code-mode-host
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends bind9-dnsutils && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 

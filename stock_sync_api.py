@@ -48,6 +48,8 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
+from stock_sync_web.mail_api import MailRoute, create_mail_router
+from stock_sync_web.mail_bridge import MailBridge
 from stock_sync_web.request_board import RequestBoard, create_request_board_router
 from stock_sync_web.request_lines import create_request_lines_router
 from stock_sync_web.request_supply import create_request_supply_router
@@ -136,7 +138,8 @@ async def _app_lifespan(_: FastAPI):
         run_request_telegram_worker(lambda: SERVICE.company_registry, stop_event, telegram_config)
     ) if telegram_config else None
     try:
-        yield
+        with MAIL_BRIDGE.listener():
+            yield
     finally:
         stop_event.set()
         if task is not None:
@@ -667,7 +670,7 @@ def _extract_bearer_token(authorization: str | None) -> str:
 
 def _observer_read_allowed(request: Request) -> bool:
     route_path = getattr(request.scope.get("route"), "path", None)
-    if request.method == "POST" and route_path == "/api/auth/logout":
+    if request.method == "POST" and route_path in {"/api/auth/logout", "/api/mail/revoke"}:
         return False
     if request.method == "GET" and route_path in OBSERVER_READ_ROUTES:
         return True
@@ -738,6 +741,7 @@ async def _resolve_company_context(
     except (OSError, sqlite3.Error, RuntimeError) as exc:
         LOGGER.exception("Company data could not be opened")
         raise HTTPException(503, "Данные компании недоступны.") from exc
+    MAIL_BRIDGE.observe_company(_extract_bearer_token(request.headers.get("authorization")), context.company_id)
     token = _selected_context.set(context)
     try:
         # Membership is read again during resolution, including across role changes.
@@ -831,6 +835,8 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
+MAIL_BRIDGE = MailBridge(lambda: SERVICE, MailRoute)
+app.include_router(create_mail_router(_get_company_context, _get_session_user, _extract_bearer_token, MAIL_BRIDGE))
 app.include_router(create_request_board_router(get_requests_context))
 app.include_router(create_request_lines_router(get_requests_context))
 def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):

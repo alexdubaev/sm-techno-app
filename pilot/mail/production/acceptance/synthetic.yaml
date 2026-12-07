@@ -1,0 +1,40 @@
+services:
+  ingress:
+    image: crm-mail-release-roundcube:local
+    entrypoint: ["/bin/sh", "-ec", "a2enmod proxy proxy_http >/dev/null && exec apache2-foreground"]
+    networks: [ingress, mail_egress, default]
+    volumes: ["./pilot/mail/production/acceptance/ingress.conf:/etc/apache2/sites-available/000-default.conf:ro"]
+    ports: ["127.0.0.1:17481:8081", "127.0.0.1:17482:80"]
+  mail_fixture:
+    image: crm-mail-release-fixture:local
+    build:
+      context: ./pilot/mail/production/acceptance
+      dockerfile: Dockerfile.mail
+    networks:
+      provider:
+        aliases: [imap.yandex.ru, smtp.yandex.ru, mail.hosting.reg.ru]
+    volumes: ["${MAIL_FIXTURE_DIR:?}/tls:/run/fixture:ro"]
+  backend:
+    ports: !reset []
+    environment:
+      SSL_CERT_FILE: /fixture-ca.pem
+    volumes: ["${MAIL_FIXTURE_DIR:?}/tls/ca.pem:/fixture-ca.pem:ro"]
+    networks: [default, mail_bridge, provider]
+  roundcube:
+    ports: !reset []
+    volumes:
+      - "${MAIL_FIXTURE_DIR:?}/tls/ca.pem:/usr/local/share/ca-certificates/mail-fixture.crt:ro"
+    entrypoint: ["/bin/sh", "-ec", "update-ca-certificates >/dev/null && exec /usr/local/bin/start-crm-mail"]
+    networks: [mail_bridge, mail_egress, provider]
+networks:
+  ingress:
+    ipam:
+      config: [{subnet: "198.18.47.64/28"}]
+  default:
+    internal: true
+  mail_egress:
+    internal: true
+  provider:
+    internal: true
+    ipam:
+      config: [{subnet: "198.18.47.48/28"}]

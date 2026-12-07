@@ -1,0 +1,370 @@
+/* CRM tokens from app/globals.css, app/glassy.css and app/crm-surfaces.css. */
+:root {
+  --mail-font: "Segoe UI Variable", "Segoe UI", Arial, sans-serif;
+  --mail-text: #0b1736;
+  --mail-muted: #6b7890;
+  --mail-brand: #07162e;
+  --mail-edge: #e3e8f0;
+  --mail-radius: 12px;
+  --mail-canvas: linear-gradient(180deg, #f7f9fc, #f3f6fb);
+  --mail-panel: #ffffffc2;
+  --mail-dense: #fff;
+  --mail-control: #fff;
+  --mail-control-edge: #e3e8f0;
+  --mail-hover: #f7f9fc;
+  --mail-selected: #fff1bcd9;
+  --mail-accent: #ffc400;
+  --mail-accent-hover: #f2b600;
+  --mail-accent-edge: transparent;
+  --mail-accent-shadow: none;
+  --mail-focus: #966e05;
+  --mail-shadow: 0 8px 22px #07162e0c;
+}
+
+:root[data-crm-mail-theme='glassy'] {
+  --mail-text: #07162e;
+  --mail-muted: #3a4e66;
+  --mail-edge: #fbfdffdb;
+  --mail-canvas:
+    radial-gradient(ellipse 18rem 6rem at 95% 6%, #ffe3a1 6%, #f5d69cb8 36%, transparent 76%),
+    radial-gradient(ellipse 27rem 21rem at 27% 5%, #d9e4f1, transparent 85%),
+    linear-gradient(133deg, #7089a5 3%, #a7bbd1 43%, #677f9c 70%, #a5b9ce);
+  --mail-panel: linear-gradient(115deg, #ffffff85, #e8eef68a 48%, #f8faff73);
+  --mail-dense: linear-gradient(135deg, #f3f6fb, #e3eaf4);
+  --mail-control: linear-gradient(145deg, #ffffffcc, #ecf1f8a8);
+  --mail-control-edge: #aabbd0;
+  --mail-hover: #f8fbffcd;
+  --mail-selected: linear-gradient(115deg, #fff4d7, #ffe5a3);
+  --mail-accent: linear-gradient(160deg, #ffda52, #ffc400 55%, #f1ae00);
+  --mail-accent-hover: linear-gradient(150deg, #ffe070, #ffcc22 64%, #f8b500);
+  --mail-accent-edge: #ffe48d;
+  --mail-accent-shadow: inset 0 1px 2px #ffefadba, 0 4px 10px #8d5b0621;
+  --mail-focus: #233b59;
+  --mail-shadow: inset 0 1px 3px #ffffff7a, 0 10px 26px #07162e15;
+}
+
+/* Apply the interface typography to Elastic chrome, outside message HTML and the rich-text body. */
+#layout > div > :is(.header, .footer),
+#layout-menu,
+#layout-sidebar > .scroller,
+#layout-list,
+#message-header,
+#compose-content,
+#attachment-list,
+.popover,
+.ui-dialog,
+#messagestack,
+div.tox :is(.tox-toolbar, .tox-toolbar__primary, .tox-tbtn, .tox-dialog, .tox-button, .tox-label) {
+  font-family: var(--mail-font);
+  color: var(--mail-text);
+}
+
+#layout {
+  background: var(--mail-canvas);
+}
+
+#layout > :is(#layout-sidebar, #layout-list, #layout-content) {
+  background: var(--mail-panel);
+  border-color: var(--mail-edge);
+}
+
+#layout > div > :is(.header, .footer),
+#compose-content > .formbuttons,
+#message-header {
+  background: var(--mail-dense);
+  border-color: var(--mail-edge);
+}
+
+#layout > div > .header .header-title,
+#message-header .subject {
+  font-weight: 650;
+}
+
+#message-header .header-links a,
+#message-header .header-headers td.header-title,
+#layout .pagenav-text,
+#layout-list .listing span.secondary {
+  color: var(--mail-muted);
+}
+
+#layout #layout-menu:not(.popover) {
+  background: var(--mail-brand);
+}
+
+#layout-menu #taskmenu a {
+  color: var(--mail-text);
+}
+
+@media (width > 480px) {
+  #layout-menu #taskmenu .special-buttons {
+    background: var(--mail-brand);
+  }
+
+  #layout-menu #taskmenu a {
+    color: #fff;
+    border-radius: var(--mail-radius);
+  }
+
+  #layout-menu #taskmenu a:is(.selected, :hover, :focus-visible) {
+    color: #fff;
+    background: #203652;
+  }
+}
+
+#layout :is(.header, .footer) .button,
+#layout :is(.header, .footer) .menu a,
+#layout-menu #taskmenu a:not(.compose) {
+  border-radius: var(--mail-radius);
+}
+
+#layout :is(.header, .footer) .menu a:not(.disabled, .primary):hover,
+#layout :is(.header, .footer) .button:not(.disabled, .primary):hover {
+  background: var(--mail-hover);
+  color: var(--mail-text);
+}
+
+#layout :is(.header, .footer) a.disabled {
+  color: var(--mail-muted);
+}
+
+#layout :is(#mailboxlist, #messagelist) :is(li, td, th),
+.popover .listing li {
+  border-color: var(--mail-edge);
+}
+
+#layout #messagelist td,
+#layout #messagelist td a,
+#layout #mailboxlist li > a,
+.popover .listing li > a {
+  color: var(--mail-text);
+}
+
+#layout #messagelist thead tr th {
+  color: var(--mail-muted);
+  background: var(--mail-dense);
+}
+
+#layout #mailboxlist li > a {
+  border-radius: var(--mail-radius);
+}
+
+#layout #mailboxlist li.selected {
+  background: transparent;
+}
+
+#layout #mailboxlist li.selected > a,
+#layout #messagelist tr.selected {
+  background: var(--mail-selected);
+}
+
+#layout #messagelist tr.selected > td {
+  background: transparent;
+}
+
+#layout #mailboxlist li:not(.selected) > a:hover,
+#layout #messagelist tr:not(.selected):hover > td,
+.popover .listing a.active:hover {
+  background: var(--mail-hover);
+}
+
+#layout #messagelist tr.unread .subject {
+  font-weight: 650;
+}
+
+#layout #mailboxlist .unreadcount {
+  background: var(--mail-selected);
+  color: var(--mail-brand);
+}
+
+/* Existing Roundcube commands keep the native DOM and click handlers. */
+#layout .btn:not(.btn-link),
+.ui-dialog .ui-button,
+#layout > div > .content-frame-navigation a.button,
+#layout-menu #taskmenu a.compose,
+#layout .floating-action-buttons a.compose {
+  border-radius: var(--mail-radius);
+  font-family: var(--mail-font);
+  font-weight: 600;
+}
+
+#layout .btn-primary:not(:disabled),
+.ui-dialog .btn-primary:not(:disabled),
+#layout > div > .content-frame-navigation a.primary:not(.disabled),
+#layout-menu #taskmenu a.compose,
+#layout .floating-action-buttons a.compose {
+  background: var(--mail-accent);
+  border-color: var(--mail-accent-edge);
+  box-shadow: var(--mail-accent-shadow);
+  color: var(--mail-brand);
+}
+
+#layout .btn-primary:not(:disabled):hover,
+.ui-dialog .btn-primary:not(:disabled):hover,
+#layout > div > .content-frame-navigation a.primary:not(.disabled):hover,
+#layout-menu #taskmenu a.compose:hover,
+#layout .floating-action-buttons a.compose:hover {
+  background: var(--mail-accent-hover);
+  color: var(--mail-brand);
+}
+
+#layout .btn-secondary:not(:disabled),
+.ui-dialog .btn-secondary:not(:disabled) {
+  background: var(--mail-control);
+  border-color: var(--mail-edge);
+  color: var(--mail-text);
+}
+
+#layout .btn-secondary:not(:disabled):hover,
+.ui-dialog .btn-secondary:not(:disabled):hover {
+  background: var(--mail-hover);
+  color: var(--mail-text);
+}
+
+#layout .btn:is(:disabled, .disabled),
+#layout > div > .content-frame-navigation a.primary.disabled {
+  background: var(--mail-hover);
+  border-color: var(--mail-edge);
+  color: var(--mail-muted);
+  box-shadow: none;
+}
+
+#layout :is(.searchbar, .form-control, .custom-select, .input-group-text, .recipient-input),
+.ui-dialog :is(.form-control, .custom-select, .recipient-input) {
+  font-family: var(--mail-font);
+  color: var(--mail-text);
+  background: var(--mail-control);
+  border-color: var(--mail-control-edge);
+  border-radius: var(--mail-radius);
+}
+
+#layout .searchbar {
+  border: 1px solid var(--mail-control-edge);
+}
+
+#layout .searchbar input {
+  background: transparent;
+  color: var(--mail-text);
+}
+
+#layout :is(.form-control, .recipient-input) input::placeholder,
+#layout :is(.form-control, .searchbar input)::placeholder {
+  color: var(--mail-muted);
+}
+
+#compose-content .input-group > :is(.form-control, .recipient-input) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+#compose-content .input-group-append > .input-group-text {
+  border-radius: 0;
+}
+
+#compose-content .input-group-append:last-child > .input-group-text {
+  border-start-end-radius: var(--mail-radius);
+  border-end-end-radius: var(--mail-radius);
+}
+
+#compose-content .recipient-input li.recipient {
+  background: var(--mail-selected);
+  border-color: var(--mail-control-edge);
+  color: var(--mail-text);
+}
+
+#layout :is(.header, .footer, #layout-list, #layout-sidebar, #compose-content) :is(a, button, select, input, textarea):focus-visible,
+#layout-menu #taskmenu a:focus-visible,
+.ui-dialog :is(a, button, select, input, textarea):focus-visible,
+.popover a:focus-visible {
+  outline: 2px solid var(--mail-focus);
+  outline-offset: -2px;
+}
+
+#layout .searchbar:focus-within,
+#compose-content .recipient-input:focus-within {
+  outline: 2px solid var(--mail-focus);
+  outline-offset: -2px;
+}
+
+.popover,
+.popover .popover-header,
+.ui-dialog,
+.ui-dialog .ui-dialog-titlebar,
+.ui-dialog .ui-dialog-buttonpane,
+div.tox .tox-dialog {
+  background: var(--mail-dense);
+  color: var(--mail-text);
+  border-color: var(--mail-edge);
+}
+
+.popover,
+.ui-dialog,
+div.tox .tox-dialog {
+  border-radius: var(--mail-radius);
+  box-shadow: var(--mail-shadow);
+}
+
+div.tox.tox-tinymce {
+  border-color: var(--mail-control-edge);
+  border-radius: var(--mail-radius);
+}
+
+div.tox :is(.tox-toolbar-overlord > div, .tox-toolbar__primary, .tox-toolbar, .tox-dialog__header, .tox-dialog__footer) {
+  background: var(--mail-dense);
+  border-color: var(--mail-edge);
+}
+
+/* Elastic keeps cloned composer commands in a footer below the scrollable editor. */
+@media (width <= 768px) {
+  #layout > #layout-content:has(#compose-content) {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .action-compose #layout > #layout-content > .content-frame-navigation {
+    height: auto;
+    min-height: 48px;
+    flex: none;
+    align-items: center;
+    padding: 4px 8px;
+  }
+
+  .action-compose #layout > #layout-content > .content-frame-navigation .buttons {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .action-compose #layout > #layout-content > .content-frame-navigation :is(a.send, a.draft, .mail-pilot-attach) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 40px;
+    max-width: none;
+    min-height: 40px;
+    height: auto;
+    line-height: 1.15;
+    padding: 0 9px;
+  }
+
+  .action-compose #layout > #layout-content > .content-frame-navigation :is(a.send, .mail-pilot-attach) .inner {
+    display: inline;
+    font-size: 13px;
+  }
+
+  .action-compose #layout > #layout-content > .content-frame-navigation :is(a.send, .mail-pilot-attach)::before {
+    display: none;
+  }
+
+  #layout :is(#compose-content, #layout-list .searchbar) :is(input:not([type='checkbox'], [type='radio']), textarea, select) {
+    font-size: 16px;
+  }
+}
+
+@media (width > 768px) {
+  #layout .mail-pilot-attach {
+    display: none;
+  }
+}
