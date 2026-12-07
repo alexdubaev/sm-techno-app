@@ -1,155 +1,77 @@
-from __future__ import annotations
-
 from datetime import datetime
 from io import BytesIO
-import unittest
 
 from openpyxl import load_workbook
 
 from stock_sync_web.crm_export import build_crm_export_xlsx
 
 
-class CrmExportTest(unittest.TestCase):
-    def test_export_creates_readable_client_and_contact_sheets(self) -> None:
-        """Removing the CRM-specific workbook structure must break this test."""
-        content = build_crm_export_xlsx(
-            client_rows=[
-                {
-                    "id": 7,
-                    "document_name": "ООО Ромашка",
-                    "inn": "001234567890",
-                    "kpp": "001234567",
-                    "city": "Москва",
-                    "website": "https://example.test",
-                    "contact_name": "Ирина",
-                    "phone": "01234567890",
-                    "email": "irina@example.test",
-                    "telegram": "@romashka",
-                    "max_link": "https://max.ru/romashka",
-                    "comment": "Перезвонить после выставки",
-                    "last_call_at": "2026-09-04T10:15:00+00:00",
-                    "reminder_at": "2026-09-05T09:00:00+00:00",
-                    "tab_name": "В работе",
-                    "sync_status": "linked",
-                    "color_key": "blue",
-                }
-            ],
-            contact_rows=[
-                {
-                    "id": 13,
-                    "client_id": 7,
-                    "name": "Ирина",
-                    "phone": "01234567890",
-                    "email": "irina@example.test",
-                    "is_primary": True,
-                }
-            ],
-        )
-
-        workbook = load_workbook(BytesIO(content), data_only=False)
-        clients = workbook["Клиенты"]
-        contacts = workbook["Контакты"]
-
-        self.assertEqual(
-            [
-                "Компания", "ИНН", "КПП", "Город", "Сайт", "Основной контакт",
-                "Телефон", "Почта", "Telegram", "MAX", "Комментарий", "Дата звонка", "Напоминание",
-                "Личная вкладка", "Связь с 1С",
-            ],
-            [cell.value for cell in clients[1][:15]],
-        )
-        self.assertEqual("A2", clients.freeze_panes)
-        self.assertEqual("A1:O2", clients.auto_filter.ref)
-        self.assertGreaterEqual(clients.column_dimensions["A"].width, 24)
-        self.assertGreaterEqual(clients.column_dimensions["K"].width, 40)
-        self.assertGreaterEqual(contacts.column_dimensions["A"].width, 24)
-        self.assertTrue(clients["K2"].alignment.wrap_text)
-        self.assertEqual("@", clients["B2"].number_format)
-        self.assertEqual("@", clients["C2"].number_format)
-        self.assertEqual("@", clients["G2"].number_format)
-        self.assertEqual("001234567890", clients["B2"].value)
-        self.assertEqual("01234567890", clients["G2"].value)
-        self.assertEqual("'@romashka", clients["I2"].value)
-        self.assertEqual("https://max.ru/romashka", clients["J2"].value)
-        self.assertEqual(datetime(2026, 9, 4, 13, 15), clients["L2"].value)
-        self.assertEqual("DDEBF7", clients["A2"].fill.fgColor.rgb[-6:])
-        self.assertEqual(
-            ["Компания", "Контактное лицо", "Телефон", "Почта", "Основной контакт"],
-            [cell.value for cell in contacts[1][:5]],
-        )
-        self.assertEqual("ООО Ромашка", contacts["A2"].value)
-        self.assertEqual("Да", contacts["E2"].value)
-        self.assertEqual("@", contacts["C2"].number_format)
-        self.assertEqual("A1:E2", contacts.auto_filter.ref)
-        self.assertEqual("A2", contacts.freeze_panes)
-
-    def test_export_contains_only_editable_visible_columns(self) -> None:
-        """Adding technical identifiers back to the customer workbook must break this contract."""
-        content = build_crm_export_xlsx(
-            client_rows=[{"id": 7, "document_name": "ООО Ромашка", "color_key": "blue"}],
-            contact_rows=[{"id": 13, "client_id": 7, "name": "Ирина"}],
-        )
-
-        workbook = load_workbook(BytesIO(content), data_only=False)
-        clients = workbook["Клиенты"]
-        contacts = workbook["Контакты"]
-
-        self.assertEqual(15, clients.max_column)
-        self.assertFalse(any(str(cell.value).startswith("__") for cell in clients[1]))
-        self.assertEqual("A1:O2", clients.auto_filter.ref)
-
-        self.assertEqual(5, contacts.max_column)
-        self.assertFalse(any(str(cell.value).startswith("__") for cell in contacts[1]))
-        self.assertEqual("A1:E2", contacts.auto_filter.ref)
-
-    def test_export_treats_user_text_as_text_instead_of_excel_formulas(self) -> None:
-        """Dropping the formula guard would turn untrusted CRM fields into formulas."""
-        content = build_crm_export_xlsx(
-            client_rows=[
-                {
-                    "document_name": "=HYPERLINK(\"https://bad.test\",\"Нажми\")",
-                    "comment": " +SUM(1,1)",
-                    "phone": "-12345",
-                }
-            ],
-            contact_rows=[{"company_name": "@danger", "name": "+cmd", "phone": "=123"}],
-        )
-
-        workbook = load_workbook(BytesIO(content), data_only=False)
-        clients = workbook["Клиенты"]
-        contacts = workbook["Контакты"]
-
-        self.assertEqual("'=HYPERLINK(\"https://bad.test\",\"Нажми\")", clients["A2"].value)
-        self.assertEqual("' +SUM(1,1)", clients["K2"].value)
-        self.assertEqual("'-12345", clients["G2"].value)
-        self.assertEqual("'@danger", contacts["A2"].value)
-        self.assertEqual("'+cmd", contacts["B2"].value)
-        self.assertEqual("'=123", contacts["C2"].value)
-        self.assertEqual("s", clients["A2"].data_type)
-        self.assertEqual("s", contacts["C2"].data_type)
-
-    def test_empty_export_keeps_both_sheets_ready_for_filtering(self) -> None:
-        """An empty tab must still download a useful, valid workbook."""
-        content = build_crm_export_xlsx(client_rows=[], contact_rows=[])
-
-        workbook = load_workbook(BytesIO(content))
-        self.assertEqual(["Клиенты", "Контакты"], workbook.sheetnames)
-        self.assertEqual("A1:O1", workbook["Клиенты"].auto_filter.ref)
-        self.assertEqual("A1:E1", workbook["Контакты"].auto_filter.ref)
-        self.assertEqual(1, workbook["Клиенты"].max_row)
-        self.assertEqual(1, workbook["Контакты"].max_row)
-
-    def test_export_preserves_the_saved_gray_row_color(self) -> None:
-        """Ignoring a valid saved palette key would lose a user's row marker."""
-        content = build_crm_export_xlsx(
-            client_rows=[{"document_name": "Серый маркер", "color_key": "gray"}],
-            contact_rows=[],
-        )
-
-        workbook = load_workbook(BytesIO(content))
-
-        self.assertEqual("D9EAD3", workbook["Клиенты"]["A2"].fill.fgColor.rgb[-6:])
+def test_export_keeps_text_and_links_contacts_and_calls_to_the_exact_client():
+    content = build_crm_export_xlsx(
+        client_rows=[
+            {"id": 1, "document_name": "=Совпадающее название", "inn": "001",
+             "phone": "+7 900 100-10-10; 001020", "personal_note": "=1+2",
+             "shared_note": "Общая информация", "color_key": "blue",
+             "reminder_at": "2026-12-07T09:00:00Z"},
+            {"id": 2, "document_name": "=Совпадающее название", "inn": "002", "city": "Казань"},
+        ],
+        contact_rows=[
+            {"client_id": 2, "name": "@Мария", "position": "Закупки", "phone": "001020",
+             "email": "maria@example.test"},
+            {"client_id": 2, "name": "Иван", "phone": "+7 900 222-22-22"},
+            {"client_id": 3, "name": "Посторонний контакт"},
+        ],
+        call_rows=[
+            {"client_id": 2, "personal": True, "body": "+перезвонить", "created_at": "2026-12-07T10:00:00"},
+            {"client_id": 2, "personal": False, "body": "-не дозвонились", "created_at": "2026-12-07T11:00:00"},
+        ],
+    )
+    with BytesIO(content) as stream:
+        workbook = load_workbook(stream)
+        assert workbook.sheetnames == ["Клиенты", "Контакты", "Звонки"]
+        clients, contacts, calls = workbook.worksheets
+        assert [cell.value for cell in clients[1][:4]] == ["Клиент", "Город", "Телефон", "Почта"]
+        assert [clients[cell].value for cell in ("A2", "C2", "F2", "M2", "N2", "P2")] == [
+            "=Совпадающее название", "+7 900 100-10-10; 001020", "001", "=1+2", "Общая информация", "Синий",
+        ]
+        assert clients["B2"].value is None and clients["D2"].value is None
+        assert clients["O2"].value == datetime(2026, 12, 7, 12, 0)
+        assert [cell.value for cell in contacts[2]] == [
+            "=Совпадающее название", "@Мария", "001020", "maria@example.test", "Закупки", "Нет", "002",
+        ]
+        assert contacts.max_row == 3
+        assert contacts["A2"].hyperlink.location == "'Клиенты'!A3"
+        assert calls["A3"].hyperlink.location == "'Клиенты'!A3"
+        assert calls["C2"].value == "+перезвонить" and calls["D2"].value is None
+        assert calls["D3"].value == "-не дозвонились" and calls["C3"].value is None
+        assert calls["B2"].value == datetime(2026, 12, 7, 13, 0)
+        for cell in (clients["A2"], clients["C2"], clients["F2"], clients["M2"], contacts["B2"], contacts["C2"], calls["C2"]):
+            assert cell.data_type == "s" and cell.number_format == "@"
+        headers = {cell.value for sheet in workbook for cell in sheet[1]}
+        assert headers.isdisjoint({"ID", "__crm_client_id", "Связь с 1С", "Статус", "Код", "Системная пометка"})
+        workbook.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_empty_export_keeps_headings_without_placeholder_data():
+    workbook = load_workbook(BytesIO(build_crm_export_xlsx(client_rows=[], contact_rows=[])))
+    assert workbook.sheetnames == ["Клиенты", "Контакты"]
+    for sheet in workbook:
+        assert sheet.freeze_panes == "A2" and sheet.max_row == 1
+        assert sheet.auto_filter.ref == sheet.dimensions
+    assert [cell.value for cell in workbook["Клиенты"][1][:4]] == ["Клиент", "Город", "Телефон", "Почта"]
+    workbook.close()
+
+
+def test_export_preserves_large_ordered_selection():
+    content = build_crm_export_xlsx(
+        client_rows=({"id": n, "document_name": f"Клиент {n}"} for n in range(2500, 0, -1)),
+        contact_rows=({"client_id": n, "name": f"Контакт {n}"} for n in range(2500, 0, -1)),
+    )
+    workbook = load_workbook(BytesIO(content), read_only=True)
+    try:
+        clients = [row[0] for row in workbook["Клиенты"].values][1:]
+        contacts = [row[1] for row in workbook["Контакты"].values][1:]
+        assert clients == [f"Клиент {n}" for n in range(2500, 0, -1)]
+        assert contacts == [f"Контакт {n}" for n in range(2500, 0, -1)]
+    finally:
+        workbook.close()

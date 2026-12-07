@@ -34,6 +34,12 @@ vi.mock('@/components/app-shell', () => ({
 vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({
     isAdmin: state.isAdmin,
+    isOwner: false,
+    company: { id: 'legacy-company', isLegacy: true },
+    companies: [
+      { id: 'legacy-company', name: 'СМ ТЕХНО', role: 'admin' },
+      { id: 'tenant-company', name: 'SIRNICE', role: 'observer' },
+    ],
     user: { id: 7 },
     refreshUser: state.refreshUser,
   }),
@@ -74,6 +80,7 @@ describe('Settings route wiring', () => {
       revealAppPassword: api.revealAppPassword,
       revealOnecPassword: api.revealOneCPassword,
       currentUserId: 7,
+      managedCompanies: [{ id: 'legacy-company', name: 'СМ ТЕХНО', role: 'admin' }],
     });
 
     const updateUser = state.usersProps?.updateUser as (

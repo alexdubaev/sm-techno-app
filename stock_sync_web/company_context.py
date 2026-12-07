@@ -491,17 +491,7 @@ class CompanyRegistry:
                 raise ValueError("Роль в СМ ТЕХНО меняется в разделе «Пользователи».")
             if not legacy:
                 self._project_account(self._service(company_id), account, role)
-            conn.execute(
-                """INSERT INTO platform_company_memberships (company_id, user_id, role)
-                   VALUES (?, ?, ?) ON CONFLICT (company_id, user_id) DO UPDATE SET role=excluded.role,
-                   can_view_colleague_requests=CASE WHEN excluded.role='revoked' THEN 1 ELSE can_view_colleague_requests END""",
-                (company_id, user_id, role),
-            )
-            if legacy and role in {"supplier", "revoked"}:
-                conn.execute(
-                    "UPDATE app_shortcut_devices SET revoked_at=COALESCE(revoked_at, ?) WHERE user_id=?",
-                    (utc_now(), user_id),
-                )
+            self._persist_membership(conn, company_id, user_id, role, reset_request_permissions=previous not in (None, "manager"))
         return {
             "userId": account["id"],
             "username": account["username"],
@@ -509,6 +499,58 @@ class CompanyRegistry:
             "role": None if role == "revoked" else role,
             "isOwner": False,
         }
+
+    @staticmethod
+    def _persist_membership(conn, company_id, user_id, role, *, reset_request_permissions=False):
+        conn.execute(
+            """INSERT INTO platform_company_memberships (company_id, user_id, role)
+               VALUES (?, ?, ?) ON CONFLICT (company_id, user_id) DO UPDATE SET role=excluded.role,
+               can_view_colleague_requests=CASE WHEN excluded.role='revoked' AND ? THEN 1 ELSE can_view_colleague_requests END""",
+            (company_id, user_id, role, reset_request_permissions),
+        )
+        if company_id == LEGACY_COMPANY_ID and role in {"supplier", "revoked"}:
+            conn.execute(
+                "UPDATE app_shortcut_devices SET revoked_at=COALESCE(revoked_at, ?) WHERE user_id=?",
+                (utc_now(), user_id),
+            )
+
+    def manager_company_access(self, actor, accounts):
+        """Editable manager memberships in the current administrator's scope."""
+        with self.db.transaction() as conn:
+            conn.execute("BEGIN")
+            self._require_management(conn, actor, LEGACY_COMPANY_ID)
+            administrator = self._account(conn, actor["id"])
+            managed = [
+                row["id"] for row in conn.execute("SELECT id FROM platform_companies")
+                if self.is_owner(actor) or self._role(conn, row["id"], administrator) == "admin"
+            ]
+            return {
+                account["id"]: {
+                    company_id: role == "manager" for company_id in managed
+                    if (role := self._role(conn, company_id, account)) in (None, "manager")
+                }
+                for account in accounts
+                if account["id"] != self.owner_user_id() and account["is_active"]
+                and self._platform_role(account) == "manager"
+            }
+
+    def change_manager_company_access(self, conn, actor, user_id, changes, *, username):
+        """Apply only explicit changes inside the account's platform transaction."""
+        self._require_management(conn, actor, LEGACY_COMPANY_ID)
+        account = self._account(conn, user_id)
+        if account is None or user_id == self.owner_user_id() or self._platform_role(account) != "manager":
+            raise PermissionError("Выбор компаний доступен только для активного менеджера.")
+        for company_id, enabled in changes.items():
+            self._require_management(conn, actor, company_id)
+            previous = self._role(conn, company_id, account)
+            if previous not in (None, "manager"):
+                raise PermissionError("Роль сотрудника меняется в разделе «Компании».")
+            if enabled and previous is None and not self.is_owner(actor) and username != account["username"]:
+                raise PermissionError("Укажите точный логин существующего сотрудника.")
+            if enabled != (previous == "manager"):
+                self._persist_membership(conn, company_id, user_id, "manager" if enabled else "revoked")
+        # Tenant projections are reconciled from committed platform memberships
+        # before tenant requests. The access decision itself uses the platform DB.
 
     def set_requests_permissions(self, actor, company_id, user_id, *, can_view_colleague_requests: bool):
         with storage_operation_lock(self.platform_service._storage_operation_root()), self.db.transaction(immediate=True) as conn:

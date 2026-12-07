@@ -173,6 +173,8 @@ export type CrmClient = {
   isLinkedToOneC: boolean;
 };
 
+export type CrmExportScope = "view" | "all" | "tab";
+
 export type CrmTab = {
   id: number;
   name: string;

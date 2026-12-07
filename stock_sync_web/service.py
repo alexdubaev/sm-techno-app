@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import json
+import sqlite3
 import hashlib
 import math
 import os
@@ -8,11 +9,12 @@ import tempfile
 import re
 import shutil
 import uuid
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
 from threading import Lock
-from typing import Any
+from typing import Any, Callable
 
 from stock_sync_desktop.onec_api import OneCClient, OneCClientError, OneCCounterpartySyncError, OneCIdentityConflictError
 from stock_sync_desktop.database import resolve_db_path
@@ -245,36 +247,42 @@ class WebStockSyncService:
         full_name: str,
         onec_username: str = "",
         onec_password: str = "",
+        set_company_access: Callable[[sqlite3.Connection, int], None] | None = None,
     ) -> int:
-        return self.db.create_user(
-            username=username,
-            password=password,
-            role=role,
-            full_name=full_name,
-            onec_username=onec_username,
-            onec_password=onec_password,
-        )
+        with (storage_operation_lock(self._storage_operation_root()) if set_company_access else nullcontext()):
+            return self.db.create_user(
+                username=username,
+                password=password,
+                role=role,
+                full_name=full_name,
+                onec_username=onec_username,
+                onec_password=onec_password,
+                set_company_access=set_company_access,
+            )
 
     def update_user_account(
         self,
         *,
         user_id: int,
         role: str | None,
-        is_active: bool,
+        is_active: bool | None,
         full_name: str | None = None,
         onec_username: str | None = None,
         onec_password: str | None = None,
         new_password: str | None = None,
+        set_company_access: Callable[[sqlite3.Connection, int], None] | None = None,
     ) -> None:
-        self.db.update_user(
-            user_id,
-            role=role,
-            is_active=is_active,
-            full_name=full_name,
-            onec_username=onec_username,
-            onec_password=onec_password,
-            new_password=new_password,
-        )
+        with (storage_operation_lock(self._storage_operation_root()) if set_company_access else nullcontext()):
+            self.db.update_user(
+                user_id,
+                role=role,
+                is_active=is_active,
+                full_name=full_name,
+                onec_username=onec_username,
+                onec_password=onec_password,
+                new_password=new_password,
+                set_company_access=set_company_access,
+            )
 
     def reset_user_password(self, *, user_id: int, new_password: str) -> None:
         self.db.reset_user_password(user_id, new_password)
