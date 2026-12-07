@@ -2,7 +2,7 @@
 
 **Требования:** R01, R02, R03, R04, R05, R06, R07, R10, R13, R14, R15, R16, R17, R18, R19, R23, R27, R28, R29, R30, R31, R32, R33, R34, R35, R36, R38, R40
 **Зависит от:** 01, 02
-**Зона:** stock_sync_web/incoming_mail_* (кроме двух автономных модулей) · stock_sync_web/database.py · stock_sync_api.py · tests/auth/test_incoming_mail*.py
+**Зона:** `stock_sync_web/incoming_mail_* (кроме двух автономных модулей)` · `stock_sync_web/database.py` · `stock_sync_api.py` · `tests/auth/test_incoming_mail*.py`
 **Волна:** 2
 **Ревью:** да — доступ, сохранность данных, частные вложения
 **Модель:** обычная

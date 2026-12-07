@@ -2,7 +2,7 @@
 
 **Требования:** R37, R38, R39, R40, R41, R42, R43, R44, R45, R46, R47, R48, R49, R50, R51, R52, R53, R54, R55
 **Зависит от:** 03, 04
-**Зона:** pilot/mail/production/acceptance/** · docs/crm-incoming-mail-pilot.md · .autopilot run artifacts
+**Зона:** `pilot/mail/production/acceptance/**` · `docs/crm-incoming-mail-pilot.md` · `.autopilot run artifacts`
 **Волна:** 4
 **Ревью:** нет
 **Модель:** обычная

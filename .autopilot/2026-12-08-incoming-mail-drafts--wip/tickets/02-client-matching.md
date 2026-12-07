@@ -2,7 +2,7 @@
 
 **Требования:** R13, R14, R15, R16, R17, R18, R19, R20, R21, R22, R24, R25, R26, R27, R37
 **Зависит от:** —
-**Зона:** stock_sync_web/incoming_mail_matching.py · tests/incoming_mail/test_matching.py
+**Зона:** `stock_sync_web/incoming_mail_matching.py` · `tests/incoming_mail/test_matching.py`
 **Волна:** 1
 **Ревью:** нет
 **Модель:** обычная

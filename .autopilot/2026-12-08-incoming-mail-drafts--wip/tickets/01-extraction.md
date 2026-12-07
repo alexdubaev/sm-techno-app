@@ -2,7 +2,7 @@
 
 **Требования:** R08, R09, R10, R11, R12, R37, R42
 **Зависит от:** —
-**Зона:** stock_sync_web/incoming_mail_extraction.py · tests/incoming_mail/test_extraction.py
+**Зона:** `stock_sync_web/incoming_mail_extraction.py` · `tests/incoming_mail/test_extraction.py`
 **Волна:** 1
 **Ревью:** нет
 **Модель:** обычная
