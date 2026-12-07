@@ -132,9 +132,9 @@ export function ManagerCompanyEditor({ companies, value, previous, disabled, onC
         ))}
       </div>
       {previous?.[LEGACY_COMPANY_ID] && !value[LEGACY_COMPANY_ID] ? (
-        <p role="status" className={styles.hint}>
+        <output className={styles.hint}>
           При сохранении подключённые к СМ ТЕХНО iPhone будут отключены. Их потребуется привязать заново.
-        </p>
+        </output>
       ) : null}
     </fieldset>
   );
