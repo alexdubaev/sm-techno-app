@@ -130,6 +130,43 @@ class RequestBoard:
         self.actor_name = context.actor.get("full_name") or context.actor.get("username") or str(self.actor_id)
         self.role = context.actor["role"]
 
+    def create_request(self, payload: CreateRequest):
+        from stock_sync_web.request_lines import OPERATION_KEY, RequestLines, parse_line_inputs
+
+        self.require_creator_role()
+        lines = parse_line_inputs(payload.lines, payload.operation_key, OPERATION_KEY)
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM customer_requests WHERE creator_user_id = ? AND operation_key = ?",
+                (self.actor_id, payload.operation_key),
+            ).fetchone()
+            if row is None:
+                client = self.require_client(conn, payload.client_id) if payload.client_id else None
+                contact_name = payload.contact_name
+                contact_phone = payload.contact_phone
+                if client is not None:
+                    contact_name = contact_name or (client["contact_person"] or "").strip() or client["name"]
+                    if "contact_phone" not in payload.model_fields_set:
+                        contact_phone = (client["phone"] or "").strip()
+                elif not contact_name:
+                    raise HTTPException(422, "Укажите имя контакта или выберите клиента.")
+                now = utc_now()
+                row = conn.execute(
+                    """INSERT INTO customer_requests(creator_user_id, creator_name, stage_id, client_id,
+                       client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key, request_number)
+                       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                    (self.actor_id, self.actor_name, payload.client_id, client["name"] if client else None,
+                     contact_name, contact_phone, payload.title or (f"Позиции: {len(lines)} шт." if lines else ""),
+                     now, now, payload.operation_key, self.allocate_number(conn)),
+                ).fetchone()
+                self.add_event(conn, row["id"], "created")
+                if client:
+                    self.add_event(conn, row["id"], "client_linked", client["name"])
+                if lines:
+                    RequestLines(self.db, self).add_in_tx(conn, row["id"], lines, payload.operation_key)
+                    row = conn.execute("SELECT * FROM customer_requests WHERE id = ?", (row["id"],)).fetchone()
+            return {"request": self.full_record(conn, row)}
+
     def allocate_number(self, conn):
         if self.context.company_id == LEGACY_COMPANY_ID:
             prefix = "CMT"
@@ -358,41 +395,7 @@ def create_request_board_router(get_requests_context):
 
     @router.post("")
     def create_request(payload: CreateRequest, repo: RequestBoard = Depends(board)):
-        from stock_sync_web.request_lines import OPERATION_KEY, RequestLines, parse_line_inputs
-
-        repo.require_creator_role()
-        lines = parse_line_inputs(payload.lines, payload.operation_key, OPERATION_KEY)
-        with repo.db.transaction(immediate=True) as conn:
-            row = conn.execute(
-                "SELECT * FROM customer_requests WHERE creator_user_id = ? AND operation_key = ?",
-                (repo.actor_id, payload.operation_key),
-            ).fetchone()
-            if row is None:
-                client = repo.require_client(conn, payload.client_id) if payload.client_id else None
-                contact_name = payload.contact_name
-                contact_phone = payload.contact_phone
-                if client is not None:
-                    contact_name = contact_name or (client["contact_person"] or "").strip() or client["name"]
-                    if "contact_phone" not in payload.model_fields_set:
-                        contact_phone = (client["phone"] or "").strip()
-                elif not contact_name:
-                    raise HTTPException(422, "Укажите имя контакта или выберите клиента.")
-                now = utc_now()
-                row = conn.execute(
-                    """INSERT INTO customer_requests(creator_user_id, creator_name, stage_id, client_id,
-                       client_name, contact_name, contact_phone, title, created_at, updated_at, operation_key, request_number)
-                       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
-                    (repo.actor_id, repo.actor_name, payload.client_id, client["name"] if client else None,
-                     contact_name, contact_phone, payload.title or (f"Позиции: {len(lines)} шт." if lines else ""),
-                     now, now, payload.operation_key, repo.allocate_number(conn)),
-                ).fetchone()
-                repo.add_event(conn, row["id"], "created")
-                if client:
-                    repo.add_event(conn, row["id"], "client_linked", client["name"])
-                if lines:
-                    RequestLines(repo.db, repo).add_in_tx(conn, row["id"], lines, payload.operation_key)
-                    row = conn.execute("SELECT * FROM customer_requests WHERE id = ?", (row["id"],)).fetchone()
-            return {"request": repo.full_record(conn, row)}
+        return repo.create_request(payload)
 
     @router.get("/{request_id}")
     def get_request(request_id: int, repo: RequestBoard = Depends(board)):
