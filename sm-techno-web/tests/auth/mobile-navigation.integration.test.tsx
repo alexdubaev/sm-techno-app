@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   isAdmin: true,
+  isSupplier: false,
   logout: vi.fn(async () => undefined),
   pathname: '/',
 }));
@@ -27,6 +28,9 @@ vi.mock('@/components/auth-provider', () => ({
       updatedAt: '',
     },
     isAdmin: state.isAdmin,
+    company: state.isSupplier ? { role: 'supplier', id: 'supplier-company', name: 'Supply', isLegacy: false } : undefined,
+    companies: [],
+    selectCompany: vi.fn(),
     logout: state.logout,
     refreshUser: vi.fn(async () => undefined),
   }),
@@ -54,6 +58,7 @@ function renderShell({ isAdmin }: { isAdmin: boolean }, pathname: string) {
 describe('responsive AppShell navigation', () => {
   beforeEach(() => {
     state.isAdmin = true;
+    state.isSupplier = false;
     state.pathname = '/';
     state.logout.mockClear();
   });
@@ -71,7 +76,13 @@ describe('responsive AppShell navigation', () => {
     ).toHaveAttribute('aria-current', 'page');
     expect(
       within(navigation).getByRole('link', { name: 'CRM' }).getAttribute('href'),
-    ).toMatch(/^\/requests(?:\?|$)/);
+    ).toMatch(/^\/crm\?view=clients(?:&|$)/);
+    expect(within(navigation).queryByRole('link', { name: 'Заявки' })).not.toBeInTheDocument();
+    expect(within(navigation).queryByRole('link', { name: 'Снабжение' })).not.toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Главное меню' });
+    expect(within(sidebar).getByRole('link', { name: 'CRM' })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: 'Заявки' })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: 'Снабжение' })).not.toBeInTheDocument();
     expect(navigation).toHaveAttribute('data-item-count', '5');
   });
 
@@ -117,6 +128,19 @@ describe('responsive AppShell navigation', () => {
       .getByLabelText('Основная навигация')
       .querySelector('[aria-current="page"]');
     expect(current).toHaveAccessibleName(expectedLabel);
+    expect(
+      screen.getByLabelText('Основная навигация').querySelectorAll('[aria-current="page"]'),
+    ).toHaveLength(1);
+  });
+
+  it('keeps the supplier navigation entry in Supply without exposing CRM', () => {
+    state.isAdmin = false;
+    state.isSupplier = true;
+    renderShell({ isAdmin: false }, '/supply');
+
+    const navigation = screen.getByLabelText('Основная навигация');
+    expect(within(navigation).getByRole('link', { name: 'Снабжение' })).toHaveAttribute('aria-current', 'page');
+    expect(within(navigation).queryByRole('link', { name: 'CRM' })).not.toBeInTheDocument();
   });
 
   it('opens grouped secondary links, hides the admin price action for a user, and closes after selection', async () => {

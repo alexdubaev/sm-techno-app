@@ -85,18 +85,15 @@ export const navigationGroups: AppNavGroup[] = [
   },
   {
     label: 'CRM',
-    items: [
-      {
-        href: '/crm',
-        label: 'CRM',
-        sidebarLabel: 'Клиенты',
-        mobileIcon: '/mobile-icons/crm.webp',
-        Icon: UsersIcon,
-      },
-      { href: '/requests', label: 'Заявки', mobileIcon: '/mobile-icons/crm.webp', Icon: ClipboardIcon },
-      { href: '/supply', label: 'Снабжение', mobileIcon: '/mobile-icons/orders.webp', Icon: BoxIcon, supplyBoard: true },
-    ],
+    items: [{
+      href: '/crm?view=clients',
+      label: 'CRM',
+      mobileIcon: '/mobile-icons/crm.webp',
+      Icon: UsersIcon,
+      isActive: (path) => /^\/(crm|requests|supply)(\/|$)/.test(path),
+    }],
   },
+  { label: 'Снабжение', items: [{ href: '/supply', label: 'Снабжение', mobileIcon: '/mobile-icons/orders.webp', Icon: BoxIcon, supplyBoard: true }] },
   {
     label: 'Документы',
     items: [

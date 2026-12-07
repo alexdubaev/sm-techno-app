@@ -55,11 +55,6 @@ let menuStateSnapshot: MenuState = {
   pathname: '',
 };
 
-/** В доке «CRM» открывает сразу список заявок и подсвечен на всех разделах CRM. */
-function crmDockItem(item: AppNavItem): AppNavItem {
-  return { ...item, href: '/requests', isActive: (path) => /^\/(crm|requests|supply)(\/|$)/.test(path) };
-}
-
 // Matches the Glassy shell breakpoint in glassy.css.
 const glassyDesktopQuery = '(min-width: 80rem)';
 
@@ -127,7 +122,7 @@ export function AppShell({ children }: ShellProps) {
       items: group.items
         .filter((item) => {
           if (isSupplier) return item.supplyBoard;
-          if (item.supplyBoard) return isAdmin;
+          if (item.supplyBoard) return isSupplier;
           return (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite);
         })
         .map((item) => {
@@ -179,9 +174,9 @@ export function AppShell({ children }: ShellProps) {
   const mobilePrimaryItems = visibleNavGroups.flatMap((group) =>
     group.items.filter(
       (item) =>
-        (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
+        (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href.startsWith('/crm?') || item.href === '/settings',
     ),
-  ).map((item) => (item.href === '/crm' ? crmDockItem(item) : item));
+  );
 
   const updateMenuState = (updater: (current: MenuState) => MenuState) => {
     setMenuState((current) =>
