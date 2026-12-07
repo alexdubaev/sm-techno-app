@@ -77,6 +77,16 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
     for (const width of [page.viewportSize()!.width, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await expect.poll(() => navigation.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await expect.poll(() => navigation.locator('.crm-section-label:visible').evaluateAll(labels => labels.every(label => {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const text = range.getBoundingClientRect();
+        const tab = label.closest('a');
+        const link = tab?.getBoundingClientRect();
+        const badge = tab?.querySelector('.crm-section-counter')?.getBoundingClientRect();
+        return link && range.getClientRects().length === 1 && text.left >= link.left - 1 && text.right <= link.right + 1
+          && (!badge || badge.bottom <= text.top + 1);
+      }))).toBe(true);
       await expect.poll(async () => {
         const [mail, dock] = await Promise.all([
           iframe.boundingBox(),

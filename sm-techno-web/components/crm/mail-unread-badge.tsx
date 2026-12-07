@@ -9,7 +9,7 @@ type DisplayCount = { companyId: string; userId: number; accountId: string | nul
 const storageKey = (companyId: string, userId: number) => `sm-techno-mail-unread:${companyId}:${userId}`;
 
 export function CrmCountBadge(props: ComponentProps<'span'>) {
-  return <span {...props} className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--brand-yellow)] px-0.5 text-[10px] font-bold leading-tight text-[#07162E] md:min-w-5 md:px-1.5 md:py-0.5 md:text-[11px]" />;
+  return <span {...props} className="crm-section-counter inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--brand-yellow)] px-0.5 text-[10px] font-bold leading-tight text-[#07162E] md:min-w-5 md:px-1.5 md:py-0.5 md:text-[11px]" />;
 }
 
 export function MailUnreadBadge() {

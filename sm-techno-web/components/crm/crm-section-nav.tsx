@@ -56,9 +56,9 @@ export function CrmSectionNav() {
         className="app-segmented__item crm-section-link gap-1.5 md:flex-none">
         <Icon className="hidden size-4 shrink-0 md:block" aria-hidden="true" />
         {id === 'actions' ? <>
-          <span className="md:hidden" aria-hidden="true">Действия</span>
+          <span className="crm-section-label md:hidden" aria-hidden="true">Действия</span>
           <span className="sr-only md:not-sr-only">{label}</span>
-        </> : label}
+        </> : <span className="crm-section-label">{label}</span>}
         {id === 'mail' && <MailUnreadBadge />}
         {description && <><CrmCountBadge aria-hidden="true">{count}</CrmCountBadge><span id={descriptionId} hidden>{description}</span></>}
       </Link>;
