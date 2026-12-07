@@ -17,3 +17,10 @@
 Python с существующим FastAPI/openpyxl и штатной test .venv, Next.js 16/React 19. Новые зависимости не нужны. Независимые проверки — `python -m pytest tests/incoming_mail -q --strict-markers`. Для сквозного сценария использовать изолированное окружение, `pilot/mail/production/acceptance/run.py synthetic`, штатные npm scripts и текущие CI-gates.
 
 У СМ ТЕХНО и SIRNICE одинаковый интерфейс и разные данные. Заявки работают без Telegram. Сделка и передача в снабжение — отдельные действия. «Заказы» в CRM — это «Заявки» и «Снабжение», а не заказы 1С.
+
+## Готовые внутренние интерфейсы
+
+- `extract_incoming_mail(raw)` возвращает `MailExtraction`. `sender` — единственный адрес из From либо `None` с отметкой проверки. `body` содержит безопасный видимый оригинал. Разбор позиций исключает цитаты. В `MailRequisites` ИНН и КПП могут быть одиночной строкой, перечнем спорных значений или `None`; при конфликте юридическое наименование остаётся пустым.
+- `resolve_incoming_client(sender, requisites, candidates)` возвращает `ClientMatch(mode, client_id, reason, candidate_ids, create_local)`. Модуль принимает только кандидатов, выбранных CRM с проверкой доступа. Сопоставление по ИНН без конфликта не требует адреса. Режим `create_local` используется только из защищённой транзакции.
+- `establish_boundary(account) -> InboxBoundary(uidvalidity, uidnext)`. `read_new_messages(account, expected_uidvalidity, start_uid, enabled_at, *, max_message_bytes, max_uids, max_batch_bytes) -> InboxBatch`. Активация сохраняет полученную границу. Каждая проверка использует текущий UIDNEXT в выбранном INBOX. Курсор `next_uid` сохраняется только после обработки возвращённых элементов. `MailReadError.code` содержит безопасную причину и не содержит ответ IMAP.
+- `IncomingMailDraftReview({ draft, clientCandidates, onSelectClient, onSaveChanges, onReject, onHandoff, onDownloadAttachment })` не читает API. Родитель проверяет версию, права, доступ к кандидату и возможность скачивания при любом действии. Подтверждение в панели сбрасывается при изменении версии или клиента.
