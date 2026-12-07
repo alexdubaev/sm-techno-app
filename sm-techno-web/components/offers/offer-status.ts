@@ -24,6 +24,10 @@ export const BUCKET_LABELS: Record<ActionBucket, string> = {
 
 export const BUCKETS = Object.keys(BUCKET_LABELS) as ActionBucket[];
 
+export function countActionQueue(counts: Record<ActionBucket, number>) {
+  return BUCKETS.reduce((total, bucket) => total + (counts[bucket] ?? 0), 0);
+}
+
 export type OfferStageInput = {
   stage?: OfferStage;
   sentAt?: string | null;

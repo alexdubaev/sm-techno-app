@@ -44,15 +44,23 @@ it('снабженцу не показывает полосу разделов �
   expect(screen.queryByRole('navigation', { name: 'Разделы CRM' })).toBeNull();
 });
 
-it('администратору показывает все три раздела', () => {
+it('администратору показывает все пять разделов', () => {
   Object.assign(state, { role: 'admin', path: '/supply' });
   render(<CrmSectionNav />);
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Снабжение', 'Требует действия', 'Почта']);
+  const links = screen.getAllByRole('link');
+  expect(links).toHaveLength(5);
+  ['Клиенты', 'Заявки', 'Снабжение', 'Требует действия', 'Почта'].forEach((label, index) => {
+    expect(links[index]).toHaveAccessibleName(label);
+  });
 });
 
 it('менеджеру показывает «Требует действия» после заявок, без «Снабжения»', () => {
   render(<CrmSectionNav />);
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Клиенты', 'Заявки', 'Требует действия', 'Почта']);
+  const links = screen.getAllByRole('link');
+  expect(links).toHaveLength(4);
+  ['Клиенты', 'Заявки', 'Требует действия', 'Почта'].forEach((label, index) => {
+    expect(links[index]).toHaveAccessibleName(label);
+  });
   expect(screen.getByRole('link', { name: 'Требует действия' })).toHaveAttribute('href', `/crm/actions?companyId=${companyId}`);
 });
 
@@ -60,5 +68,6 @@ it('на /crm/actions подсвечивает только «Требует д�
   Object.assign(state, { path: '/crm/actions', mobile: false });
   render(<CrmSectionNav />);
   const current = screen.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page');
-  expect(current.map((link) => link.textContent)).toEqual(['Требует действия']);
+  expect(current).toHaveLength(1);
+  expect(current[0]).toHaveAccessibleName('Требует действия');
 });

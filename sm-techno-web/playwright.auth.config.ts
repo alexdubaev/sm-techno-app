@@ -56,7 +56,7 @@ export default defineConfig({
     // без фильтра проект подхватил бы весь каталог e2e при прогоне без явных файлов.
     {
       name: "webkit-iphone",
-      testMatch: ["action-queue.spec.ts", "offer-acceptance.spec.ts", "offer-funnel.spec.ts"],
+      testMatch: ["action-queue.spec.ts", "crm-mail-layout.spec.ts", "offer-acceptance.spec.ts", "offer-funnel.spec.ts"],
       use: { ...devices["iPhone 13"] },
     },
   ],

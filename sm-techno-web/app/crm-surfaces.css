@@ -6,10 +6,80 @@ html:has(.crm-layout) {
   html:has(.crm-layout) { scrollbar-gutter: stable; }
 }
 
+.crm-layout .crm-section-nav {
+  border-radius: var(--app-control-radius);
+  padding: 3px;
+}
+
+.crm-layout .crm-section-link {
+  color: var(--text-primary);
+}
+
+.crm-layout .crm-section-nav .crm-section-link[aria-current='page'] {
+  background: var(--brand-dark);
+  color: #fff;
+}
+
+html[data-ui-theme='glassy'] .crm-layout .crm-section-nav {
+  box-shadow: var(--glass-shadow);
+}
+
+html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria-current='page'] {
+  background: linear-gradient(140deg, #203652, #07162e);
+}
+
 @media (width < 48rem) {
   .crm-layout:has([data-mobile-request-detail]) > nav {
     display: none;
   }
+
+  .crm-layout .crm-section-link {
+    min-width: 0;
+    min-height: 32px;
+    flex: 1 1 auto;
+    gap: 0.125rem;
+    padding: 2px;
+    font-size: clamp(0.6875rem, 3.1vw, 0.75rem);
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .app-shell-frame > div:has(.crm-mail-inbox) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  :is(.app-shell-main, .app-shell-content, .crm-layout):has(.crm-mail-inbox) {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .crm-layout:has(.crm-mail-inbox) > nav,
+  .app-shell-frame > div:has(.crm-mail-inbox) > .app-shell-mobile-header {
+    flex: none;
+  }
+
+  .crm-layout .crm-mail-inbox {
+    height: auto;
+    min-height: 16rem;
+    flex: 1;
+  }
+}
+
+@media (width < 23rem) {
+  .crm-layout .crm-section-link {
+    flex-direction: column;
+  }
+}
+
+.crm-mail-inbox {
+  height: 72dvh;
+  min-height: 20rem;
 }
 
 .crm-request-ui {
