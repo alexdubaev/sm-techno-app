@@ -2,7 +2,7 @@
 
 **Требования:** R08, R10, R11, R12, R27
 **Зависит от:** 02
-**Зона:** `pilot/mail/production/` · `stock_sync_web/mail_bridge.py` · `compose.mail.yaml`
+**Зона:** `pilot/mail/production/` · `stock_sync_web/mail_bridge.py` · `compose.mail.yaml` · `stock_sync_api.py` · `stock_sync_web/mail_api.py` · `sm-techno-web/app/api/[...path]/route.ts` · `sm-techno-web/components/auth-provider.tsx` · `Dockerfile.backend` · `tests/auth/test_mail_bridge.py`
 **Волна:** 3
 **Ревью:** нет — затронутые изменения проверяются один раз перед выпуском по правилам репозитория
 **Модель:** сильная
