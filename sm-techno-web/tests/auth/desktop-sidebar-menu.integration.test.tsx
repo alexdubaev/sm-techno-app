@@ -66,28 +66,35 @@ describe('desktop sidebar menu', () => {
 
   it('highlights and expands a clicked group at once without navigating', async () => {
     const user = userEvent.setup();
-    const { sidebar } = await renderShell('/stock');
-    const clients = groupButton(sidebar, 'CRM');
-    const collapse = collapseOf(clients);
+    const { sidebar } = await renderShell('/documents');
+    const prices = groupButton(sidebar, 'Прайсы');
+    const collapse = collapseOf(prices);
     expect(collapse).toHaveClass('app-nav-collapse');
     expect(collapse).toHaveAttribute('data-open', 'false');
     expect(collapse).toHaveAttribute('aria-hidden', 'true');
     expect(collapse).toHaveAttribute('inert');
 
-    await user.click(clients);
+    await user.click(prices);
 
-    expect(clients.className).toContain('bg-[var(--brand-dark)]');
-    expect(clients).toHaveAttribute('aria-expanded', 'true');
+    expect(prices.className).toContain('bg-[var(--brand-dark)]');
+    expect(prices).toHaveAttribute('aria-expanded', 'true');
     expect(collapse).toHaveAttribute('data-open', 'true');
     expect(collapse).not.toHaveAttribute('inert');
     expect(collapse).not.toHaveAttribute('aria-hidden');
-    expect(groupButton(sidebar, 'Прайсы').className).not.toContain('bg-[var(--brand-dark)]');
+    expect(groupButton(sidebar, 'Документы').className).not.toContain('bg-[var(--brand-dark)]');
     expect(state.push).not.toHaveBeenCalled();
-    expect(within(collapse).getByRole('link', { name: 'Клиенты' })).toHaveAttribute('href', '/crm');
 
-    await user.click(clients);
-    expect(clients).toHaveAttribute('aria-expanded', 'false');
+    await user.click(prices);
+    expect(prices).toHaveAttribute('aria-expanded', 'false');
     expect(collapse).toHaveAttribute('inert');
+  });
+
+  it.each(['/crm', '/requests', '/supply'])('shows CRM as an active direct link on %s', async (pathname) => {
+    const { sidebar } = await renderShell(pathname);
+    const crm = within(sidebar).getByRole('link', { name: 'CRM', exact: true });
+    expect(crm).toHaveAttribute('href', '/crm?view=clients');
+    expect(crm).toHaveAttribute('aria-current', 'page');
+    expect(within(sidebar).queryByRole('button', { name: 'CRM' })).not.toBeInTheDocument();
   });
 
   it('renders a group with one visible item as a direct link', async () => {
@@ -100,7 +107,7 @@ describe('desktop sidebar menu', () => {
   it('follows the address when the page changes by any route', async () => {
     const user = userEvent.setup();
     const { sidebar, rerenderShell } = await renderShell('/stock');
-    await user.click(groupButton(sidebar, 'CRM'));
+    await user.click(groupButton(sidebar, 'Прайсы'));
 
     state.pathname = '/documents/journal';
     rerenderShell();
@@ -108,8 +115,8 @@ describe('desktop sidebar menu', () => {
     const documents = groupButton(sidebar, 'Документы');
     expect(documents.className).toContain('bg-[var(--brand-dark)]');
     expect(documents).toHaveAttribute('aria-expanded', 'true');
-    expect(groupButton(sidebar, 'CRM').className).not.toContain('bg-[var(--brand-dark)]');
-    expect(groupButton(sidebar, 'CRM')).toHaveAttribute('aria-expanded', 'false');
+    const crm = within(sidebar).getByRole('link', { name: 'CRM', exact: true });
+    expect(crm).not.toHaveAttribute('aria-current', 'page');
     expect(within(sidebar).getByRole('link', { name: 'Журнал документов' })).toHaveAttribute('aria-current', 'page');
   });
 });
