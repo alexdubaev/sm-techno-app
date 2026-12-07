@@ -5,7 +5,8 @@ import { useEffect, useId, useState, type SubmitEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { pipelineButton, pipelineInput } from '@/components/crm/call-result-form';
 import { callOutcomes, dealStages, moneyFromKopecks, pipelineRequest, type ManagerActivity, type ManagerMetrics } from '@/lib/crm-pipeline-api';
-import { withCompanyContext } from '@/lib/company-context';
+import { LEGACY_COMPANY_ID, withCompanyContext } from '@/lib/company-context';
+import type { SalesOverview } from '@/lib/admin-dashboard-types';
 
 const categories = {
   all: 'Вся активность', calls: 'Звонки', contacts: 'Контакты', callbacks: 'Перезвоны',
@@ -15,26 +16,28 @@ const categories = {
 type Filter = keyof typeof categories;
 const labels = { ...callOutcomes, ...dealStages, active: 'Запланировано', completed: 'Выполнено', overdue: 'Просрочено' };
 
-export function ManagerActivityPanel({ companyId }: { companyId: string }) {
+export function ManagerActivityPanel({ companyId, sales }: { companyId: string; sales?: SalesOverview }) {
+  const salesOnly = companyId === LEGACY_COMPANY_ID;
   const id = useId();
   const [period, setPeriod] = useState('');
   const [retry, setRetry] = useState(0);
-  const [response, setResponse] = useState<{ key: string; report?: ManagerActivity; error?: string }>();
+  const [response, setResponse] = useState<{ key: string; report?: ManagerActivity; error?: string; status?: number }>();
   const [manager, setManager] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<number | 'team' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [recapOpen, setRecapOpen] = useState(false);
   const key = `${companyId}:${period}:${retry}`;
   useEffect(() => {
+    if (salesOnly) return;
     const control = new AbortController();
     const query = new URLSearchParams(period);
     query.set('includeItems', 'false');
     void pipelineRequest<ManagerActivity>(companyId, `/api/crm/manager-activity?${query.toString()}`, { signal: control.signal }).then(
       (report) => { if (!control.signal.aborted) setResponse({ key, report }); },
-      (error: Error) => { if (!control.signal.aborted) setResponse({ key, error: error.message }); },
+      (error: Error & { status?: number }) => { if (!control.signal.aborted) setResponse({ key, error: error.message, status: error.status }); },
     );
     return () => control.abort();
-  }, [companyId, key, period]);
+  }, [companyId, key, period, salesOnly]);
   const current = response?.key === key ? response : undefined;
   const report = current?.report;
   const selectedManager = report?.managers.find((item) => item.id === manager);
@@ -53,14 +56,21 @@ export function ManagerActivityPanel({ companyId }: { companyId: string }) {
     }
   };
   return (
-    <section className="app-surface grid min-w-0 gap-4 rounded-2xl p-4 sm:p-5" aria-labelledby={id}>
-      <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id={id} className="text-lg font-semibold">Работа менеджеров</h2>
-        {report && <p className="text-sm text-[var(--text-secondary)]">{report.start === report.end ? new Date(report.start).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : `${report.start} — ${report.end}`}</p>}
-      </header>
-      {current?.error && <p role="alert">{current.error} <button type="button" className={pipelineButton} onClick={() => setRetry(retry + 1)}>Повторить</button>
-        <button type="button" className={pipelineButton} onClick={() => setPeriod('')}>Сегодня</button></p>}
-      {!current && <output>Загружаем сводку…</output>}
+    <details className="app-surface group min-w-0 rounded-2xl p-4 sm:p-5">
+      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <strong id={id} className="block text-lg">Работа менеджеров</strong>
+          <span className="block text-sm text-[var(--text-secondary)]">
+            {salesOnly ? sales ? `Продажи за период · ${sales.period.start} — ${sales.period.end} · ${sales.managers.length} менеджеров` : 'Продажи за выбранный период загружаются' : report ? <>{report.start === report.end ? new Date(report.start).toLocaleDateString('ru-RU', { timeZone: 'UTC' }) : `${report.start} — ${report.end}`} · {report.totals.attempts} звонков · Сотрудники: {report.managers.length}</> : current?.error ? current.status === 404 ? 'Нет источника данных по CRM-активности' : 'Не удалось загрузить сводку' : 'Загружаем краткую сводку…'}
+          </span>
+        </span>
+        <ChevronDown className="size-5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="mt-4 grid min-w-0 gap-4">
+      {salesOnly ? <LegacySalesSummary sales={sales} manager={manager} onManagerChange={setManager} /> : <>
+      {current?.error && <output className="grid gap-2 text-sm text-[var(--text-secondary)]"><p>{current.status === 404 ? 'Для этой компании нет источника отчёта CRM-активности. Продажи компании учитываются в отдельном блоке выше.' : 'Не удалось загрузить сводку. Проверьте соединение и попробуйте ещё раз.'}</p><div className="flex flex-wrap gap-2"><button type="button" className={pipelineButton} onClick={() => setRetry(retry + 1)}>Повторить</button>
+        <button type="button" className={pipelineButton} onClick={() => setPeriod('')}>Сегодня</button></div></output>}
+      {!current && <output>Загружаем данные…</output>}
       {report && <>
         <div className="flex flex-wrap items-end gap-3 text-sm">
           <label className="grid min-w-0 gap-1">
@@ -118,8 +128,46 @@ export function ManagerActivityPanel({ companyId }: { companyId: string }) {
           </>}
         </details>}
       </>}
-    </section>
+      </>}
+      </div>
+    </details>
   );
+}
+
+function LegacySalesSummary({ sales, manager, onManagerChange }: {
+  sales?: SalesOverview;
+  manager: number | null;
+  onManagerChange: (manager: number | null) => void;
+}) {
+  const managers = sales?.managers ?? [];
+  const selected = managers.find((item) => item.id === manager);
+  const total = selected ? selected.salesTotal : sales?.totals.salesTotal;
+  const count = selected ? selected.count : sales?.totals.count;
+  return <div className="grid min-w-0 gap-4">
+    {sales && <>
+      <div className="flex flex-wrap items-end gap-3 text-sm">
+        <label className="grid min-w-0 gap-1">Менеджер
+          <select className={`${pipelineInput} max-w-64`} value={selected?.id ?? ''} onChange={(event) => onManagerChange(Number(event.target.value) || null)}>
+            <option value="">Вся команда</option>
+            {managers.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <p className="text-[var(--text-secondary)]">Период задаётся общим фильтром раздела «Обзор».</p>
+      </div>
+      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 border-y border-[var(--border-color)] py-3">
+        <strong className="text-lg">Продажи за период</strong>
+        <span className="text-xl font-semibold tabular-nums">{total === undefined ? '—' : moneyFromKopecks(total)}</span>
+        <span className="text-sm text-[var(--text-secondary)]">{count === undefined ? 'Нет данных о количестве' : `${count} продаж`}</span>
+      </div>
+      <div className="grid gap-2">
+        <h3 className="font-semibold">Менеджеры</h3>
+        {managers.length ? managers.map((item) => <button key={item.id} type="button" className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] py-2 text-left" aria-pressed={manager === item.id} onClick={() => onManagerChange(manager === item.id ? null : item.id)}>
+          <span>{item.name}</span><span className="text-sm tabular-nums">{moneyFromKopecks(item.salesTotal)} · {item.count} продаж</span>
+        </button>) : <p className="text-sm text-[var(--text-secondary)]">Нет данных по менеджерам за выбранный период.</p>}
+      </div>
+    </>}
+    <p className="rounded-lg border border-[var(--border-color)] p-3 text-sm text-[var(--text-secondary)]">Воронка CRM, звонки и задачи: нет источника данных.</p>
+  </div>;
 }
 
 function Metrics({ metrics, onSelect }: { metrics: ManagerMetrics; onSelect: (key: Filter) => void }) {
@@ -129,18 +177,26 @@ function Metrics({ metrics, onSelect }: { metrics: ManagerMetrics; onSelect: (ke
     ['callbacks', metrics.callbacks], ['deals', metrics.deals], ['won', metrics.won],
   ];
   return <div className="grid min-w-0 gap-2 text-sm">
-    <div className="flex flex-wrap gap-2">
-      {indicators.map(([filter, value]) => <button key={filter} type="button" className={pipelineButton} onClick={() => onSelect(filter)}>
-        {categories[filter]} <strong className="tabular-nums">{value}</strong>
+    <div className="grid grid-cols-2 rounded-xl border border-[var(--border-color)] p-2">
+      {indicators.map(([filter, value], index) => <button key={filter} type="button" className={`flex min-h-11 items-center justify-between gap-2 border-0 !bg-transparent !shadow-none px-2 py-2 text-left ${index % 2 === 1 ? 'border-l border-[var(--border-color)] pl-3' : ''} ${index > 1 ? 'border-t border-[var(--border-color)]' : ''}`} onClick={() => onSelect(filter)}>
+        <span className="text-[var(--text-secondary)]">{categories[filter]}</span> <strong className="tabular-nums">{value}</strong>
       </button>)}
     </div>
-    <p className="text-[var(--text-secondary)]">Назначено клиентов {metrics.assigned} · Разговоры {metrics.conversations} · Сумма заказов {moneyFromKopecks(metrics.wonAmount)} · Конверсия {metrics.conversion === null ? '—' : `${metrics.conversion}%`}</p>
-    <details>
-      <summary className="cursor-pointer py-1 font-semibold">Текущая воронка</summary>
-      <dl className="flex flex-wrap gap-x-4 gap-y-1">
-        {Object.entries(metrics.stages).map(([stage, count]) => <div className="flex gap-1" key={stage}><dt>{dealStages[stage as keyof typeof dealStages]}</dt><dd>{count}</dd></div>)}
+    <p className="text-sm text-[var(--text-secondary)]">Назначено клиентов {metrics.assigned} · Разговоры {metrics.conversations} · Сумма заказов {moneyFromKopecks(metrics.wonAmount)} · Конверсия {metrics.conversion === null ? '—' : `${metrics.conversion}%`}</p>
+    <div className="grid gap-2">
+      <h4 className="text-sm font-semibold">Текущая воронка</h4>
+      <dl className="grid max-w-2xl gap-2 rounded-xl border border-[var(--border-color)] p-3">
+        {Object.entries(metrics.stages).map(([stage, count]) => {
+          const maximum = Math.max(1, ...Object.values(metrics.stages));
+          const width = Math.max(count > 0 ? 8 : 0, Math.round(count / maximum * 100));
+          return <div className="grid grid-cols-[minmax(0,1fr)_minmax(3rem,1fr)_auto] items-center gap-2 text-sm" key={stage}>
+            <dt className="min-w-0 [overflow-wrap:anywhere]">{dealStages[stage as keyof typeof dealStages]}</dt>
+            <dd aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-[var(--border-color)]"><span className="block h-full rounded-full bg-[var(--accent-color)]" style={{ width: `${width}%` }} /></dd>
+            <dd className="min-w-6 text-right font-semibold tabular-nums">{count}</dd>
+          </div>;
+        })}
       </dl>
-    </details>
+    </div>
   </div>;
 }
 

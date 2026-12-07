@@ -100,14 +100,6 @@ async function press(page: Page, locator: Locator) {
 
 const queuePath = (api: Api, query = '') => `/crm/actions?companyId=${api.companyId}${query}`;
 
-/** Прокрутить страницу так, чтобы центр `target` оказался на высоте центра `anchor` (фиксированного элемента). */
-async function alignCenters(page: Page, target: Locator, anchor: Locator) {
-  // getBoundingClientRect, а не boundingBox: спрятанная плавающая кнопка (visibility: hidden) сохраняет место.
-  const middle = (node: Element) => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
-  const dy = (await target.evaluate(middle)) - (await anchor.evaluate(middle));
-  await page.evaluate((delta) => window.scrollBy({ top: delta, behavior: 'instant' }), dy);
-}
-
 /** Нажатие попадёт в кнопку: в центре и у обоих краёв по горизонтали сверху лежит она сама (elementFromPoint). */
 const onTop = (locator: Locator) => locator.evaluate((node) => {
   const box = node.getBoundingClientRect();
@@ -349,6 +341,7 @@ for (const company of companies) {
       await expect(card(page, own.number)).toBeVisible();
       await expect(card(page, foreign.number)).toHaveCount(0);
       await expect(card(page, foreignRequest.request_number)).toHaveCount(0);
+      await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
       await expect(page.getByLabel('Ответственный')).toHaveCount(0);
 
       // Руководитель видит всех и фильтрует по ответственному.
@@ -360,6 +353,7 @@ for (const company of companies) {
         await expect(card(adminPage, own.number)).toBeVisible();
         await expect(card(adminPage, foreign.number)).toBeVisible();
         await expect(card(adminPage, foreignRequest.request_number)).toBeVisible();
+        await adminPage.getByRole('button', { name: 'Фильтры', exact: true }).click();
         await adminPage.getByLabel('Ответственный').selectOption({ label: 'E2E Operator' });
         await expect(adminPage).toHaveURL(/responsible=\d+/);
         await expect(card(adminPage, own.number)).toBeVisible();
@@ -401,38 +395,53 @@ for (const company of companies) {
       if ((page.viewportSize()?.width ?? 1280) < 768) expect(await noOverflow()).toBe(true);
     });
 
-    test('on a phone the floating «Новая заявка» never covers the buttons of the queue cards', async ({ page, request }, info) => {
+    test('on a phone the shared «Новая заявка» stays visible and queue actions remain clear', async ({ page, request }, info) => {
       test.skip(info.project.name !== 'chromium-390', 'Плавающая кнопка есть только на телефоне; проверка — на chromium-390.');
       test.setTimeout(120_000);
       const manager = await apiFor(request, company, 'operator', 'operator-e2e-password');
       for (const index of [1, 2, 3]) await stockOffer(manager, company, `FAB ${company.slug} ${index}`);
       await login(page, 'operator', 'operator-e2e-password');
 
-      // /crm: последняя карточка панели в худшем положении — её кнопки на высоте плавающей кнопки.
+      // Общая CRM и старая ссылка очереди используют одну главную; нижний safe space выводит крайние действия над доком.
       await page.goto(`/crm?companyId=${manager.companyId}`);
       const panel = page.getByRole('region', { name: 'Требует действия' });
       const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
       await expect(panel.getByRole('article').first()).toBeVisible();
-      await expect(fab).toBeAttached();
+      await expect(fab).toBeVisible();
+      await expect(fab).toHaveCSS('border-radius', '12px');
+      const dockGap = (button: Locator) => button.evaluate((element) => {
+        const dock = document.querySelector('.app-shell-dock')!;
+        return dock.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+      });
+      const homeGap = await dockGap(fab);
+      expect(homeGap).toBe(12);
       const lastRow = panel.getByRole('article').last().locator('[data-action-row]');
-      await alignCenters(page, lastRow, fab);
+      await actionButtonsOnTop(panel.getByRole('article').first().locator('[data-action-row]'));
+      const originalViewport = page.viewportSize()!;
+      await page.setViewportSize({ width: 320, height: originalViewport.height });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await expect(panel.getByRole('heading', { name: 'Требует действия' })).toBeVisible();
+      await expect(fab).toBeVisible();
+      await page.setViewportSize(originalViewport);
+      // Конец очереди: крайние действия остаются над зоной FAB и нижним доком.
+      await page.locator('.crm-home-scroll').evaluate((element) => element.scrollTo({ top: element.scrollHeight, behavior: 'instant' }));
       await actionButtonsOnTop(lastRow);
-      await expect(fab).toBeHidden();
-      // Конец страницы: кнопки последней карточки тоже свободны.
-      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
-      await actionButtonsOnTop(lastRow);
-      // Над строками «Требуют внимания» кнопка на месте и нажимается.
-      await alignCenters(page, page.getByRole('heading', { name: 'Требуют внимания' }), fab);
       await expect(fab).toBeVisible();
       await expect.poll(() => onTop(fab)).toBe(true);
 
-      // /crm/actions: плавающей кнопки нет, нижний отступ уводит последнюю карточку из-под нижнего дока.
+      // Старый адрес оставляет FAB доступной и открывает полный список на той же главной.
       await page.goto(queuePath(manager));
       const cards = page.getByRole('article');
       await expect(cards.first()).toBeVisible();
-      await expect(page.locator('.crm-fab')).toHaveCount(0);
-      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      await expect(page.getByRole('button', { name: 'Свернуть очередь' })).toBeVisible();
+      await expect(fab).toBeVisible();
+      await page.locator('.crm-home-scroll').evaluate((element) => element.scrollTo({ top: element.scrollHeight, behavior: 'instant' }));
       await actionButtonsOnTop(cards.last().locator('[data-action-row]'));
+
+      await page.getByRole('navigation', { name: 'Разделы CRM' }).getByRole('link', { name: /^Заявки/ }).click();
+      const requestFab = page.getByRole('button', { name: 'Новая заявка', exact: true });
+      await expect(requestFab).toBeVisible();
+      expect(await dockGap(requestFab)).toBe(homeGap);
     });
 
     test('screenshots of the queue, the /crm panel and the offer journal', async ({ page, request }, info) => {
@@ -451,7 +460,7 @@ for (const company of companies) {
         await page.screenshot({ path: path.join(screenshotDir, `${company.slug}-${name}-${width}.png`), fullPage: true });
       };
       await shot(queuePath(manager), 'actions', card(page, record.request_number));
-      await shot(`/crm?companyId=${manager.companyId}`, 'crm-panel', page.getByRole('link', { name: /Все действия/ }).first());
+      await shot(`/crm?companyId=${manager.companyId}`, 'crm-panel', page.getByRole('heading', { name: 'Требует действия' }));
       await shot(`/commercial-offers?companyId=${manager.companyId}`, 'journal', page.getByRole('link', { name: /^КП-/ }).first());
     });
   });

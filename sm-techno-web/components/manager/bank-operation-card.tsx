@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useState, type SubmitEvent } from 'react';
+import { withCompanyNavigation } from '@/lib/company-context';
 import { cancelBankCompanyPayment, changeBankDecision, searchBankClients } from '@/lib/api';
 import type {
   BankClassification,
@@ -426,7 +427,7 @@ export function BankOperationCard({
                 </button>
                 <Link
                   className={styles.link}
-                  href="/crm"
+                  href={withCompanyNavigation('/crm?view=clients')}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

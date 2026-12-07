@@ -5,6 +5,8 @@ test('admin sees company overview and can switch periods; ordinary user cannot r
   await page.getByLabel('Логин').fill('admin');
   await page.getByLabel('Пароль').fill('admin-e2e-password');
   await page.getByRole('button', {name:'Войти', exact:true}).click();
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('heading', {name:'Продажи компании'})).toBeVisible();
   await page.screenshot({path: testInfo.outputPath('dashboard.png'), fullPage: true});

@@ -14,9 +14,11 @@ export function CrmFab({ href, onClick, label, icon }: CrmFabProps) {
       <span>{label}</span>
     </>
   );
-  return href ? (
-    <Link href={href} className="crm-fab" onClick={onClick}>{content}</Link>
-  ) : (
-    <button type="button" className="crm-fab" onClick={onClick}>{content}</button>
-  );
+  return <div className="crm-fab-footer">
+    {href ? (
+      <Link href={href} className="crm-fab" onClick={onClick}>{content}</Link>
+    ) : (
+      <button type="button" className="crm-fab" onClick={onClick}>{content}</button>
+    )}
+  </div>;
 }

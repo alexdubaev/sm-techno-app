@@ -63,7 +63,7 @@ describe('responsive AppShell navigation', () => {
     state.logout.mockClear();
   });
 
-  it('shows five primary items for an administrator and marks CRM current', () => {
+  it('shows the CRM home in primary navigation and marks it current', () => {
     renderShell({ isAdmin: true }, '/crm');
 
     const navigation = screen.getByLabelText('Основная навигация');
@@ -76,7 +76,7 @@ describe('responsive AppShell navigation', () => {
     ).toHaveAttribute('aria-current', 'page');
     expect(
       within(navigation).getByRole('link', { name: 'CRM' }).getAttribute('href'),
-    ).toMatch(/^\/crm\?view=clients(?:&|$)/);
+    ).toMatch(/^\/crm(?:\?|$)/);
     expect(within(navigation).queryByRole('link', { name: 'Заявки' })).not.toBeInTheDocument();
     expect(within(navigation).queryByRole('link', { name: 'Снабжение' })).not.toBeInTheDocument();
     const sidebar = screen.getByRole('navigation', { name: 'Главное меню' });

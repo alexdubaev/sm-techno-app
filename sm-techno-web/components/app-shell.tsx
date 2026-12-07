@@ -147,7 +147,7 @@ export function AppShell({ children }: ShellProps) {
     menuStateSnapshot = menuState;
   }, [menuState]);
   const [moreOpen, setMoreOpen] = useState(false);
-  const headerCollapsed = useCollapsingCrmHeader(crmRoutePattern.test(pathname));
+  const headerCollapsed = useCollapsingCrmHeader(pathname);
   const theme = useUiTheme();
   useEffect(() => {
     if (theme !== 'glassy') return;
@@ -174,7 +174,7 @@ export function AppShell({ children }: ShellProps) {
   const mobilePrimaryItems = visibleNavGroups.flatMap((group) =>
     group.items.filter(
       (item) =>
-        (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href.startsWith('/crm?') || item.href === '/settings',
+        (item.href === '/supply' && isSupplier) || item.href === (canViewAdminData ? '/dashboard' : '/manager') || item.href === '/stock' || item.href === '/crm' || item.href === '/settings',
     ),
   );
 
@@ -376,35 +376,44 @@ const crmRoutePattern = /^\/(crm|requests|supply)(\/|$)/;
 const collapseAfter = 96;
 const scrollStep = 6;
 
-function useCollapsingCrmHeader(enabled: boolean) {
-  const [collapsed, setCollapsed] = useState(false);
+function useCollapsingCrmHeader(pathname: string) {
+  const [collapsedPath, setCollapsedPath] = useState<string>();
+  const enabled = crmRoutePattern.test(pathname);
   useEffect(() => {
     if (!enabled) return;
     const media = window.matchMedia?.('(width < 48rem)');
     let last = window.scrollY;
+    let scroller: HTMLElement | null = null;
     let frame = 0;
     function sync() {
       frame = 0;
-      const position = window.scrollY;
+      const position = scroller?.scrollTop ?? window.scrollY;
       if (!media?.matches || position < collapseAfter) {
-        setCollapsed(false);
+        setCollapsedPath(undefined);
         last = position;
         return;
       }
       if (Math.abs(position - last) < scrollStep) return;
-      setCollapsed(position > last);
+      setCollapsedPath(position > last ? pathname : undefined);
       last = position;
     }
-    function onScroll() {
+    function onScroll(event: Event) {
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (!target.matches('.crm-home-scroll, .crm-fab-scroll-region')) return;
+        scroller = target;
+      } else {
+        scroller = null;
+      }
       if (!frame) frame = requestAnimationFrame(sync);
     }
-    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => {
-      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
       cancelAnimationFrame(frame);
     };
-  }, [enabled]);
-  return enabled && collapsed;
+  }, [enabled, pathname]);
+  return enabled && pathname === collapsedPath;
 }
 
 function navGroupClassName(active: boolean, expanded: boolean) {

@@ -72,7 +72,7 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
   const requestsTab = navigation.getByRole('link', { name: 'Заявки', exact: true });
   await expect(requestsTab).toHaveAccessibleDescription('Непрочитанных ответов снабжения: 1');
   await expect(navigation.getByRole('link', { name: 'Снабжение', exact: true })).toHaveAccessibleDescription('Заявок без ответа: 2');
-  await expect(navigation.getByRole('link', { name: 'Требует действия', exact: true })).toHaveAccessibleDescription('Требуют действия: 7');
+  await expect(navigation.getByRole('link', { name: 'Требует действия', exact: true })).toHaveCount(0);
   await expect(page.getByText('Профили доменов почты')).toHaveCount(0);
   await expect(page.getByLabel('Новый пароль почты')).toHaveCount(0);
 
