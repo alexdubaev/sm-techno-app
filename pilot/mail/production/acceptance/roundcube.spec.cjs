@@ -86,7 +86,17 @@ test('the embedded inbox and HTML editor limit touch gestures to scrolling', asy
   try {
     await open(page, request, headers);
     const mail = inbox(page);
-    await expect(mail.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
+    const locked = async (target) => {
+      await expect(target).toHaveCSS('touch-action', 'pan-x pan-y');
+      await expect.poll(() => target.evaluate(() => {
+        const zoom = new Event('gesturechange', { cancelable: true });
+        const move = new Event('touchmove', { cancelable: true });
+        Object.defineProperty(move, 'touches', { value: [{}] });
+        return { zoom: window.dispatchEvent(zoom), scroll: window.dispatchEvent(move) };
+      })).toEqual({ zoom: false, scroll: true });
+    };
+    await locked(mail.locator('html'));
+    await locked(mail.frameLocator('#messagecontframe').locator('html'));
     await mail.locator('a.compose:visible').first().click();
     const format = mail.locator('#editor-selector');
     await expect.poll(() => format.evaluate(() =>
@@ -96,7 +106,7 @@ test('the embedded inbox and HTML editor limit touch gestures to scrolling', asy
       select.dispatchEvent(new Event('change', {bubbles: true}));
     });
     const editor = mail.frameLocator('#composebody_ifr');
-    await expect(editor.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
+    await locked(editor.locator('html'));
     await expect(editor.locator('body')).toHaveCSS('font-size', '16px');
   } finally {
     await page.close();

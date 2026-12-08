@@ -2,6 +2,7 @@
 import "./globals.css";
 import "./glassy.css";
 import "./crm-surfaces.css";
+import { MobileZoomPolicy } from "@/components/mobile-zoom-policy";
 import { StockShareSessionBridge } from "@/components/stock/stock-share-session-bridge";
 import { AuthProvider } from "@/components/auth-provider";
 import { defaultUiTheme, uiThemeBootstrap } from "@/lib/ui-theme";
@@ -31,6 +32,7 @@ export default function RootLayout({
     <html lang="ru" data-ui-theme={defaultUiTheme} className="h-full antialiased" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: uiThemeBootstrap }} /></head>
       <body className="min-h-full flex flex-col">
+        <MobileZoomPolicy />
         <AuthProvider><StockShareSessionBridge />{children}</AuthProvider>
       </body>
     </html>

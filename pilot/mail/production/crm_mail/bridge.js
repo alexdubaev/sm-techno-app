@@ -1,4 +1,44 @@
 (() => {
+  if (window.matchMedia('(pointer: coarse)').matches) {
+    const options = { capture: true, passive: false };
+    const preventGestureZoom = (event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const preventMultiTouchZoom = (event) => {
+      if (event.touches.length > 1) preventGestureZoom(event);
+    };
+    const lockZoom = (doc) => {
+      const root = doc?.documentElement;
+      const view = doc?.defaultView;
+      if (!root || !view || root.dataset.crmMobileZoomLocked) return;
+      root.dataset.crmMobileZoomLocked = 'true';
+      root.style.touchAction = 'pan-x pan-y';
+
+      const viewport = doc.querySelector('meta[name="viewport"]');
+      if (viewport) {
+        const settings = viewport.content.split(',').filter(
+          (item) => !/^\s*(maximum-scale|user-scalable)\s*=/i.test(item),
+        );
+        viewport.content = [...settings, 'maximum-scale=1', 'user-scalable=no'].join(', ');
+      }
+
+      view.addEventListener('gesturestart', preventGestureZoom, options);
+      view.addEventListener('gesturechange', preventGestureZoom, options);
+      view.addEventListener('touchstart', preventMultiTouchZoom, options);
+      view.addEventListener('touchmove', preventMultiTouchZoom, options);
+    };
+
+    lockZoom(document);
+    const mailFrames = '#messagecontframe, #composebody_ifr';
+    const lockFrame = (frame) => lockZoom(frame.contentDocument);
+    document.querySelectorAll(mailFrames).forEach(lockFrame);
+    document.addEventListener('load', (event) => {
+      if (event.target instanceof HTMLIFrameElement && event.target.matches(mailFrames)) {
+        lockFrame(event.target);
+      }
+    }, true);
+  }
+
   const crmOrigin = () => window.rcmail?.env?.crm_mail_origin || document.body?.dataset.crmOrigin;
   const MAIL_ORIGIN = window.location.origin;
   const notify = (status, detail) => {

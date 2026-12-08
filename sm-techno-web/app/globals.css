@@ -34,10 +34,16 @@ html {
   scroll-behavior: smooth;
 }
 
-/* Keep touch scrolling in the CRM without pinch or double-tap page zoom. */
+/* Keep touch scrolling and prevent iOS from magnifying a focused field. */
 @media (pointer: coarse) {
   html {
     touch-action: pan-x pan-y;
+  }
+
+  :is(input:not([type='hidden'], [type='checkbox'], [type='radio'], [type='range'], [type='file'],
+    [type='button'], [type='submit'], [type='reset'], [type='image'], [type='color']),
+    textarea, select, [contenteditable]:not([contenteditable='false'])) {
+    font-size: max(16px, 1em) !important;
   }
 }
 
