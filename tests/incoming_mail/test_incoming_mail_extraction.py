@@ -272,6 +272,12 @@ def test_free_form_availability_request_and_quantities_without_field_labels():
     assert [(item.article, item.name, item.quantity) for item in result.items] == [("6205-2RS", "подшипник SKF", "4")]
 
 
+def test_dash_before_quantity_does_not_turn_a_dimension_into_an_article():
+    result = extract_incoming_mail(message_bytes("Подшипник диаметром 25 — 2 шт.", subject="Запрос"))
+
+    assert [(item.article, item.name, item.quantity) for item in result.items] == [(None, "Подшипник диаметром 25", "2")]
+
+
 def test_ambiguous_free_form_request_survives_without_inventing_a_quantity():
     result = extract_incoming_mail(message_bytes(
         "Что по наличию муфты для станка?", subject="Добрый день"

@@ -119,6 +119,39 @@ def test_ambiguous_request_in_free_form_creates_review_draft(auth_api):
     assert detail["reviewFields"]
 
 
+def test_plain_part_list_with_word_requisites_links_existing_client(auth_api):
+    from io import BytesIO
+
+    from docx import Document
+
+    ctx, store, worker, fixture = setup(auth_api)
+    seed = "990012345"
+    inn = seed + str(sum(int(digit) * weight for digit, weight in zip(seed, (2, 4, 10, 3, 5, 9, 4, 6, 8))) % 11 % 10)
+    existing = ctx.service.db.create_crm_client_card({"document_name": "ООО Синтетика", "inn": inn, "kpp": "990001001"})
+    requisites = Document()
+    for line in ("Организация: Общество с ограниченной ответственностью «Синтетика»", f"ИНН: {inn}", "КПП: 990001001"):
+        requisites.add_paragraph(line)
+    attachment = BytesIO()
+    requisites.save(attachment)
+    letter = message("Запрос запчастей", "Повод для письма — запчасти для машины.\n"
+                     "— 001-0020 — 2 шт.;\n— RX7B123 — 1 шт.;\n"
+                     "— 331-0796 — 6 шт.;\n— Кольцо уплотнительное SEAL42 — 4 шт.")
+    letter.add_attachment(attachment.getvalue(), maintype="application", subtype="octet-stream", filename="company.docx")
+    fixture.mail["one"] = {10: letter}
+
+    worker.configure(ctx, enabled=True, mailbox_ids=["one"])
+    assert worker.poll_once() == 1
+    assert worker.poll_once() == 0
+    draft = store.get_draft(ctx, store.list_drafts(ctx)["drafts"][0]["id"])
+
+    assert draft["client"]["id"] == existing["id"]
+    assert draft["requestId"] is None
+    assert [(item["article"], item["quantity"], item["name"]) for item in draft["items"]] == [
+        ("001-0020", "2", None), ("RX7B123", "1", None), ("331-0796", "6", None),
+        ("SEAL42", "4", "Кольцо уплотнительное"),
+    ]
+
+
 def test_slow_attachment_processing_commits_only_the_finished_uid_window(auth_api, monkeypatch):
     from stock_sync_web import incoming_mail_worker as worker_module
 
