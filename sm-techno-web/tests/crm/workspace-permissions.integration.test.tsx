@@ -106,17 +106,23 @@ describe('desktop workspace and shared write permissions', () => {
   });
 
   it('switches to a foreign owner and blocks shared add, move, color and reorder callbacks', async () => {
+    vi.mocked(api.fetchCrmTabs).mockResolvedValue([{ id: 4, name: 'Поставки', systemKind: 'custom', sortOrder: 1 }]);
     render(<CrmWorkspace />);
     await screen.findByRole('row', { name: /ООО Документ/ });
     // Client rows settle before the owner list does; the switch below is only
     // meaningful once the colleague option exists.
     await screen.findByRole('option', { name: 'Colleague' });
     expect(screen.getByRole('button', { name: 'Добавить клиента' })).toBeVisible();
+    const tabs = within(screen.getByRole('navigation', { name: 'Вкладки CRM' }));
+    const tabActions = ['+ Новая вкладка', 'Переименовать вкладку Поставки', 'Удалить вкладку Поставки'];
+    await tabs.findByRole('button', { name: 'Поставки' });
+    for (const name of tabActions) expect(tabs.getByRole('button', { name })).toBeVisible();
     fireEvent.change(screen.getByRole('combobox', { name: 'CRM сотрудника' }), { target: { value: '8' } });
     await waitFor(() => expect(api.fetchPrimaryCrmClients).toHaveBeenLastCalledWith(8, { bypassCache: true }));
     expect(screen.queryByRole('button', { name: 'Добавить клиента' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Загрузить клиентов' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '+ Новая вкладка' })).not.toBeInTheDocument();
+    await tabs.findByRole('button', { name: 'Поставки' });
+    for (const name of tabActions) expect(tabs.queryByRole('button', { name })).not.toBeInTheDocument();
     // Supply valid input: absence of a request must be due to permission, not validation.
     act(() => harness.mobile!.onChangeClientForm({ ...harness.mobile!.newClientForm, documentName: 'Valid foreign client' }));
     const callbacks = harness.mobile!;

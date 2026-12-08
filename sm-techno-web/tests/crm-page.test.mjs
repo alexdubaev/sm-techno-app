@@ -1122,7 +1122,6 @@ test("foreign administrator workspace is read-only while lifecycle and conflict 
   ]);
 
   assert.match(workspace, /if \(!canEditWorkspace\) return;/);
-  assert.match(workspace, /canEditWorkspace \? <button type="button" onClick=\{\(\) => openTabEditor\("new"\)\}/);
   assert.match(workspace, /canEditWorkspace=\{canEditWorkspace\}/);
   assert.match(controller, /canEditWorkspace && currentClient\.linkedCounterpartyId === null/);
   assert.match(controller, /canManageLocalClient = !primaryArchiveMode && isAdmin/);
