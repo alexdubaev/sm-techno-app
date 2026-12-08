@@ -19,7 +19,7 @@ def mailbox(auth_api, monkeypatch):
     monkeypatch.setenv("SM_TECHNO_MAIL_ORIGIN", "https://mail.example.test")
     monkeypatch.setenv("SM_TECHNO_MAIL_CRM_ORIGIN", "https://crm.example.test")
     monkeypatch.setattr(mail, "verify_connection", lambda *_: None)
-    headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": auth_api.api.LEGACY_COMPANY_ID}
     payload = {"address": "test@ya.ru", "password": password}
     assert auth_api.client.post("/api/mail/account", headers=headers, json=payload).status_code == 200
     with TestClient(auth_api.api.MAIL_BRIDGE.private_app):

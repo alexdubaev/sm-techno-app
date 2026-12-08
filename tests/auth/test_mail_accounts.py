@@ -1,12 +1,54 @@
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from cryptography.fernet import Fernet
 
+from stock_sync_web.company_context import LEGACY_COMPANY_ID
 from tests.auth.conftest import INITIAL_ADMIN_PASSWORD
 
 
-def test_personal_account_and_missing_configuration(auth_api, monkeypatch):
+def test_mailbox_connect_requires_explicit_company(auth_api, monkeypatch):
+    from stock_sync_web import mail_accounts as mail
+
+    monkeypatch.setenv(mail.KEY_ENV, Fernet.generate_key().decode())
+    monkeypatch.setattr(mail, "verify_connection", lambda *_: None)
     headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    payload = {"address": "personal@ya.ru", "password": "synthetic-password"}
+    response = auth_api.client.post("/api/mail/account", headers=headers, json=payload)
+    assert response.status_code == 400
+    assert auth_api.client.get("/api/mail/account", headers=headers).json() == {"account": None}
+
+
+def test_mailbox_cannot_be_connected_to_two_companies_for_the_same_user(auth_api, monkeypatch):
+    from stock_sync_web import mail_accounts as mail
+
+    owner = auth_api.service.db.get_user_by_username("admin")
+    monkeypatch.setenv("SM_TECHNO_OWNER_USER_ID", str(owner["id"]))
+    monkeypatch.setenv(mail.KEY_ENV, Fernet.generate_key().decode())
+    other = auth_api.api.get_company_registry().create_company(owner, name="Mail company", operation_key="mail-exclusive")["id"]
+    auth = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    first, second = ({**auth, "X-Company-Id": company} for company in (LEGACY_COMPANY_ID, other))
+    sync = Barrier(2, timeout=10)
+    monkeypatch.setattr(mail, "verify_connection", lambda *_: sync.wait())
+    route = "/api/mail/account"
+
+    def connect(args):
+        headers, address = args
+        return auth_api.client.post(route, headers=headers, json={"address": address, "password": "synthetic-password"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(connect, [(first, "Personal@ya.ru"), (second, "personal@ya.ru")]))
+    assert sorted(result.status_code for result in results) == [200, 409]
+    connected, vacant = (first, second) if results[0].status_code == 200 else (second, first)
+    assert auth_api.client.get(route, headers=vacant).json() == {"account": None}
+    assert auth_api.client.get(route, headers=connected).json()["account"]["address"].lower() == "personal@ya.ru"
+    monkeypatch.setattr(mail, "verify_connection", lambda *_: None)
+    assert connect((vacant, "separate@yandex.ru")).status_code == 200
+
+
+def test_personal_account_and_missing_configuration(auth_api, monkeypatch):
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
     api = auth_api.client
     assert api.get("/api/mail/account", headers=headers).json() == {"account": None}
     unread = api.get("/api/mail/unread", headers=headers)
@@ -76,7 +118,7 @@ def test_provider_login_and_inbox_status_without_sending(auth_api, monkeypatch, 
     monkeypatch.setattr(mail.imaplib, "IMAP4_SSL", open_imap)
     monkeypatch.setattr(mail.smtplib, "SMTP_SSL", open_smtp)
     monkeypatch.setattr(mail, "lookup_mx", lambda domain: {"mx1.hosting.reg.ru", "mx2.hosting.reg.ru"})
-    headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
     api = auth_api.client
     for address, provider, imap, smtp in [
         ("test's-office@ya.ru", "yandex", "imap.yandex.ru", "smtp.yandex.ru"),
@@ -104,7 +146,7 @@ def test_provider_login_and_inbox_status_without_sending(auth_api, monkeypatch, 
 def test_mx_and_company_profiles_do_not_redirect_existing_credentials(auth_api, monkeypatch):
     from stock_sync_web import mail_accounts as mail
 
-    headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
     secret = secrets.token_urlsafe(24)
     payload = {"address": "User@Example.Test", "password": secret}
     monkeypatch.setenv(mail.KEY_ENV, Fernet.generate_key().decode())
@@ -143,7 +185,7 @@ def test_company_and_owner_isolation(auth_api, monkeypatch):
     registry = auth_api.api.get_company_registry()
     company = registry.create_company(owner, name="Mail company", operation_key="mail-isolation")["id"]
     manager_id = service.create_user(username="manager", password=secret, role="user", full_name="Manager")
-    manager = auth_api.bearer(auth_api.login("manager", secret))
+    manager = {**auth_api.bearer(auth_api.login("manager", secret)), "X-Company-Id": LEGACY_COMPANY_ID}
     second = {**manager, "X-Company-Id": company}
     account = "/api/mail/account"
     profiles = "/api/mail/domain-profiles/example.test"
@@ -174,7 +216,7 @@ def test_rejected_and_competing_password_changes(auth_api, monkeypatch):
     from threading import Barrier
     from stock_sync_web import mail_accounts as mail
 
-    headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
     key = Fernet.generate_key()
     monkeypatch.setenv(mail.KEY_ENV, key.decode())
     monkeypatch.setattr(mail, "inbox_count", lambda *_: 2)

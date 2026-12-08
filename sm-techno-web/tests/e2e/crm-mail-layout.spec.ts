@@ -1,5 +1,48 @@
 import { expect, test } from '@playwright/test';
 
+test('switching companies in the inbox opens only the selected company mailbox without another login', async ({ page, request }) => {
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
+  expect(login.ok()).toBe(true);
+  const session = await login.json();
+  const companies = await request.get('/api/companies', { headers: { Authorization: `Bearer ${session.token}` } });
+  expect(companies.ok()).toBe(true);
+  const { items } = await companies.json() as { items: { id: string; name: string; isLegacy: boolean }[] };
+  const sirnice = items.find(company => company.name === 'SIRNICE')!;
+  const techno = items.find(company => company.isLegacy)!;
+  await page.addInitScript(saved => {
+    if (sessionStorage.getItem('mail-switch-test-started')) return;
+    sessionStorage.setItem('mail-switch-test-started', 'yes');
+    localStorage.setItem('sm-techno-auth-session', JSON.stringify(saved));
+  }, session);
+
+  const webmail = 'http://127.0.0.1:18000/webmail/';
+  const mailbox = { id: 'mailbox-sirnice', address: 'operator@example.test', provider: 'reg_ru', revision: 1 };
+  await page.route('**/api/mail/account', route => route.fulfill({ json: {
+    account: route.request().headers()['x-company-id'] === sirnice.id ? mailbox : null,
+  } }));
+  await page.route('**/api/mail/launch', route => {
+    expect(route.request().headers()['x-company-id']).toBe(sirnice.id);
+    return route.fulfill({ json: { ticket: 'synthetic-ticket', launchUrl: webmail } });
+  });
+  await page.route(webmail, route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><meta charset="utf-8"><h1>Почта SIRNICE</h1>' +
+      '<script>parent.postMessage({type:"sm-techno-mail",status:"ready"},"http://127.0.0.1:13000");</script>',
+  }));
+
+  const companySwitch = page.getByRole('combobox', { name: 'Компания', exact: true });
+  const inbox = page.frameLocator('iframe[title="Почта CRM"]');
+  await page.goto(`/crm/mail?companyId=${sirnice.id}`);
+  await expect(inbox.getByRole('heading', { name: 'Почта SIRNICE' })).toBeVisible();
+  await companySwitch.selectOption(techno.id);
+  await expect(page).toHaveURL(url => url.pathname === '/crm/mail' && url.searchParams.get('companyId') === techno.id);
+  await expect(page.getByText('Почтовый ящик не подключён.')).toBeVisible();
+  await expect(page.locator('iframe[title="Почта CRM"]')).toHaveCount(0);
+  await companySwitch.selectOption(sirnice.id);
+  await expect(page).toHaveURL(url => url.pathname === '/crm/mail' && url.searchParams.get('companyId') === sirnice.id);
+  await expect(inbox.getByRole('heading', { name: 'Почта SIRNICE' })).toBeVisible();
+});
+
 test('mail settings are separate and the inbox fits between CRM navigation and the mobile dock', async ({ page, request }) => {
   const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
   expect(login.ok()).toBe(true);
