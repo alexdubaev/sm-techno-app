@@ -1,11 +1,23 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 
 import { ClientPicker } from '@/components/requests/request-create-sheet';
 import { parseServerDate } from '@/components/requests/request-status';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiRequestError } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
@@ -15,10 +27,15 @@ import {
   pilotErrorMessage,
   type PilotDraft,
   type PilotDraftList,
+  type PilotDraftSummary,
+  type PilotWorkbookPreview,
   type PilotDraftStatus,
 } from '@/lib/incoming-mail-api';
 import { preparedNotice, usePilotMutation, usePilotRead, usePilotScope } from './incoming-mail-data';
 import { IncomingMailDraftReview, type IncomingMailDraftReviewDraft } from './incoming-mail-draft-review';
+import { IncomingMailDraftWorkbook } from './incoming-mail-draft-workbook';
+import { PendingDraftCount } from './incoming-mail-pilot-link';
+import { IncomingMailToolbar } from './incoming-mail-toolbar';
 
 const statusNames: Record<PilotDraftStatus, string> = {
   review: 'На проверке',
@@ -43,63 +60,116 @@ export function IncomingMailDrafts() {
 
 function CompanyDrafts({ companyId }: { companyId: string }) {
   const list = usePilotRead(companyId, incomingMailApi.list, { poll: true });
+  const { mutate, mutating } = usePilotMutation(companyId);
   const [selectedId, setSelectedId] = useState<string>();
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<PilotDraftSummary>();
+  const [deleteError, setDeleteError] = useState<string>();
+  const queueButton = useRef<HTMLButtonElement>(null);
+
+  function remove(draft: PilotDraftSummary) {
+    setDeleteError(undefined);
+    void mutate(
+      (signal) => incomingMailApi.delete(companyId, draft.id, draft.version, signal),
+      () => {
+        if (selectedId === draft.id) setSelectedId(undefined);
+        setDeleteTarget(undefined);
+        list.refresh();
+      },
+      (failure) => {
+        setDeleteTarget(undefined);
+        setDeleteError(pilotErrorMessage(failure));
+        list.refresh();
+      },
+    );
+  }
 
   if (list.accessDenied) return <output>Почтовые черновики недоступны.</output>;
   return (
-    <section className="grid gap-4 py-3 text-[var(--text-primary)]">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid gap-1">
-          <Link className="justify-self-start text-sm underline" href={withCompanyContext('/requests', companyId)}>К заявкам</Link>
-          <h1 className="text-xl font-semibold">Почтовые черновики</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Link className="text-sm underline" href={withCompanyContext('/settings/incoming-mail', companyId)}>Настройки обработки</Link>
-          <Button type="button" className="min-h-11" variant="outline" onClick={list.refresh}>Обновить список</Button>
-        </div>
+    <section className="grid min-w-0 gap-3 pb-3 text-[var(--text-primary)]">
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--border-color)] pb-2">
+        <h1 className="min-w-0 text-lg font-semibold">Почтовые черновики</h1>
+        <IncomingMailToolbar>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <PendingDraftCount count={list.data?.stats.pending} />
+            <Button ref={queueButton} className="min-h-11 md:min-h-9" type="button" variant="outline" aria-expanded={queueOpen}
+              aria-controls="incoming-mail-queue" onClick={() => setQueueOpen((open) => !open)}>
+              Очередь
+              <ChevronDown className={queueOpen ? 'rotate-180' : undefined} aria-hidden="true" />
+            </Button>
+            <Button className="min-h-11 md:min-h-9" type="button" variant="ghost" onClick={list.refresh}>Обновить список</Button>
+          </div>
+        </IncomingMailToolbar>
       </header>
-      {list.error ? <p role="alert" className="text-sm text-destructive">{list.error}</p> : null}
+      {list.error || deleteError ? <p role="alert" className="text-sm text-destructive">{list.error || deleteError}</p> : null}
       {!list.data && !list.error ? <output>Загружаем черновики…</output> : null}
       {list.data ? (
         <>
           <DraftStats stats={list.data.stats} />
-          {list.data.drafts.length ? (
-            <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(13rem,1fr)_minmax(0,2fr)]">
-              <ul aria-label="Черновики из писем" className="grid min-w-0 gap-2">
+          <div id="incoming-mail-queue" hidden={!queueOpen} className="min-w-0">
+            {list.data.drafts.length ? (
+              <ul aria-label="Черновики из писем" className="max-h-60 min-w-0 divide-y divide-[var(--border-color)] overflow-auto rounded-lg border border-[var(--border-color)] bg-[var(--surface-color)]">
                 {list.data.drafts.map((draft) => (
-                  <li key={draft.id} className="min-w-0">
-                    <button
-                      type="button"
-                      aria-pressed={selectedId === draft.id}
-                      className="grid min-h-12 w-full min-w-0 gap-1 rounded-xl border border-[var(--border-color)] bg-[var(--panel-bg)] p-3 text-left hover:border-[var(--text-secondary)] aria-pressed:border-primary"
-                      onClick={() => setSelectedId(draft.id)}
-                    >
-                      <span className="break-words text-sm font-medium">{draft.subject || 'Письмо без темы'}</span>
-                      <span className="text-xs text-[var(--text-secondary)]">
+                  <li key={draft.id} className="flex min-w-0 items-center gap-1 px-2">
+                    <button type="button" aria-pressed={selectedId === draft.id}
+                      className="grid min-h-11 min-w-0 flex-1 items-center gap-x-3 rounded-sm px-1 py-1.5 text-left text-sm hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-muted sm:grid-cols-[minmax(0,1.8fr)_minmax(9rem,1fr)_auto] md:min-h-9"
+                      onClick={() => {
+                        setSelectedId(draft.id);
+                        setQueueOpen(false);
+                        queueButton.current?.focus();
+                      }}>
+                      <span className="font-medium [overflow-wrap:anywhere]">{draft.subject || 'Письмо без темы'}</span>
+                      <span className="text-xs text-muted-foreground">
                         {draft.status === 'review' ? preparedNotice(draft.newClient) : statusNames[draft.status]}
                       </span>
-                      <span className="text-xs text-[var(--text-secondary)]">{displayDate(draft.receivedAt)}</span>
+                      <span className="text-xs tabular-nums text-muted-foreground">{displayDate(draft.receivedAt)}</span>
                     </button>
+                    {draft.status === 'review' || draft.status === 'rejected' ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button type="button" variant="ghost" className="size-11 md:size-9" />}
+                          aria-label={'Действия черновика ' + draft.subject} disabled={mutating}>
+                          <Ellipsis aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem variant="destructive" className="min-h-11 md:min-h-9" onClick={() => setDeleteTarget(draft)}>Удалить</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
                   </li>
                 ))}
               </ul>
-              {selectedId ? (
-                <DraftDetails key={selectedId} companyId={companyId} id={selectedId} refreshList={list.refresh} />
-              ) : null}
-            </div>
-          ) : <p>Черновиков пока нет.</p>}
+            ) : <p className="text-sm text-muted-foreground">Черновиков пока нет.</p>}
+          </div>
+          {selectedId ? <DraftDetails key={selectedId} companyId={companyId} id={selectedId} refreshList={list.refresh} /> : null}
         </>
       ) : null}
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !mutating) setDeleteTarget(undefined); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Удалить черновик?</AlertDialogTitle>
+            <AlertDialogDescription className="min-w-0 [overflow-wrap:anywhere]">
+              Черновик «{deleteTarget?.subject}» исчезнет из CRM. Исходное письмо останется в почте.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11 md:min-h-9" disabled={mutating}>Отмена</AlertDialogCancel>
+            <AlertDialogAction className="min-h-11 md:min-h-9" type="button" variant="destructive" disabled={mutating || !deleteTarget}
+              onClick={() => { if (deleteTarget) remove(deleteTarget); }}>
+              Удалить черновик
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
 
 function DraftStats({ stats }: { stats: PilotDraftList['stats'] }) {
   return (
-    <dl aria-label="Итоги проверки черновиков" className="grid grid-cols-3 gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--panel-bg)] p-3 text-sm sm:p-4">
-      <div><dt>Принято без правок</dt><dd className="font-semibold tabular-nums">{stats.acceptedUnchanged}</dd></div>
-      <div><dt>Исправлено</dt><dd className="font-semibold tabular-nums">{stats.acceptedEdited}</dd></div>
-      <div><dt>Отклонено</dt><dd className="font-semibold tabular-nums">{stats.rejected}</dd></div>
+    <dl aria-label="Итоги проверки черновиков" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5"><dt>Принято без правок</dt><dd className="font-medium tabular-nums text-foreground">{stats.acceptedUnchanged}</dd></div>
+      <div className="flex items-center gap-1.5"><dt>Исправлено</dt><dd className="font-medium tabular-nums text-foreground">{stats.acceptedEdited}</dd></div>
+      <div className="flex items-center gap-1.5"><dt>Отклонено</dt><dd className="font-medium tabular-nums text-foreground">{stats.rejected}</dd></div>
     </dl>
   );
 }
@@ -148,10 +218,22 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
     const changedClient = current.client?.id !== draft.client?.id;
     return run((signal) => incomingMailApi.edit(companyId, id, {
       version: draft.version,
-      items: current.items.map(({ article, name, quantity }) => ({ article, name, quantity })),
+      items: current.items.map(({ id, article, name, quantity, unitPrice, comment }) => ({
+        id: id ?? null, article, name, quantity, unitPrice, comment,
+      })),
       requisites: current.requisites,
       ...(changedClient ? { clientId: current.client?.id ?? null } : {}),
     }, signal));
+  }
+
+  function downloadExcel() {
+    setError(undefined);
+    void mutate((signal) => incomingMailApi.downloadExcel(companyId, id, signal), () => {}, showError);
+  }
+
+  function previewExcel(file: File, show: (preview: PilotWorkbookPreview) => void) {
+    setError(undefined);
+    void mutate((signal) => incomingMailApi.previewExcel(companyId, id, file, signal), show, showError);
   }
 
   return (
@@ -172,6 +254,16 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
         }}
         clientCandidates={draft.clientCandidates}
         renderClientSearch={(choose) => <ClientPicker value={null} onChange={(client) => { if (client) choose(client); }} />}
+        renderWorkbook={(editing) => (
+          <IncomingMailDraftWorkbook
+            editing={editing}
+            busy={mutating}
+            readOnly={draft.status !== 'review'}
+            onDownload={downloadExcel}
+            onPreview={previewExcel}
+            onApply={(file, token) => { void run((signal) => incomingMailApi.applyExcel(companyId, id, file, token, signal)); }}
+          />
+        )}
         onSaveChanges={save}
         onReject={() => { void run((signal) => incomingMailApi.reject(companyId, id, draft.version, signal)); }}
         onHandoff={(clientId) => { void run((signal) => incomingMailApi.handoff(companyId, id, draft.version, clientId, signal)); }}
@@ -187,7 +279,7 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
           <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-sm">{source.body}</pre>
           <div className="mt-2 flex flex-wrap gap-2">
             {source.attachments.map((file) => (
-              <Button key={file.id} type="button" variant="outline" disabled={mutating} onClick={() => download(file.id, file.filename)}>
+              <Button key={file.id} type="button" className="min-h-11 max-w-full whitespace-normal text-left [overflow-wrap:anywhere] md:min-h-9" variant="outline" disabled={mutating} onClick={() => download(file.id, file.filename)}>
                 Скачать {file.filename}
               </Button>
             ))}

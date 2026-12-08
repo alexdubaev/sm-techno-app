@@ -115,6 +115,14 @@ async function proxyRequest(request: Request, context: RouteContext) {
   }
 
   try {
+    const draftWorkbook = request.method === "POST" && path.length === 5
+      && path[0] === "incoming-mail" && path[1] === "drafts" && path[3] === "excel"
+      && (path[4] === "preview" || path[4] === "apply");
+    if (draftWorkbook) {
+      const token = request.headers.get("x-draft-preview-token");
+      if (token && path[4] === "apply") headers.set("x-draft-preview-token", token);
+      return await streamNative(request, targetUrl, headers, 1024 * 1024);
+    }
     if (path[0] === "mail" && ["POST", "PUT", "DELETE", "PATCH"].includes(request.method)) {
       return await streamNative(request, targetUrl, headers, 16 * 1024);
     }

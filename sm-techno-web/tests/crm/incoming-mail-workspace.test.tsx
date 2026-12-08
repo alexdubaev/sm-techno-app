@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ vi.mock('@/components/auth-provider', () => ({
 
 const mailbox = { id: 'mailbox-1', companyId: 'company-one', companyName: 'Первая компания', address: 'office@example.test', selected: false, status: 'disabled' };
 const otherMailbox = { ...mailbox, id: 'mailbox-2', companyId: 'company-two', companyName: 'Вторая компания', address: 'other@example.test' };
-const stats = { acceptedUnchanged: 3, acceptedEdited: 2, rejected: 1 };
+const stats = { acceptedUnchanged: 3, acceptedEdited: 2, rejected: 1, pending: 25 };
 const summary = { id: 'draft-1', version: 3, status: 'review', subject: 'Тестовый запрос', receivedAt: '2026-12-08T10:00:00Z', newClient: true };
 const details = {
   ...summary,
@@ -27,7 +27,7 @@ const details = {
   clientCandidates: [],
   client: null,
   requisites: {},
-  items: [{ article: 'A-101', name: 'Деталь', quantity: '2' }],
+  items: [{ id: 'item-1', article: 'A-101', name: 'Деталь', quantity: '2', unitPrice: null, comment: null }],
   reviewFields: [],
   original: { from: 'purchase@example.test', subject: summary.subject, receivedAt: summary.receivedAt, body: 'Тестовый оригинал' },
   attachments: [],
@@ -109,7 +109,7 @@ describe('Почтовый пилот CRM', () => {
     render(<IncomingMailDrafts />);
 
     expect(await screen.findByText('Подготовлена заявка · новый клиент')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Тестовый запрос/ }));
+    await user.click(screen.getByRole('button', { name: /^Тестовый запрос/ }));
     expect(await screen.findByText('Тестовый оригинал')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Найти другого клиента' }));
     const query = screen.getByRole('searchbox', { name: 'Клиент CRM' });
@@ -164,6 +164,32 @@ describe('Почтовый пилот CRM', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('повторяет опрос после временной ошибки и обновляет счётчик из статистики компании', async () => {
+    let response: number;
+    server.use(http.get('/api/incoming-mail/drafts', ({ request }) => {
+      assertCompany(request);
+      if (!response) {
+        response = 503;
+        return HttpResponse.json({ detail: 'Повторите попытку.' }, { status: 503 });
+      }
+      return HttpResponse.json({ drafts: [], stats: { ...stats, pending: 25 } });
+    }));
+    const timer = vi.spyOn(window, 'setInterval');
+    const view = render(<IncomingMailPilotLink target="drafts" />);
+    try {
+      await waitFor(() => expect(response).toBe(503));
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+      const callback = timer.mock.calls.find(([, delay]) => delay === 20_000)?.[0];
+      expect(typeof callback).toBe('function');
+      await act(async () => { if (typeof callback === 'function') callback(); });
+      expect(await screen.findByRole('link', { name: 'Почтовые черновики' })).toBeVisible();
+      expect(screen.getByText('25')).toBeVisible();
+    } finally {
+      view.unmount();
+      timer.mockRestore();
+    }
+  });
+
   it('скачивает вложение только через защищённый маршрут и скрывает детали при отказе в доступе', async () => {
     const user = userEvent.setup();
     const attachmentRequest = vi.fn();
@@ -180,10 +206,71 @@ describe('Почтовый пилот CRM', () => {
       }),
     );
     render(<IncomingMailDrafts />);
-    await user.click(await screen.findByRole('button', { name: /Тестовый запрос/ }));
+    await user.click(await screen.findByRole('button', { name: /^Тестовый запрос/ }));
     await user.click(await screen.findByRole('button', { name: 'Скачать Позиции.xlsx' }));
     expect(await screen.findByText('Черновик недоступен.')).toBeInTheDocument();
     expect(screen.queryByText('Тестовый оригинал')).not.toBeInTheDocument();
     expect(attachmentRequest).toHaveBeenCalledOnce();
+  });
+
+  it('показывает счётчик полного списка и удаляет черновик только после подтверждения', async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn();
+    server.use(
+      http.get('/api/incoming-mail/drafts', ({ request }) => {
+        assertCompany(request);
+        return HttpResponse.json(remove.mock.calls.length
+          ? { drafts: [], stats: { ...stats, pending: 0 } }
+          : { drafts: [summary], stats });
+      }),
+      http.post('/api/incoming-mail/drafts/draft-1/delete', async ({ request }) => {
+        assertCompany(request);
+        remove(await request.json());
+        return HttpResponse.json({ deleted: true });
+      }),
+    );
+    render(<IncomingMailDrafts />);
+    expect(await screen.findByText('25')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Действия черновика Тестовый запрос' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Удалить черновик?' });
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить черновик' }));
+    expect(await screen.findByText('Черновиков пока нет.')).toBeInTheDocument();
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ version: 3 });
+  });
+
+  it('отправляет тот же Excel на применение только после проверки изменений', async () => {
+    const user = userEvent.setup();
+    const apply = vi.fn();
+    const token = 'preview-token';
+    const updated = { ...details.items[0], unitPrice: '10.05', comment: 'Для клиента' };
+    server.use(
+      http.get('/api/incoming-mail/drafts', () => HttpResponse.json({ drafts: [summary], stats })),
+      http.get('/api/incoming-mail/drafts/draft-1', () => HttpResponse.json(details)),
+      http.post('/api/incoming-mail/drafts/draft-1/excel/preview', async ({ request }) => {
+        assertCompany(request);
+        return HttpResponse.json({
+          version: 3, token, changes: [{ row: 2, before: details.items[0], after: updated }], errors: [], omitted: [],
+        });
+      }),
+      http.post('/api/incoming-mail/drafts/draft-1/excel/apply', async ({ request }) => {
+        assertCompany(request);
+        expect(request.headers.get('X-Draft-Preview-Token')).toBe(token);
+        apply(await request.text());
+        return HttpResponse.json({ ...details, version: 4, items: [updated] });
+      }),
+    );
+    render(<IncomingMailDrafts />);
+    await user.click(await screen.findByRole('button', { name: /^Тестовый запрос/ }));
+    await user.upload(await screen.findByLabelText('Файл Excel'), new File(['same-file'], 'draft.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }));
+    expect(await screen.findByRole('heading', { name: 'Изменения из Excel' })).toBeVisible();
+    expect(screen.getByText('Для клиента')).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Применить изменения' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledExactlyOnceWith('same-file'));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Изменения из Excel' })).not.toBeInTheDocument());
   });
 });

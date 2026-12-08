@@ -45,7 +45,15 @@ export type PilotDraft = IncomingMailDraftReviewDraft & {
 
 export type PilotDraftList = {
   drafts: PilotDraftSummary[];
-  stats: { acceptedUnchanged: number; acceptedEdited: number; rejected: number };
+  stats: { pending: number; acceptedUnchanged: number; acceptedEdited: number; rejected: number };
+};
+
+export type PilotWorkbookPreview = {
+  version: number;
+  token: string | null;
+  changes: { row: number; before: IncomingMailDraftReviewItem; after: IncomingMailDraftReviewItem }[];
+  errors: { row: number; message: string }[];
+  omitted: IncomingMailDraftReviewItem[];
 };
 
 type DraftEdit = {
@@ -78,6 +86,19 @@ function draftPath(id: string) {
   return '/drafts/' + encodeURIComponent(id);
 }
 
+function workbookRequest<T>(companyId: string, id: string, file: File, signal: AbortSignal, token?: string) {
+  const headers = new Headers({
+    'X-Company-Id': companyId,
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  if (token) headers.set('X-Draft-Preview-Token', token);
+  return requestJsonWithInit<T>(
+    prefix + draftPath(id) + (token ? '/excel/apply' : '/excel/preview'),
+    { headers, signal, method: 'POST', body: file, cache: 'no-store' },
+    'Не удалось обработать файл Excel.',
+  );
+}
+
 export function isPilotAccessDenied(error: unknown) {
   return error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
 }
@@ -99,6 +120,19 @@ export const incomingMailApi = {
     request<PilotDraft>(companyId, draftPath(id), signal, 'PATCH', edit),
   reject: (companyId: string, id: string, version: number, signal: AbortSignal) =>
     request<PilotDraft>(companyId, draftPath(id) + '/reject', signal, 'POST', { version }),
+  delete: (companyId: string, id: string, version: number, signal: AbortSignal) =>
+    request<{ deleted: true }>(companyId, draftPath(id) + '/delete', signal, 'POST', { version }),
+  downloadExcel: (companyId: string, id: string, signal: AbortSignal) =>
+    downloadApiFile(
+      prefix + draftPath(id) + '/excel',
+      'Не удалось скачать Excel.',
+      'draft-items.xlsx',
+      { headers: { 'X-Company-Id': companyId }, signal, cache: 'no-store' },
+    ),
+  previewExcel: (companyId: string, id: string, file: File, signal: AbortSignal) =>
+    workbookRequest<PilotWorkbookPreview>(companyId, id, file, signal),
+  applyExcel: (companyId: string, id: string, file: File, token: string, signal: AbortSignal) =>
+    workbookRequest<PilotDraft>(companyId, id, file, signal, token),
   handoff: (companyId: string, id: string, version: number, clientId: number | null, signal: AbortSignal) =>
     request<PilotDraft>(companyId, draftPath(id) + '/handoff', signal, 'POST', { version, clientId, confirmed: true }),
   download: (companyId: string, id: string, attachmentId: string, filename: string, signal: AbortSignal) =>
