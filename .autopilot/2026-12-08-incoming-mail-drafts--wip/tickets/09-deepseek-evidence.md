@@ -2,7 +2,7 @@
 
 **Требования:** R09, R10, R11, R12
 **Зависит от:** 01
-**Зона:** `stock_sync_web/incoming_mail_deepseek.py` · `tests/incoming_mail/test_deepseek.py`
+**Зона:** `stock_sync_web/incoming_mail_deepseek.py` · `tests/incoming_mail/test_incoming_mail_deepseek.py`
 **Волна:** 2
 **Ревью:** нет
 **Модель:** обычная
