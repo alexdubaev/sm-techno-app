@@ -45,6 +45,22 @@ _INVOICE = re.compile(r"^(?:(?:re|fw|fwd):\s*)?(?:сч[её]т\b|invoice\b)", re
 _NEWSLETTER = re.compile(r"\b(?:list-unsubscribe|unsubscribe|новости компании)\b|отписаться\s+от\s+рассылки", re.IGNORECASE)
 _DOCUMENT_INTENT = re.compile(r"\b(?:во вложении|в приложении|см\.\s*вложение|прикрепляю|заявк\w*)\b", re.IGNORECASE)
 _PART_CODE = re.compile(r"(?<!\w)(?=[A-Za-z0-9/-]{4,24}\b)(?=[A-Za-z0-9/-]*[A-Za-z])(?=[A-Za-z0-9/-]*\d)[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*(?!\w)")
+_WORD_QUANTITY = {
+    word: str(count)
+    for count, forms in enumerate((
+        "один одна одно одну одной одним one",
+        "два две двух двум двумя two",
+        "три трёх трех трём трем тремя three",
+        "четыре четырёх четырех четырём четырем четырьмя four",
+        "пять пяти пятью five", "шесть шести шестью six", "семь семи семью seven",
+        "восемь восьми восемью восьмью eight", "девять девяти девятью nine", "десять десяти десятью ten",
+    ), start=1)
+    for word in forms.split()
+}
+_COUNT_WORD = re.compile(r"\b(?:" + "|".join(_WORD_QUANTITY) + r")\b", re.IGNORECASE)
+_QUANTITY_WITH_NUMERIC_ARTICLE = re.compile(
+    _COUNT_WORD.pattern + r"[ \t]+(?P<article>[0-9]{3,7})(?![\w/-]|\.\w|,[0-9])", re.IGNORECASE,
+)
 _PROCUREMENT_HINT = re.compile(
     r"\b(?:предложени\w*|достать|ищ[еу](?:м)?|хотелось\s+бы|нам\s+бы|возможно\s+ли|подойд[её]т\s+ли|"
     r"покупк\w*|закупк\w*|прайс\w*|цен[ауеы]|в\s+наличии|по\s+наличию|покупа\w*|требу\w*|"
@@ -250,6 +266,31 @@ def _quantity(value: str) -> str | None:
     return candidate
 
 
+_DASH_ITEM = re.compile(
+    r"(?:[•*–—-]\s+|\d{1,3}[.)]\s+)?(?P<item>.+?)(?:\s*[—–]\s*|\s+-\s+)"
+    r"(?P<quantity>\d+(?:[.,]\d+)?)\s*(?:шт(?:ук[аи]?)?|pcs|pieces?)\b[\s;.,]*",
+    re.IGNORECASE,
+)
+_DASH_ARTICLE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[./_-][A-Za-zА-Яа-яЁё0-9]+)*")
+
+
+def _dash_list_item(line: str, source: str) -> MailItem | None:
+    match = _DASH_ITEM.fullmatch(line.strip())
+    if not match:
+        return None
+    fields = match["item"].strip().rsplit(maxsplit=1)
+    if not fields:
+        return None
+    article = fields[-1]
+    if not (2 <= len(article) <= 64 and _DASH_ARTICLE.fullmatch(article) and any(c.isdigit() for c in article)):
+        return None
+    # A plain number inside a description may be a size or specification.
+    if len(fields) == 2 and article.isdigit():
+        return None
+    name = fields[0].rstrip(" ,;:")[:160] if len(fields) == 2 else None
+    return MailItem(article, name or None, _quantity(match["quantity"]), source)
+
+
 def _natural_item(line: str, source: str) -> MailItem | None:
     part = _PART.search(line)
     amount = re.search(r"(?<![\w/.-])(\d+(?:[.,]\d+)?)\s*(?:шт(?:ук[аи]?)?|комплект(?:а|ов)?|pcs)\b", line, re.IGNORECASE)
@@ -312,7 +353,7 @@ def _extract_items(text: str, source: str) -> tuple[MailItem, ...]:
         label_pattern = r"(артикул|article|код|наименование|название|товар|деталь|позиция|количество|кол-во|кол\.|qty|quantity)\s*[:：№#]\s*"
         matches = list(re.finditer(rf"{label_pattern}([^,;|]+?)(?=\s*(?:[,;|]\s*)?{label_pattern}|$)", line, re.IGNORECASE))
         if not matches:
-            if item := _natural_item(line, source):
+            if item := (_dash_list_item(line, source) or _natural_item(line, source)):
                 flush_pending()
                 items.append(item)
             continue
@@ -420,7 +461,10 @@ def _bulk_mail(message) -> bool:
 
 
 def _model_procurement_hint(text: str) -> bool:
-    return bool(_CURRENT_REQUEST.search(text) or _PROCUREMENT_HINT.search(text) or _PART.search(text) or _PART_CODE.search(text))
+    return bool(
+        _CURRENT_REQUEST.search(text) or _PROCUREMENT_HINT.search(text) or _PART.search(text)
+        or _PART_CODE.search(text) or _QUANTITY_WITH_NUMERIC_ARTICLE.search(text)
+    )
 
 
 def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, checks):

@@ -91,6 +91,16 @@ def test_valid_existing_tax_id_matches_and_conflicting_kpp_requires_review():
     assert conflict.client_id is None
 
 
+@pytest.mark.parametrize("name", ["АО «Синтетика»", "ООО «Другая Синтетика»", "ООО «Синте-тика»"])
+def test_same_inn_and_kpp_preserve_real_company_name_conflicts(name):
+    result = resolve_incoming_client(
+        "orders@example.test",
+        {"inn": "7707083893", "kpp": "770701001", "legal_name": "Общество с ограниченной ответственностью «Синтетика»"},
+        [{"client_id": 7, "inn": "7707083893", "kpp": "770701001", "legal_name": name}],
+    )
+    assert result.mode == "review"
+
+
 def test_unique_existing_tax_id_does_not_require_known_legal_name():
     result = resolve_incoming_client(
         "other@example.org",

@@ -15,6 +15,8 @@ _PUBLIC_EMAIL_DOMAINS = frozenset({
 })
 _EMAIL_LOCAL_PART = re.compile(r"^[^\s@<>(),;:\\]+$")
 _KPP = re.compile(r"^[0-9]{9}$")
+_LIMITED_LIABILITY_FORM = re.compile(r"^(?:ооо|общество с ограниченной ответственностью)\b\s*")
+_NAME_QUOTE_PAIRS = {("«", "»"), ('"', '"'), ("“", "”"), ("„", "“"), ("„", "”"), ("‟", "”")}
 
 
 @dataclass(frozen=True)
@@ -157,7 +159,12 @@ def _tax_id_match(
 
 
 def _name_key(value: str) -> str:
-    return " ".join(value.casefold().replace("ё", "е").split())
+    normalized = " ".join(value.casefold().replace("ё", "е").split())
+    form = _LIMITED_LIABILITY_FORM.match(normalized)
+    name = normalized[form.end():] if form else normalized
+    if len(name) > 1 and (name[0], name[-1]) in _NAME_QUOTE_PAIRS:
+        name = name[1:-1].strip()
+    return f"ооо {name}" if form else name
 
 
 def resolve_incoming_client(

@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from email.message import EmailMessage
 
 import pytest
 
@@ -9,6 +10,7 @@ from stock_sync_web.incoming_mail_extraction import (
     MailExtraction,
     MailItem,
     MailRequisites,
+    extract_incoming_mail,
 )
 
 
@@ -190,6 +192,23 @@ def test_model_nominative_name_is_grounded_in_the_printed_russian_inflection(ext
     assert result.classification == "request"
 
 
+def test_informal_request_can_reach_model_with_only_a_numeric_article(enabled):
+    body = "Выручите, пожалуйста, с двумя 06205 к концу недели."
+    message = EmailMessage()
+    message["From"] = "buyer@example.test"
+    message["Subject"] = "Вопрос"
+    message.set_content(body)
+    local = extract_incoming_mail(message.as_bytes())
+    assert not local.items
+    reply = _response_body(_decision(items=[_line(article="06205", name=None, quantity="двумя")]))
+    connection = FakeConnection(reply)
+
+    result = enrich_mail_extraction(local, connection_factory=lambda _: connection)
+
+    assert result.items == (MailItem("06205", None, "2", "body"),)
+    assert result.classification == "review"
+
+
 def test_positive_result_from_local_ignore_can_create_review_draft(extraction, enabled):
     undecided = replace(extraction, classification="ignore", checks=(), evidence=(("body", "Подскажите, когда сможете привезти SKF6205?"),))
     connection = FakeConnection(_response_body(_decision(items=[_line(name=None, quantity=None)])))
@@ -230,7 +249,9 @@ def test_model_cannot_use_an_explicit_price_or_delivery_date_as_quantity(extract
     local = replace(extraction, evidence=(("body", "Можете 2 подшипника SKF6205 к 5 декабря за 900 руб.?"),))
     for rejected_value in ("5", "900"):
         connection = FakeConnection(_response_body(_decision(items=[_line(quantity=rejected_value)])))
-        assert enrich_mail_extraction(local, connection_factory=lambda _: connection) is local
+        result = enrich_mail_extraction(local, connection_factory=lambda _: connection)
+        assert result.items == (MailItem("SKF6205", "подшипника", None, "body"),)
+        assert result.classification == "review"
     connection = FakeConnection(_response_body(_decision(items=[_line(article="skf6205", quantity="2")])))
     result = enrich_mail_extraction(local, connection_factory=lambda _: connection)
     assert result.items == (MailItem("SKF6205", "подшипника", "2", "body"),)
@@ -243,9 +264,12 @@ def test_model_cannot_use_an_explicit_price_or_delivery_date_as_quantity(extract
 ])
 def test_model_cannot_use_a_mentioned_number_without_quantity_evidence(extraction, enabled, body, value):
     local = replace(extraction, evidence=(("body", body),))
-    reply = _response_body(_decision(items=[_line(article="AX-52", name="фильтр" if "фильтр " in body else "фильтру", quantity=value)]))
+    name = "фильтр" if "фильтр " in body.casefold() else "фильтру"
+    reply = _response_body(_decision(items=[_line(article="AX-52", name=name, quantity=value)]))
     connection = FakeConnection(reply)
-    assert enrich_mail_extraction(local, connection_factory=lambda _: connection) is local
+    result = enrich_mail_extraction(local, connection_factory=lambda _: connection)
+    assert len(result.items) == 1 and result.items[0].article == "AX-52" and result.items[0].quantity is None
+    assert result.classification == "review"
     assert connection.request_call is not None
 
 
@@ -274,7 +298,6 @@ def test_free_form_request_can_name_a_product_outside_local_vocabulary(extractio
     pytest.param(b" " * (64 * 1024), id="oversized"),
     pytest.param(b"not-json", id="malformed-envelope"),
     pytest.param(_response_body(_decision(items=[_line(article="made-up")])), id="invented-field"),
-    pytest.param(_response_body(_decision(items=[_line(quantity="6205")])), id="quantity-inside-article"),
     pytest.param(_response_body(_decision(items=[_line(source_id=2)])), id="not-grounded-in-cited-source"),
     pytest.param(_response_body(_decision(items=[_line(source_id=True)])), id="wrong-type"),
     pytest.param(_response_body(_decision(items=[_line(secret="made-up")])), id="extra-field"),
@@ -288,6 +311,28 @@ def test_preserves_local_review_when_provider_does_not_confirm(extraction, enabl
     connection = FakeConnection(reply)
     assert enrich_mail_extraction(extraction, connection_factory=lambda _: connection) is extraction
     assert connection.closed
+
+
+def test_model_keeps_grounded_rows_when_another_proposal_is_invalid(extraction, enabled):
+    bad = _line(article="NOT-IN-THE-LETTER")
+    connection = FakeConnection(_response_body(_decision(items=[_line(), bad])))
+
+    result = enrich_mail_extraction(extraction, connection_factory=lambda _: connection)
+
+    assert result.items == (MailItem("SKF6205", "подшипника", "2", "body"),)
+    assert result.classification == "review"
+    assert "Часть предложенных позиций не удалось сверить с письмом." in result.checks
+
+
+def test_model_can_ground_quantity_written_on_the_next_line(extraction, enabled):
+    local = replace(extraction, evidence=(("body", "Уточните цену на подшипник SKF6205.\nПо нему две штуки."),))
+    reply = _response_body(_decision(items=[_line(name="подшипник", quantity="две")]))
+    connection = FakeConnection(reply)
+
+    result = enrich_mail_extraction(local, connection_factory=lambda _: connection)
+
+    assert result.items == (MailItem("SKF6205", "подшипник", "2", "body"),)
+    assert result.classification == "request"
 
 
 def test_transport_failure_falls_back_and_closes_connection(extraction, enabled, caplog):
