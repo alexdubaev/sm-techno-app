@@ -171,16 +171,16 @@ def offer_stage(row) -> OfferStage:
     return "draft"
 
 
-def record_first_send_in_tx(conn, offer_id, actor_id, now: str | None = None) -> bool:
+def record_first_send_in_tx(conn, offer_id, actor_id, now: str | None = None, *, source: str = "mark") -> bool:
     """В транзакции отметки «Отправлено»: пишет первую отправку один раз. True — записано впервые.
 
     `now` — время этой отметки (то же, что уходит в `sent_at`), чтобы первая отметка совпадала с ним.
     """
     cursor = conn.execute(
         """UPDATE commercial_offers
-           SET first_sent_at = ?, first_sent_by_user_id = ?, first_sent_source = 'mark'
+           SET first_sent_at = ?, first_sent_by_user_id = ?, first_sent_source = ?
            WHERE id = ? AND first_sent_at IS NULL""",
-        (now or utc_now(), actor_id, offer_id),
+        (now or utc_now(), actor_id, source, offer_id),
     )
     return cursor.rowcount == 1
 

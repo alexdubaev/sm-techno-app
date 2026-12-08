@@ -1,12 +1,12 @@
 (() => {
   const crmOrigin = () => window.rcmail?.env?.crm_mail_origin || document.body?.dataset.crmOrigin;
   const MAIL_ORIGIN = window.location.origin;
-  const notify = (status) => {
-    window.parent.postMessage({ type: 'sm-techno-mail', status }, crmOrigin());
+  const notify = (status, detail) => {
+    window.parent.postMessage({ type: 'sm-techno-mail', status, detail }, crmOrigin());
   };
 
   if (document.body?.dataset.crmMailDenied) {
-    notify('denied');
+    notify('denied', document.querySelector('#crm-mail-denial')?.textContent);
     return;
   }
 
@@ -38,6 +38,13 @@
     if (!endpoint) return;
 
     const root = document.documentElement;
+    const scopedReply = Boolean(window.rcmail.env.crm_mail_client_reply);
+    if (scopedReply) {
+      root.dataset.crmMailClientReply = 'true';
+      document.querySelector('#compose-subject')?.setAttribute('readonly', '');
+      window.rcmail.addEventListener('plugin.crm-mail-reply-recorded', () => notify('reply-sent'));
+      window.rcmail.addEventListener('plugin.crm-mail-reply-receipt-pending', () => notify('reply-pending'));
+    }
     const preview = document.querySelector('#layout-content > .iframe-wrapper > iframe');
     const syncPreviewTheme = () => {
       const previewRoot = preview?.contentDocument?.documentElement;
@@ -77,7 +84,7 @@
     // Expose the native picker beside the send control when Elastic uses its compact footer.
     const uploadButton = document.querySelector('#compose-attachments .upload-form button.attach');
     const composeCommands = document.querySelector('.action-compose #layout-content > .content-frame-navigation > .buttons');
-    if (uploadButton && composeCommands) {
+    if (!scopedReply && uploadButton && composeCommands) {
       const attachment = document.createElement('button');
       const label = document.createElement('span');
       attachment.type = 'button';
@@ -98,6 +105,7 @@
       try {
         const response = await fetch(endpoint, { cache: 'no-store', credentials: 'same-origin' });
         if (response.status !== 204) throw new Error('Mail authorization unavailable');
+        if (response.headers.get('X-CRM-Mail-Reply-Recorded') === '1') notify('reply-sent');
         if (document.visibilityState === 'visible') document.documentElement.style.visibility = '';
       } catch {
         active = false;

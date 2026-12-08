@@ -370,3 +370,13 @@ div.tox :is(.tox-toolbar-overlord > div, .tox-toolbar__primary, .tox-toolbar, .t
     display: none;
   }
 }
+
+/* The client reply uses the saved workbook and keeps the original subject and reply target. */
+html[data-crm-mail-client-reply] .action-compose #messagetoolbar :is(.save.draft, .attach),
+html[data-crm-mail-client-reply] .action-compose #compose-attachments .upload-form,
+html[data-crm-mail-client-reply] .action-compose #attachment-list :is(.delete, .rename),
+html[data-crm-mail-client-reply] .action-compose #compose_to .input-group-append,
+html[data-crm-mail-client-reply] .action-compose #editor-selector,
+html[data-crm-mail-client-reply] .action-compose .extwin {
+  display: none !important;
+}

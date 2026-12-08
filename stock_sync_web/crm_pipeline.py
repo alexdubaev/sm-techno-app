@@ -66,6 +66,11 @@ def record_offer_sent(conn, offer_id, actor_id, at, notes):
     offer = conn.execute("SELECT crm_client_id FROM commercial_offers WHERE id=?", (offer_id,)).fetchone()
     if offer and offer["crm_client_id"] is not None:
         CrmAllocationRepository.require_client(conn, actor_id, offer["crm_client_id"])
+    record_confirmed_offer_delivery_in_tx(conn, offer_id, actor_id, at, notes)
+
+
+def record_confirmed_offer_delivery_in_tx(conn, offer_id, actor_id, at, notes=""):
+    """Record activity after the caller has authorized the actor's delivery."""
     conn.execute("""INSERT INTO crm_deal_activity(deal_id,manager_id,stage,amount,reason,comment,at)
         SELECT id,?,CASE WHEN stage IN ('contacted','requested') THEN 'offer_sent' ELSE 'offer_notice' END,
             amount,'',?,? FROM crm_deals WHERE offer_id=?

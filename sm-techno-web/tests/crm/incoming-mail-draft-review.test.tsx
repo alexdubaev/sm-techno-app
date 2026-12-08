@@ -112,10 +112,19 @@ describe('IncomingMailDraftReview', () => {
     await user.click(screen.getByRole('button', { name: 'Исправить' }));
     const quantity = screen.getAllByLabelText('Количество')[1];
     fireEvent.change(quantity, { target: { value: '2' } });
+    const price = screen.getAllByLabelText('Цена за единицу')[0];
+    expect(price).toHaveValue('');
+    await user.type(price, '0');
+    await user.type(screen.getAllByLabelText('Комментарий')[0], 'Забрать со склада');
     await user.click(screen.getByRole('button', { name: 'Сохранить исправления' }));
 
     expect(onSaveChanges).toHaveBeenCalledWith(
-      expect.objectContaining({ items: [expect.objectContaining({ article: 'P-104' }), expect.objectContaining({ quantity: '2' })] }),
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({ article: 'P-104', unitPrice: '0', comment: 'Забрать со склада' }),
+          expect.objectContaining({ quantity: '2' }),
+        ],
+      }),
     );
     expect(onHandoff).not.toHaveBeenCalled();
   });

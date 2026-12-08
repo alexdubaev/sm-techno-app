@@ -144,7 +144,7 @@ async def _app_lifespan(_: FastAPI):
     ) if telegram_config else None
     incoming_mail_task = asyncio.create_task(
         run_incoming_mail_poller(INCOMING_MAIL_WORKER, stop_event)
-    ) if INCOMING_MAIL_STORE.allowed_user_id is not None else None
+    )
     try:
         with MAIL_BRIDGE.listener():
             yield
@@ -154,8 +154,7 @@ async def _app_lifespan(_: FastAPI):
             await task
         if telegram_task is not None:
             await telegram_task
-        if incoming_mail_task is not None:
-            await incoming_mail_task
+        await incoming_mail_task
 
 ALLOWED_ORIGINS = [
     origin.strip()
@@ -2285,7 +2284,7 @@ def add_crm_event(client_id: int, payload: dict[str, Any], owner_id: int | None 
 
 
 app.include_router(create_request_deals_router(get_requests_context))
-app.include_router(create_request_offers_router(get_requests_context))
+app.include_router(create_request_offers_router(get_requests_context, MAIL_BRIDGE, _extract_bearer_token))
 
 
 def _crm_pipeline(method, current_user, *args, **kwargs):
@@ -2756,7 +2755,13 @@ def get_commercial_offer(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _serialize_commercial_offer_details(bundle, current_user)
+    details = _serialize_commercial_offer_details(bundle, current_user)
+    if bundle["offer"].get("request_id"):
+        from stock_sync_web.incoming_mail_reply import confirmed_delivery_history
+        history = confirmed_delivery_history(_company_service().db, offer_id)
+        if history:
+            details["emailDeliveries"] = history
+    return details
 
 
 @app.post("/api/commercial-offers/{offer_id}/mark-sent")

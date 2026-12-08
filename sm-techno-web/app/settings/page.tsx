@@ -6,7 +6,6 @@ import Link from "next/link";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
-import { IncomingMailPilotLink } from "@/components/incoming-mail/incoming-mail-pilot-link";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import { SettingsFeedback } from "@/components/settings/shared/settings-feedback";
 import { SettingsLanding } from "@/components/settings/shared/settings-landing";
@@ -40,7 +39,6 @@ export default function SettingsPage() {
             <ChevronRight size={16} aria-hidden="true" />
           </Link>
         )}
-        <IncomingMailPilotLink target="settings" />
         {isLegacy && !isObserver && <StockShortcutsPanel />}
         {(isAdmin && isLegacy || isObserver) && <AdminSettingsLanding showOneC={isLegacy} />}
       </SettingsShell>

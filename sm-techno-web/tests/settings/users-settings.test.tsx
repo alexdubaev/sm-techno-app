@@ -11,6 +11,8 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { server } from '../auth/server';
 import {
   UsersSettings,
   type SettingsUser,
@@ -98,6 +100,47 @@ afterEach(() => {
 });
 
 describe('Users settings', () => {
+  it('switches processing from a user card within the selected target company', async () => {
+    const writes: unknown[] = [];
+    server.use(
+      http.get('/api/incoming-mail/admin/users/1/settings', ({ request }) => {
+        expect(request.headers.get('X-Company-Id')).toBe('primary');
+        const target = new URL(request.url).searchParams.get('targetCompanyId');
+        return HttpResponse.json({
+          enabled: false,
+          mailboxes: [{ id: target, address: `${target}@office.example`, status: 'disabled' }],
+        });
+      }),
+      http.put('/api/incoming-mail/admin/users/1/settings', async ({ request }) => {
+        expect(request.headers.get('X-Company-Id')).toBe('primary');
+        const target = new URL(request.url).searchParams.get('targetCompanyId');
+        const body = await request.json() as { enabled: boolean };
+        writes.push({ target, body });
+        return HttpResponse.json({
+          enabled: body.enabled,
+          mailboxes: [{ id: target, address: `${target}@office.example`, status: body.enabled ? 'active' : 'disabled' }],
+        });
+      }),
+    );
+    const props = setup({ incomingMailScope: { activeCompanyId: 'primary', companies: [
+      { id: 'primary', name: 'СМ ТЕХНО' }, { id: 'secondary', name: 'SIRNICE' },
+    ] } });
+    await selectIvan();
+
+    const second = await screen.findByRole('switch', { name: /SIRNICE/ });
+    const first = await screen.findByRole('switch', { name: /СМ ТЕХНО/ });
+    fireEvent.click(second);
+    await waitFor(() => expect(second).toBeChecked());
+    expect(first).not.toBeChecked();
+    fireEvent.click(second);
+    await waitFor(() => expect(second).not.toBeChecked());
+    expect(props.updateUser).not.toHaveBeenCalled();
+    expect(writes).toEqual([
+      { target: 'secondary', body: { enabled: true, mailboxIds: ['secondary'] } },
+      { target: 'secondary', body: { enabled: false, mailboxIds: [] } },
+    ]);
+  });
+
   it('starts with a searchable list and selection placeholder; refresh loads current users', async () => {
     const props = setup();
     expect(

@@ -1,8 +1,5 @@
 'use client';
 
-// Шапка стартового экрана заявок. Телефон: одна строка «Мои / Все», поиск, «Фильтры», «⋯»;
-// подборки, этап и вид — в шторке. Десктоп: заголовок, «Мои / Все», поиск, вид, «⋯», «Новая заявка»
-// и строка чипов подборок с этапом.
 import { SubmitEvent, useEffect, useState, type ReactNode } from 'react';
 import { Ellipsis, LayoutList, Columns3, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { CrmSheet } from '@/components/crm/crm-sheet';
@@ -27,7 +24,7 @@ const presetOrder: RequestPreset[] = ['active', 'answers', 'waiting', 'not_sent'
 // Выбранный сегмент/чип. `!` нужен: оформление .crm-control (в стекле — градиент) лежит вне слоя utilities.
 const pressed = 'aria-pressed:border-transparent! aria-pressed:[background:var(--crm-nav-background)]! aria-pressed:text-white';
 // На телефоне цели касания 44 px, на десктопе строка чипов компактнее.
-const chip = `crm-control inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold ${pressed}`;
+const chip = `crm-control inline-flex min-h-11 max-w-full items-center gap-1.5 px-3 py-1 text-left text-sm font-semibold md:min-h-9 ${pressed}`;
 const iconButton = 'crm-control relative grid size-11 shrink-0 place-items-center';
 
 export type RequestsToolbarProps = {
@@ -46,6 +43,7 @@ export type RequestsToolbarProps = {
   onRefresh: () => void;
   stageSettings?: ReactNode;
   headerSettings?: ReactNode;
+  draftsAction?: ReactNode;
   create?: ReactNode;
 };
 
@@ -64,21 +62,26 @@ function PhoneToolbar(props: RequestsToolbarProps) {
   if (stage && filters.layout === 'list') chips.push({ label: `Этап: ${stage.name}`, clear: { stage: null } });
   return <header className="grid min-w-0 gap-2">
     <h1 id="requests-heading" className="sr-only">Заявки</h1>
-    <div className="flex min-w-0 items-center gap-1.5">
-      {showMine && <MineToggle mine={filters.mine} onChange={(mine) => setFilters({ mine })} compact />}
-      <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} placeholder="Поиск заявок" />
-      <button type="button" className={iconButton} onClick={() => setOpen(true)}
-        aria-label={activeCount ? `Фильтры: ${activeCount}` : 'Фильтры'}>
-        <SlidersHorizontal size={19} aria-hidden="true" />
-        {activeCount > 0 && <span aria-hidden="true"
-          className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-[var(--brand-yellow)] px-1 text-[11px] font-bold leading-5 text-[var(--brand-dark)]">{activeCount}</span>}
-      </button>
-      <SettingsMenu {...props} />
+    <div className="flex min-w-0 items-center gap-2">
+      <fieldset className="flex min-w-0 flex-1 items-center gap-1.5" aria-label="Отбор заявок">
+        {showMine && <MineToggle mine={filters.mine} onChange={(mine) => setFilters({ mine })} compact />}
+        <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} placeholder="Поиск заявок" />
+        <button type="button" className={iconButton} onClick={() => setOpen(true)}
+          aria-label={activeCount ? `Фильтры: ${activeCount}` : 'Фильтры'}>
+          <SlidersHorizontal size={19} aria-hidden="true" />
+          {activeCount > 0 && <span aria-hidden="true"
+            className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-[var(--brand-yellow)] px-1 text-[11px] font-bold leading-5 text-[var(--brand-dark)]">{activeCount}</span>}
+        </button>
+      </fieldset>
+      <fieldset className="shrink-0" aria-label="Действия с заявками">
+        <SettingsMenu {...props} />
+      </fieldset>
     </div>
+    <div className="min-w-0 empty:hidden">{props.draftsAction}</div>
     {chips.length > 0 && <fieldset className="flex min-w-0 flex-wrap gap-1.5" aria-label="Активные фильтры">
       {chips.map(({ label, clear }) => <button key={label} type="button" className={chip}
         aria-label={`Убрать фильтр «${label}»`} onClick={() => setFilters(clear)}>
-        {label} <X size={14} aria-hidden="true" />
+        <span className="min-w-0 wrap-anywhere">{label}</span> <X size={14} className="shrink-0" aria-hidden="true" />
       </button>)}
     </fieldset>}
     {stale && <output className="sr-only">Обновляем список…</output>}
@@ -90,10 +93,6 @@ function PhoneToolbar(props: RequestsToolbarProps) {
     </>}>
       <div className="grid gap-5">
         <section className="grid gap-2">
-          <h3 className="text-sm font-semibold">Вид</h3>
-          <LayoutToggle layout={filters.layout} onChange={(layout) => setFilters({ layout })} />
-        </section>
-        <section className="grid gap-2">
           <h3 className="text-sm font-semibold">Подборка</h3>
           <PresetChips {...props} />
         </section>
@@ -104,10 +103,14 @@ function PhoneToolbar(props: RequestsToolbarProps) {
               onClick={() => setFilters({ stage: null })}>Все этапы</button>
             {stages.map((item) => <button key={item.id} type="button" className={chip} aria-pressed={filters.stage === item.id}
               onClick={() => setFilters({ stage: item.id })}>
-              {item.name} <span className="tabular-nums opacity-75">{props.stageCounts.get(item.id) ?? 0}</span>
+              <span className="min-w-0 wrap-anywhere">{item.name}</span> <span className="shrink-0 tabular-nums opacity-75">{props.stageCounts.get(item.id) ?? 0}</span>
             </button>)}
           </div>
         </fieldset>}
+        <section className="grid justify-items-start gap-2 border-t border-[var(--border-color)] pt-4">
+          <h3 className="text-sm font-semibold">Вид заявок</h3>
+          <LayoutToggle layout={filters.layout} onChange={(layout) => setFilters({ layout })} />
+        </section>
       </div>
     </CrmSheet>
   </header>;
@@ -117,25 +120,30 @@ function DesktopToolbar(props: RequestsToolbarProps) {
   const { filters, setFilters, activeCount, showMine, stages, stale, create } = props;
   return <header className="grid min-w-0 gap-2">
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <h1 id="requests-heading" className="mr-1 text-2xl font-bold">Заявки</h1>
-      {showMine && <MineToggle mine={filters.mine} onChange={(mine) => setFilters({ mine })} />}
-      <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} className="max-w-sm basis-56" />
-      {stale && <output className="text-xs text-[var(--text-secondary)]">Обновляем…</output>}
-      <div className="ml-auto flex items-center gap-2">
-        {filters.preset !== 'archived' && <LayoutToggle layout={filters.layout} onChange={(layout) => setFilters({ layout })} />}
+      <h1 id="requests-heading" className="text-2xl font-bold">Заявки</h1>
+      <fieldset className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-2" aria-label="Отбор заявок">
+        {showMine && <MineToggle mine={filters.mine} onChange={(mine) => setFilters({ mine })} />}
+        <SearchField value={filters.q} onCommit={(q) => setFilters({ q })} className="max-w-sm basis-40" />
+        {stale && <output className="text-xs text-[var(--text-secondary)]">Обновляем…</output>}
+      </fieldset>
+      <fieldset className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2" aria-label="Действия с заявками">
+        {props.draftsAction}
         <SettingsMenu {...props} />
         {create}
-      </div>
+      </fieldset>
     </div>
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <PresetChips {...props} />
-      {stages.length > 0 && <select aria-label="Этап" className="crm-field min-h-9 max-w-56 rounded-[var(--app-control-radius)] border px-3 py-1 text-sm" value={filters.stage ?? ''}
-        onChange={(event) => setFilters({ stage: event.target.value ? Number(event.target.value) : null })}>
-        <option value="">Все этапы</option>
-        {stages.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>}
-      {activeCount > 0 && <button type="button" className="min-h-9 px-2 text-sm font-semibold text-[var(--text-secondary)] underline-offset-2 hover:underline"
-        onClick={props.reset}>Сбросить фильтры</button>}
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 basis-[24rem] flex-wrap items-center gap-1.5">
+          <PresetChips {...props} />
+          {stages.length > 0 && <select aria-label="Этап" className="crm-field min-h-9 max-w-56 rounded-[var(--app-control-radius)] border px-3 py-1 text-sm" value={filters.stage ?? ''}
+            onChange={(event) => setFilters({ stage: event.target.value ? Number(event.target.value) : null })}>
+            <option value="">Все этапы</option>
+            {stages.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>}
+          {activeCount > 0 && <button type="button" className="min-h-9 px-2 text-sm font-semibold text-[var(--text-secondary)] underline-offset-2 hover:underline"
+            onClick={props.reset}>Сбросить фильтры</button>}
+        </div>
+      {filters.preset !== 'archived' && <LayoutToggle layout={filters.layout} onChange={(layout) => setFilters({ layout })} />}
     </div>
   </header>;
 }
@@ -149,8 +157,8 @@ function MineToggle({ mine, onChange, compact }: { mine: boolean; onChange: (min
 }
 
 function LayoutToggle({ layout, onChange }: { layout: RequestFilters['layout']; onChange: (layout: RequestFilters['layout']) => void }) {
-  const item = `crm-control inline-flex min-h-11 items-center gap-1.5 px-3 text-sm font-semibold ${pressed}`;
-  return <fieldset aria-label="Вид" className="flex min-w-0 gap-1">
+  const item = 'app-segmented__item gap-1.5 px-2.5! max-md:min-h-11!';
+  return <fieldset aria-label="Вид заявок" className="app-segmented w-auto! shrink-0">
     <button type="button" className={item} aria-pressed={layout === 'list'} onClick={() => onChange('list')}>
       <LayoutList size={17} aria-hidden="true" /> Список
     </button>

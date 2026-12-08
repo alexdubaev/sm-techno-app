@@ -158,3 +158,184 @@ test('two fixed TLS profiles exchange an attachment and reply, and company switc
     await second.close();
   }
 });
+
+function mailFixture(action, token, ...params) {
+  return execFileSync('docker', [
+    'exec', '-i', 'crm-mail-release-synthetic-mail_fixture-1', '/usr/bin/python3', '-', action, token, ...params,
+  ], { input: require('node:fs').readFileSync(join(__dirname, 'reply_fixture.py')), encoding: 'utf8' });
+}
+
+test('CRM offer replies in the original thread and records only confirmed SMTP delivery', async ({page, request}) => {
+  test.setTimeout(180_000);
+  const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
+  const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));
+  const admin = { ...await login(request, adminName, adminPass), 'X-Company-Id': legacyCompany };
+  const path = '/api/incoming-mail';
+  const user = 'mail-acceptance-recipient';
+  const mailbox = 'manager@example.test';
+  const customer = 'operator@ya.ru';
+  const supplierName = 'mail-acceptance-supplier';
+  const supplierPassword = accounts[customer];
+  const profile = await request.put(api + '/api/mail/domain-profiles/example.test', {headers: admin, data: {provider: 'reg_ru'}});
+  expect(profile.status()).toBe(200);
+  const manager = { ...await prepareAccount(request, admin, user, mailbox, accounts[mailbox]), 'X-Company-Id': legacyCompany };
+
+  async function sendApi(method, url, options) {
+    const response = await request[method](api + url, options);
+    expect(response.ok(), url + ' returned HTTP ' + response.status()).toBe(true);
+    return response.json();
+  }
+
+  const {items: users} = await sendApi('get', '/api/users', {headers: admin});
+  const managerId = users.find(({username}) => username === user).id;
+  const supplierId = users.find(({username}) => username === supplierName)?.id
+    ?? (await sendApi('post', '/api/users', {headers: admin, data: {
+      username: supplierName, password: supplierPassword, role: 'supplier', fullName: 'Synthetic supplier',
+    }})).user.id;
+  await sendApi('put', `/api/companies/${legacyCompany}/members/${supplierId}`, {
+    headers: admin, data: {role: 'supplier'},
+  });
+  const supplier = { ...await login(request, supplierName, supplierPassword), 'X-Company-Id': legacyCompany };
+  const {account} = await sendApi('get', '/api/mail/account', {headers: manager});
+  const settings = path + `/admin/users/${managerId}/settings?targetCompanyId=${legacyCompany}`;
+  // A rebuilt synthetic IMAP container can have a new UIDVALIDITY while CRM keeps its volume.
+  await sendApi('put', settings, {headers: admin, data: {enabled: false, mailboxIds: []}});
+  await sendApi('put', settings, {headers: admin, data: {enabled: true, mailboxIds: [account.id]}});
+
+  const {client} = await sendApi('post', '/api/crm/clients', {
+    headers: manager, data: {documentName: 'Synthetic Quote Client ' + randomUUID()},
+  });
+  const cases = ['sent', 'refused', 'revoked', 'missing', 'recover'].map(label => ({
+    label, token: `${label}-${randomUUID()}`, replyAddress: label === 'refused' ? 'unavailable@fixture.test' : customer,
+  }));
+  for (const {token, replyAddress} of cases) mailFixture('seed', token, replyAddress);
+  const drafts = new Map();
+  await expect.poll(async () => {
+    const {drafts: rows} = await sendApi('get', path + '/drafts', {headers: manager});
+    for (const {token} of cases) {
+      const row = rows.find(({subject}) => subject?.endsWith(token));
+      if (row) drafts.set(token, row);
+    }
+    return drafts.size;
+  }, {timeout: 40_000, intervals: [1000, 2000]}).toBe(cases.length);
+
+  const session = await sendApi('post', '/api/auth/login', {data: {username: user, password: accounts[mailbox] }});
+  // The browser and API use the same live CRM session, including explicit lease revocation.
+  const browserHeaders = {Authorization: 'Bearer ' + session.token, 'X-Company-Id': legacyCompany};
+  await page.addInitScript((data) => localStorage.setItem('sm-techno-auth-session', JSON.stringify(data)), session);
+  for (const {label, token, replyAddress} of cases) {
+    const draft = drafts.get(token);
+    const handoff = await sendApi('post', path + `/drafts/${draft.id}/handoff`, {
+      headers: manager, data: {version: draft.version, confirmed: true, clientId: client.id,
+        dueAt: new Date(Date.now() + 3600000).toISOString()},
+    });
+    const requestId = handoff.requestId;
+    await sendApi('post', `/api/supply/${requestId}/claim`, {headers: supplier});
+    await sendApi('post', `/api/supply/${requestId}/answer`, {headers: supplier, multipart: {
+      operation_key: 'answer-' + token, body: 'Внутренний комментарий снабжения',
+      files: {name: 'internal-supplier.txt', mimeType: 'text/plain', buffer: Buffer.from('Закупочная цена 517')},
+    }});
+    const {offer} = await sendApi('post', '/api/commercial-offers/from-draft', {headers: manager, data: {
+      clientSource: 'local', clientId: client.id, requestId, operationKey: 'offer-' + token,
+      lines: [{article: 'BRG-201', name: 'Подшипник', qty: 3, priceVat: 1500}],
+    }});
+
+    if (label === 'missing') mailFixture('delete', token);
+    if (label === 'revoked') await page.setViewportSize({width: 390, height: 844});
+    if (label === 'recover') await page.setViewportSize({width: 1440, height: 980});
+    await page.goto(crm + `/requests?request=${requestId}&companyId=${legacyCompany}`);
+    const panel = page.getByRole('region', {name: 'КП заявки'});
+    await panel.getByRole('button', {name: 'Ответить клиенту с КП'}).click();
+    const modal = page.getByRole('dialog', {name: 'Ответ клиенту с КП'});
+    const frame = modal.frameLocator('iframe');
+    const subject = `Re: Запрос запчастей ${token}`;
+    const currentOffers = () => sendApi('get', `/api/requests/${requestId}/offers`, {headers: manager});
+    const requestEvents = async () => (await sendApi('get', `/api/requests/${requestId}`, {headers: manager})).events
+      .filter(({kind}) => kind === 'offer_emailed');
+    if (label === 'missing') {
+      await expect(modal.getByRole('alert')).toContainText('Исходное письмо перемещено, удалено или изменилось');
+    } else {
+      await expect(frame.locator('#compose-subject')).toHaveValue(subject);
+      await expect(frame.locator('#compose_from')).toContainText(mailbox);
+      await expect(frame.locator('#compose_to')).toContainText(replyAddress);
+      await expect(frame.locator('#attachment-list li')).toHaveCount(1);
+      await expect(frame.locator('#attachment-list li')).toContainText(offer.number);
+      expect((await currentOffers()).offers[0].sent_at).toBeNull();
+      expect(await requestEvents()).toHaveLength(0);
+      await frame.locator('#composebody').fill('Синтетическое письмо с клиентским КП');
+      let sendResponse;
+      if (label === 'revoked') {
+        await sendApi('post', '/api/mail/revoke', {headers: browserHeaders});
+        sendResponse = page.waitForResponse(response => new URL(response.url()).origin === mail
+          && response.request().method() === 'POST');
+      }
+      const sendButton = frame.locator('#layout-content .send:visible').first();
+      if (label === 'recover') {
+        const webmail = 'crm-mail-release-synthetic-roundcube-1';
+        const privateNetwork = 'crm-mail-release-synthetic_mail_bridge';
+        const sending = sendButton.click();
+        try {
+          await expect.poll(() => mailFixture('receipt-ready', token).trim(), {
+            timeout: 3500, intervals: [100],
+          }).toBe('1');
+          execFileSync('docker', ['network', 'disconnect', privateNetwork, webmail]);
+          try {
+            mailFixture('receipt-release', token);
+            await sending;
+            await expect(modal.getByRole('alert')).toContainText('Почтовый сервер принял письмо');
+            expect((await currentOffers()).offers[0].sent_at).toBeNull();
+            await page.goto('about:blank');
+          } finally {
+            execFileSync('docker', ['network', 'connect', privateNetwork, webmail]);
+          }
+        } finally {
+          await sending;
+        }
+
+        expect((await currentOffers()).offers[0].sent_at).toBeNull();
+        execFileSync('docker', ['restart', webmail]);
+        await expect.poll(async () => (await request.get(mail + '/webmail/static.php/plugins/crm_mail/bridge.js')).status())
+          .toBe(200);
+        const replacement = await page.context().browser().newPage();
+        try {
+          await open(replacement, request, manager);
+          await expect.poll(async () => (await requestEvents()).length, {timeout: 30_000}).toBe(1);
+        } finally {
+          await replacement.close();
+        }
+      } else {
+        await sendButton.click();
+      }
+      if (sendResponse) expect((await sendResponse).status()).toBe(403);
+      if (label === 'refused') {
+        await expect(frame.getByText('Почтовый сервер отклонил письмо.', {exact: false})).toBeVisible();
+        const retry = await request.post(api + `/api/requests/${requestId}/offers/${offer.id}/reply`, {headers: manager});
+        expect(retry.status()).toBe(200);
+      }
+    }
+
+    const readDelivery = () => JSON.parse(mailFixture('proof', token));
+    if (label === 'sent' || label === 'recover') {
+      if (label === 'sent') await expect(panel.getByText('КП отправлено клиенту.', {exact: true})).toBeVisible();
+      const quoteFile = await request.get(api + `/api/commercial-offers/${offer.id}/download/output`, {headers: manager});
+      expect(quoteFile.status()).toBe(200);
+      const digest = require('node:crypto').createHash('sha256').update(await quoteFile.body()).digest('hex');
+      expect(readDelivery()).toEqual([{
+        from: mailbox, to: [customer], cc: '', bcc: '', subject,
+        replyTo: `<${token}@fixture.test>`, references: `<previous-${token}@fixture.test> <${token}@fixture.test>`,
+        body: 'Синтетическое письмо с клиентским КП', attachments: [{
+          file: `КП_${offer.number}.xlsx`,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', sha256: digest,
+        }],
+      }]);
+      expect((await currentOffers()).offers[0].sent_at).toBeTruthy();
+      expect((await requestEvents()).map(({body}) => body)).toEqual([offer.number]);
+      const offerDetail = await sendApi('get', `/api/commercial-offers/${offer.id}`, {headers: manager});
+      expect(offerDetail.emailDeliveries.map(({recipient}) => recipient)).toEqual([customer]);
+    } else {
+      expect(readDelivery()).toEqual([]);
+      expect((await currentOffers()).offers[0].sent_at).toBeNull();
+      expect(await requestEvents()).toHaveLength(0);
+    }
+  }
+});

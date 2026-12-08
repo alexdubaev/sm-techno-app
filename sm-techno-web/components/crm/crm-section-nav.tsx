@@ -9,6 +9,7 @@ import { useAuth } from '@/components/auth-provider';
 import { withCompanyContext } from '@/lib/company-context';
 import { CrmCountBadge, MailUnreadBadge } from '@/components/crm/mail-unread-badge';
 import { useCrmSectionCounts } from '@/components/crm/use-crm-section-counts';
+import { IncomingMailToolbarSlot } from '@/components/incoming-mail/incoming-mail-toolbar';
 
 const sections = [
   { id: 'home', path: '/crm', label: 'Главная', icon: Home },
@@ -40,7 +41,8 @@ export function CrmSectionNav() {
   );
   // Полоса из одной вкладки (снабженец) ничего не переключает — не показываем.
   if (visible.length < 2) return null;
-  return <nav className="app-segmented crm-section-nav mb-3 w-full md:flex-wrap" aria-label="Разделы CRM">
+  const withDraftToolbar = pathname === '/requests/incoming-mail';
+  return <nav className={`app-segmented crm-section-nav mb-3 w-full ${withDraftToolbar ? 'flex-wrap' : 'md:flex-wrap'}`} aria-label="Разделы CRM">
     {visible.map(({ id, path, label, icon: Icon }) => {
       const count = id === 'requests' || id === 'supply' ? counts[id] ?? 0 : 0;
       const description = (id === 'requests' || id === 'supply') && count > 0 ? `${countLabels[id]}: ${count}` : undefined;
@@ -57,5 +59,6 @@ export function CrmSectionNav() {
         {description && <><CrmCountBadge aria-hidden="true">{count}</CrmCountBadge><span id={descriptionId} hidden>{description}</span></>}
       </Link>;
     })}
+    {withDraftToolbar ? <IncomingMailToolbarSlot /> : null}
   </nav>;
 }

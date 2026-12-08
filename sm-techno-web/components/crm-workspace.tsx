@@ -2,6 +2,7 @@
 
 import type { CrmExportScope } from "@/lib/types";
 import { Table } from "@/components/ui/table";
+import { Pencil, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
 import { ClientRequestsPanel } from "@/components/crm/client-requests-panel";
@@ -1057,7 +1058,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   };
 
   return (
-    <section className="mx-auto max-w-[1500px]">
+    <section className="min-w-0">
       <div className="md:hidden">
         <MobileCrmWorkspace
           pipelineCompanyId={pipelineCompanyId}
@@ -1182,13 +1183,33 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       </header>
 
       <div className="mt-4 min-w-0">
-        <nav className="crm-tab-strip flex items-end gap-1 overflow-x-auto border-b border-[var(--border-color)] px-2 pt-2" aria-label="Вкладки CRM">
-          <TabButton active={activeTab === "primary"} label={primaryLabel} onClick={() => chooseTab("primary")} />
-          {displayTabs.map((tab) => <div key={tab.id} className="flex shrink-0 items-center"><TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />{canEditWorkspace && tab.systemKind === "custom" ? <span className={`-ml-1 flex h-9 items-center border-b-0 pr-1 ${activeTab === tab.id ? "border border-[var(--border-color)] border-b-white bg-white" : "border border-[var(--border-color)] border-b-[#E9EEF5] bg-[#E9EEF5]"}`}><button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="h-7 rounded-[6px] px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-white/75">✎</button><button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="h-7 rounded-[6px] px-1.5 text-[11px] text-red-600 hover:bg-red-50">×</button></span> : null}</div>)}
-          {canEditWorkspace ? <button type="button" onClick={() => openTabEditor("new")} className="mb-1 h-8 shrink-0 rounded-[8px] border border-dashed border-[var(--border-color)] px-2.5 text-[11px] font-semibold text-[var(--brand-dark)] hover:bg-[#F6F8FB]">+ Новая вкладка</button> : null}
-        </nav>
-        {!usesAllocation ? <p className="px-2 pt-2 text-[10px] leading-4 text-[var(--text-secondary)]">«Клиенты 1С» и «В работе» — постоянные вкладки. Новые клиенты автоматически попадают в «В работе».</p> : null}
-        {canViewAdminData && activeTab === "primary" ? <PrimaryArchiveSwitch activeCount={primaryActiveCount} archivedCount={primaryArchivedCount} mode={primaryArchiveMode} disabled={isPrimaryArchiveLoading} onChange={setPrimaryArchiveMode} /> : null}
+        <div className="flex min-w-0 items-center gap-3 border-b border-[var(--border-color)] pb-1">
+          <nav className="crm-tab-strip flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1" aria-label="Вкладки CRM">
+            <TabButton active={activeTab === "primary"} label={primaryLabel} onClick={() => chooseTab("primary")} />
+            {displayTabs.map((tab) => (
+              <div key={tab.id} className="flex shrink-0 items-center gap-1">
+                <TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />
+                {canEditWorkspace && tab.systemKind === "custom" ? (
+                  <>
+                    <button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="grid size-8 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--panel-muted)]">
+                      <Pencil size={14} aria-hidden="true" />
+                    </button>
+                    <button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-red-50">
+                      <X size={15} aria-hidden="true" />
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            ))}
+            {canEditWorkspace ? (
+              <button type="button" aria-label="+ Новая вкладка" onClick={() => openTabEditor("new")} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--panel-muted)]">
+                <Plus size={15} aria-hidden="true" /> Новая вкладка
+              </button>
+            ) : null}
+          </nav>
+          {canViewAdminData && activeTab === "primary" ? <PrimaryArchiveSwitch label={primaryLabel} activeCount={primaryActiveCount} archivedCount={primaryArchivedCount} mode={primaryArchiveMode} disabled={isPrimaryArchiveLoading} onChange={setPrimaryArchiveMode} /> : null}
+        </div>
+        {!usesAllocation ? <p className="px-2 pt-2 text-xs leading-4 text-[var(--text-secondary)]">Новые клиенты автоматически попадают во вкладку «В работе».</p> : null}
         <div className="mt-2 min-w-0">
           <div className="app-surface rounded-[20px] border border-[var(--border-color)] bg-white/90 p-3 shadow-[0_10px_24px_rgba(7,22,46,0.04)] sm:p-4">
             {isPrimaryArchiveView ? <>
@@ -1247,10 +1268,11 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   );
 }
 
-function PrimaryArchiveSwitch({ activeCount, archivedCount, mode, disabled, onChange }: { activeCount: number; archivedCount: number; mode: PrimaryArchiveMode; disabled: boolean; onChange: (mode: PrimaryArchiveMode) => void }) {
-  return <fieldset className="mx-2 mt-3 inline-flex rounded-[12px] border border-[var(--border-color)] bg-[#EEF2F7] p-1"><legend className="sr-only">Режим списка Клиенты 1С</legend>
-    <button type="button" aria-pressed={mode === "active"} disabled={disabled} onClick={() => onChange("active")} className={`h-9 rounded-[9px] px-3 text-[11px] font-bold transition-colors disabled:opacity-60 ${mode === "active" ? "bg-white text-[var(--text-primary)] shadow-[0_2px_8px_rgba(7,22,46,0.08)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"}`}>Активные {activeCount}</button>
-    <button type="button" aria-pressed={mode === "archive"} disabled={disabled} onClick={() => onChange("archive")} className={`h-9 rounded-[9px] px-3 text-[11px] font-bold transition-colors disabled:opacity-60 ${mode === "archive" ? "bg-white text-[var(--text-primary)] shadow-[0_2px_8px_rgba(7,22,46,0.08)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"}`}>Архив {archivedCount}</button>
+function PrimaryArchiveSwitch({ label, activeCount, archivedCount, mode, disabled, onChange }: { label: string; activeCount: number; archivedCount: number; mode: PrimaryArchiveMode; disabled: boolean; onChange: (mode: PrimaryArchiveMode) => void }) {
+  const item = "app-segmented__item whitespace-nowrap tabular-nums disabled:opacity-60";
+  return <fieldset aria-label={`Режим списка ${label}`} className="app-segmented shrink-0">
+    <button type="button" aria-pressed={mode === "active"} disabled={disabled} onClick={() => onChange("active")} className={item}>Активные {activeCount}</button>
+    <button type="button" aria-pressed={mode === "archive"} disabled={disabled} onClick={() => onChange("archive")} className={item}>Архив {archivedCount}</button>
   </fieldset>;
 }
 
@@ -1268,7 +1290,10 @@ function PrimaryArchiveList({ canRestore, clients, onOpenClient }: { canRestore:
 }
 
 function TabButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
-  return <button type="button" onClick={onClick} aria-current={active ? "page" : undefined} className={`relative -mb-px h-9 shrink-0 rounded-t-[10px] border border-b-0 px-3 text-left text-[11px] font-bold transition ${active ? "z-10 border-t-[3px] border-[var(--border-color)] border-t-[var(--brand-yellow)] bg-white text-[var(--text-primary)]" : "border-[#D8E0EA] bg-[#E9EEF5] text-[#526174] hover:bg-[#F6F8FB]"}`}>{label}</button>;
+  return <button type="button" onClick={onClick} aria-current={active ? "page" : undefined} title={label}
+    className={`h-10 max-w-56 shrink-0 truncate rounded-t-lg border-b-2 px-3 text-left text-sm font-semibold focus-visible:outline-offset-[-2px] ${active ? "border-[var(--brand-dark)] text-[var(--text-primary)]" : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--panel-muted)] hover:text-[var(--text-primary)]"}`}>
+    {label}
+  </button>;
 }
 
 function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canEditWorkspace, manualOrderEnabled, onColor, onReorder, onMove, onOpenAssignment, onOpenClient, renderAllocation, ownership }: { readOnly: boolean; usesAllocation: boolean; activeTab: ActiveTab; clients: CrmWorkspaceClient[]; tabs: CrmTab[]; canEditWorkspace: boolean; manualOrderEnabled: boolean; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onReorder: (clientId: number, insertionIndex: number) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void; renderAllocation?: (client: CrmWorkspaceClient) => ReactNode; ownership?: (client: CrmWorkspaceClient) => string | undefined }) {

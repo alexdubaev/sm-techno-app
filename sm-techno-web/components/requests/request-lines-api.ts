@@ -64,6 +64,7 @@ export type RequestOffer = {
   created_at: string;
   created_by_name: string;
   can_open: boolean;
+  mail_reply?: { can_launch: boolean; detail?: string };
 };
 
 export type RequestOffers = {

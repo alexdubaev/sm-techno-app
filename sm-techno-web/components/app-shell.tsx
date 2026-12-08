@@ -306,7 +306,7 @@ export function AppShell({ children }: ShellProps) {
             </div>
           </aside>
 
-          <div className="min-w-0 flex-1">
+          <div className="app-shell-column min-w-0 flex-1">
             <div
               data-testid="mobile-shell-header"
               data-collapsed={headerCollapsed || undefined}

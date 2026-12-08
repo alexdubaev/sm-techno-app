@@ -76,6 +76,7 @@ export type RequestSlotProps = {
 };
 export type BoardProps = {
   headerSettings?: ReactNode;
+  draftsAction?: ReactNode;
   renderChat?: (props: RequestSlotProps) => ReactNode;
   renderDeal?: (props: RequestSlotProps) => ReactNode;
 };
@@ -95,7 +96,7 @@ export function RequestBoard(props: BoardProps) {
   return companyId ? <CompanyBoard key={companyId} companyId={companyId} {...props} /> : null;
 }
 
-function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { companyId: string }) {
+function CompanyBoard({ companyId, headerSettings, draftsAction, ...slots }: BoardProps & { companyId: string }) {
   const { company, user } = useAuth();
   const role = company?.role ?? 'observer';
   const mobile = useMobileRequestViewport();
@@ -325,6 +326,7 @@ function CompanyBoard({ companyId, headerSettings, ...slots }: BoardProps & { co
       stages={columns} stageCounts={stageCounts} visibleCount={visible.length} stale={Boolean(listing?.stale)} onRefresh={reloadAll}
       stageSettings={listing?.data?.can_manage_stages ? <StageSettings stages={columns} reload={reloadAll} /> : null}
       headerSettings={headerSettings}
+      draftsAction={requestId === null ? draftsAction : null}
       create={!mobile && offerCreate ? <button className={primary} type="button" onClick={startCreate}>Новая заявка</button> : null} />}
     {(listing?.error || stages?.error) && <p role="alert" className="text-red-600">{listing?.error || stages?.error}</p>}
     {moveError && <p className="text-sm text-red-600" role="alert">{moveError}</p>}

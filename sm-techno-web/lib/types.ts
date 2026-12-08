@@ -590,6 +590,7 @@ export type CommercialOfferLine = {
 export type CommercialOfferDetails = {
   offer: CommercialOffer;
   lines: CommercialOfferLine[];
+  emailDeliveries?: { id: number; recipient: string; actorName: string; sentAt: string }[];
 };
 
 export type ArticleOfferResolution = {

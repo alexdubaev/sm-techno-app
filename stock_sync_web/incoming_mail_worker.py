@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail
 from stock_sync_web.incoming_mail_reader import MailReadError, establish_boundary, read_new_messages
-from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, MAX_MAILBOXES, _utcnow
+from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, _utcnow
 
 
 LOGGER = logging.getLogger(__name__)
@@ -28,46 +28,25 @@ class IncomingMailWorker:
         self.read_boundary = read_boundary
         self.extract = extract
 
-    def configure(self, context, *, enabled, mailbox_ids):
-        expected, was_enabled, old = self.store.configuration_snapshot(context)
+    def configure(self, context, *, enabled, mailbox_ids, owner_id=None, company_id=None):
+        snapshot = self.store.configuration_snapshot(context, owner_id=owner_id, company_id=company_id)
         if not isinstance(enabled, bool):
-            raise IncomingMailInvalid("Проверьте переключатель пилота.")
+            raise IncomingMailInvalid("Проверьте настройку обработки писем.")
         if not enabled:
-            if not was_enabled:
-                return self.store.settings(context)
-            return self.store.save_configuration(
-                context, expected=expected, enabled=False, entries={}, activations={},
-            )
-        if (
-            not isinstance(mailbox_ids, (list, tuple)) or not 1 <= len(mailbox_ids) <= MAX_MAILBOXES
-            or any(not isinstance(value, str) or not 1 <= len(value) <= 64 for value in mailbox_ids)
-            or len(set(mailbox_ids)) != len(mailbox_ids)
-        ):
-            raise IncomingMailInvalid("Выберите подключённые ящики для пилота.")
-        entries = self.store.inventory(context)
-        if not set(mailbox_ids) <= entries.keys():
-            raise IncomingMailInvalid("Выберите только подключённые ящики для пилота.")
-
-        activations = {}
-        for mailbox_id in mailbox_ids:
-            entry = entries[mailbox_id]
-            previous = old.get(mailbox_id) if was_enabled else None
-            if previous and not self.store.activation_paused(entry, previous):
-                activations[mailbox_id] = previous
-                continue
+            return self.store.save_configuration(context, snapshot, None)
+        if snapshot.account is None or list(mailbox_ids) != [snapshot.account.id]:
+            raise IncomingMailInvalid("Выберите подключённый ящик пользователя.")
+        activation = snapshot.activation
+        if activation is None or snapshot.paused:
             try:
-                boundary = self.read_boundary(entry.account)
+                boundary = self.read_boundary(snapshot.account)
             except MailReadError:
                 raise IncomingMailInvalid("Не удалось проверить подключённый ящик. Попробуйте ещё раз.") from None
-            activations[mailbox_id] = Activation(
-                entry.context.company_id, mailbox_id, uuid4().hex, _utcnow(),
+            activation = Activation(
+                snapshot.context.company_id, snapshot.account.id, uuid4().hex, _utcnow(),
                 boundary.uidvalidity, boundary.uidnext,
             )
-        if was_enabled and activations == old:
-            return self.store.settings(context)
-        return self.store.save_configuration(
-            context, expected=expected, enabled=True, entries=entries, activations=activations,
-        )
+        return self.store.save_configuration(context, snapshot, activation)
 
     def poll_once(self):
         saved = 0

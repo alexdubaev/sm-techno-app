@@ -37,7 +37,7 @@ const labels: Record<string, string> = {
   released: 'Снабжение сняло заявку с себя', reopened: 'Запрошен повторный ответ', due_changed: 'Изменён срок ответа',
   restored: 'Возвращена из архива',
   lines_added: 'Добавлены позиции', line_changed: 'Изменена позиция', line_removed: 'Удалена позиция',
-  offer_created: 'Создано КП', offer_sent: 'КП отмечено отправленным', offer_accepted: 'Клиент согласился по КП',
+  offer_created: 'Создано КП', offer_sent: 'КП отмечено отправленным', offer_emailed: 'КП отправлено по почте', offer_accepted: 'Клиент согласился по КП',
 };
 
 const steps = ['Создана', 'Снабжение', 'Ответ', 'Сделка'] as const;
@@ -352,7 +352,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
       </dl>
       <RequestLinesPanel requestId={request.id} companyId={companyId} canEdit={request.can_write && !archived}
         viewerRole={role} refreshKey={request.updated_at} onChanged={reload} />
-      {role !== 'supplier' && <RequestOffersPanel requestId={request.id} companyId={companyId} refreshKey={request.updated_at}
+      {role !== 'supplier' && <RequestOffersPanel requestId={request.id} companyId={companyId} refreshKey={request.updated_at} onOfferSent={reload}
         onBindClient={menu.client ? () => openSheet('client') : undefined} />}
       {mobile === false && <div ref={setSummaryTarget} />}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

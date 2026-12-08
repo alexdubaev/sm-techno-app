@@ -57,7 +57,7 @@ def setup(auth_api):
         admin_id = conn.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
     ctx = registry.resolve({"id": admin_id}, LEGACY_COMPANY_ID)
     fixture = MailFixture()
-    store = IncomingMailStore(registry, allowed_user_id=admin_id)
+    store = IncomingMailStore(registry)
     worker = IncomingMailWorker(store, read_batch=fixture.read, read_boundary=fixture.boundary)
     insert_mailbox(ctx, "one")
     return ctx, store, worker, fixture
@@ -196,7 +196,7 @@ def test_attachments_thread_updates_and_explicit_handoff(auth_api):
     worker.poll_once()
     closed = store.get_draft(ctx, draft_id)
     assert closed["status"] == "sent" and len(closed["sources"]) == 2
-    assert store.list_drafts(ctx)["stats"] == {"acceptedUnchanged": 1, "acceptedEdited": 0, "rejected": 0}
+    assert store.list_drafts(ctx)["stats"] == {"acceptedUnchanged": 1, "acceptedEdited": 0, "rejected": 0, "pending": 0}
 
 
 def test_parallel_polls_create_one_local_client_and_two_distinct_drafts(auth_api):
@@ -237,7 +237,7 @@ def test_disable_during_fetch_discards_results_and_uid_rollover_pauses_mailbox(a
 
 
 def test_foreign_admin_and_other_company_cannot_read_private_sources(auth_api, monkeypatch):
-    from stock_sync_web.incoming_mail_store import IncomingMailAccessDenied, IncomingMailNotFound
+    from stock_sync_web.incoming_mail_store import IncomingMailNotFound
 
     ctx, store, worker, fixture = setup(auth_api)
     registry = store.registry
@@ -256,11 +256,11 @@ def test_foreign_admin_and_other_company_cannot_read_private_sources(auth_api, m
     worker.poll_once()
     assert fixture.reads == [("one", 10)]
     draft_id = store.list_drafts(ctx)["drafts"][0]["id"]
-    with pytest.raises(IncomingMailAccessDenied):
+    with pytest.raises(IncomingMailNotFound):
         store.get_draft(another_context, draft_id)
     with pytest.raises(IncomingMailNotFound):
         store.get_draft(other_company, draft_id)
-    worker.configure(other_company, enabled=True, mailbox_ids=["one", "two"])
+    worker.configure(other_company, enabled=True, mailbox_ids=["two"])
     worker.poll_once()
     assert fixture.reads == [("one", 10), ("one", 11), ("two", 10)]
     assert len(store.list_drafts(ctx)["drafts"]) == len(store.list_drafts(other_company)["drafts"]) == 1

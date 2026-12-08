@@ -112,7 +112,7 @@ export function MobileCrmHome({ companyId }: { companyId: string }) {
   }
 
   return <>
-    <div className="crm-request-ui crm-home-shell mx-auto min-h-[calc(100svh-11rem)] w-full min-w-0 max-w-6xl">
+    <div className="crm-home-shell w-full min-w-0">
     <div className="crm-home-scroll">
       <div className="crm-home-grid grid min-w-0 grid-cols-1 content-start gap-3 pb-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.65fr)]">
     <ActionQueuePanel companyId={companyId} />

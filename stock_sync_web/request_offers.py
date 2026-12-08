@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
@@ -126,23 +126,24 @@ class RequestOfferLink:
             conn.execute("UPDATE crm_deals SET offer_id = ?, version = version + 1 WHERE id = ?", (offer_id, deal["id"]))
 
 
-def record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name):
+def record_offer_sent_in_tx(conn, offer_id, actor_id, actor_name, *, confirmed_at=None):
     """«Отправлено» у связанного КП → событие заявки. Ничего не отправляет.
 
-    Вызывается до смены статуса КП; событие пишется только при первом переходе в «Отправлено».
+    Ручная отметка записывает первый переход. Подтверждённая SMTP-отправка записывает событие операции.
     """
     row = conn.execute(
         """SELECT r.request_id, o.number, o.sent_at FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
            WHERE r.offer_id = ?""",
         (offer_id,),
     ).fetchone()
-    if row is None or row["sent_at"]:
+    if row is None or (row["sent_at"] and not confirmed_at):
         return
-    now = utc_now()
+    now = confirmed_at or utc_now()
     conn.execute(
         """INSERT INTO request_events(request_id, kind, body, actor_user_id, actor_name, created_at)
-           VALUES (?, 'offer_sent', ?, ?, ?, ?)""",
-        (row["request_id"], row["number"], actor_id, actor_name or str(actor_id), now),
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (row["request_id"], "offer_emailed" if confirmed_at else "offer_sent",
+         row["number"], actor_id, actor_name or str(actor_id), now),
     )
     conn.execute("UPDATE customer_requests SET updated_at = ? WHERE id = ?", (now, row["request_id"]))
 
@@ -210,11 +211,12 @@ def create_blocker(board: RequestBoard, conn, row):
     return _client_blocker(board, conn, row["client_id"])
 
 
-def create_request_offers_router(get_requests_context):
+def create_request_offers_router(get_requests_context, bridge, bearer_token):
     router = APIRouter(prefix="/api/requests", tags=["requests"], route_class=PrivateRoute)
 
     @router.get("/{request_id}/offers")
     def list_offers(request_id: int, context: CompanyContext = Depends(get_requests_context)):
+        from stock_sync_web.incoming_mail_reply import reply_status
         from stock_sync_web.request_supply import answer_workbooks, latest_answer_id
 
         board = RequestBoard(context)
@@ -225,8 +227,10 @@ def create_request_offers_router(get_requests_context):
             row = board.require_request(conn, request_id)
             offers = [dict(offer) for offer in conn.execute(
                 """SELECT o.id, o.number, o.status, o.sent_at, o.total_amount, o.line_count, o.created_at,
+                          c.offer_id IS NOT NULL AS closed,
                           COALESCE(NULLIF(u.full_name, ''), u.username, '') AS created_by_name
                    FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
+                   LEFT JOIN commercial_offer_closures c ON c.offer_id=o.id
                    LEFT JOIN users u ON u.id = o.created_by_user_id
                    WHERE r.request_id = ? ORDER BY o.id DESC""",
                 (request_id,),
@@ -235,6 +239,7 @@ def create_request_offers_router(get_requests_context):
             answered = conn.execute(
                 "SELECT 1 FROM request_supply WHERE request_id = ? AND answered_at IS NOT NULL", (request_id,),
             ).fetchone()
+            reply = reply_status(conn, board, request_id, answered) if blocker is None else None
             supply_excel = blocker is None and answered is not None and bool(
                 answer_workbooks(conn, latest_answer_id(conn, request_id))
             )
@@ -242,9 +247,12 @@ def create_request_offers_router(get_requests_context):
         is_admin = can_view_admin_data(actor)
         for offer in offers:
             # Правило видимости КП не меняется: ссылка открывается, если журнал отдал бы карточку.
+            closed = offer.pop("closed")
             try:
-                service.get_commercial_offer_for_user(offer_id=offer["id"], user_id=int(actor["id"]), is_admin=is_admin)
+                bundle = service.get_commercial_offer_for_user(offer_id=offer["id"], user_id=int(actor["id"]), is_admin=is_admin)
                 offer["can_open"] = True
+                if reply and not closed and bundle["offer"].get("output_path"):
+                    offer["mail_reply"] = reply
             except (PermissionError, ValueError, HTTPException):
                 offer["can_open"] = False
             offer["sent_at"] = offer["sent_at"] or None
@@ -252,5 +260,10 @@ def create_request_offers_router(get_requests_context):
             offer["line_count"] = int(offer["line_count"] or 0)
         return {"offers": offers, "can_create": blocker is None, "create_blocker": blocker,
                 **({"supply_excel": True} if supply_excel else {})}
+
+    @router.post("/{request_id}/offers/{offer_id}/reply")
+    def launch_reply(request_id: int, offer_id: int, request: Request,
+                     context: CompanyContext = Depends(get_requests_context)):
+        return bridge.launch_reply(bearer_token(request.headers.get("authorization")), context, request_id, offer_id)
 
     return router

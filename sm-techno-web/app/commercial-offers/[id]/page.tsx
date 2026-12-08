@@ -388,7 +388,18 @@ function CommercialOfferDetailsContent() {
                 <MetaRow label="Получатель" value={offer.sentTo || "-"} />
                 <MetaRow label="Заметка" value={offer.notes || "-"} />
               </div>
-
+              {!!details.emailDeliveries?.length && <section aria-labelledby="offer-email-deliveries" className="px-1.5 pt-4">
+                <h2 id="offer-email-deliveries" className="text-sm font-semibold">Отправки по почте</h2>
+                <ol className="mt-2 text-sm">
+                  {details.emailDeliveries.map((delivery) => <li key={delivery.id} className="border-t border-[var(--border-color)] py-2">
+                    <p className="font-medium [overflow-wrap:anywhere]">{delivery.recipient}</p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      <time dateTime={delivery.sentAt}>{formatMoscowDateTime(delivery.sentAt, { year: true })}</time>
+                      {' · '}{delivery.actorName}
+                    </p>
+                  </li>)}
+                </ol>
+              </section>}
             </aside>
           </section>
         ) : (
