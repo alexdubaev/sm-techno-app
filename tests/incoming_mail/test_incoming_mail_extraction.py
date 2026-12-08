@@ -1,3 +1,4 @@
+from email import policy
 from email.message import EmailMessage
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -53,7 +54,8 @@ def test_excel_attachment_provides_request_rows_without_formula_evaluation():
     book = Workbook()
     sheet = book.active
     sheet.append(["Артикул", "Наименование", "Количество"])
-    sheet.append(["00125", "Подшипник", 4])
+    sheet.append([125, "Подшипник", 4])
+    sheet["A2"].number_format = "00000"
     sheet.append(["=1+1", "Текст с формулой", "=2+2"])
     workbook = BytesIO()
     book.save(workbook)
@@ -245,3 +247,85 @@ def test_xlsx_with_xml_doctype_is_not_loaded():
 
     assert extracted.attachments[0].parse_status == "unsupported"
     assert any("безопасно" in check for check in extracted.checks)
+
+
+def test_smtp_line_endings_do_not_hide_a_new_request():
+    message = EmailMessage(policy=policy.SMTP)
+    message["From"] = "buyer@example.test"
+    message["Subject"] = "Запрос"
+    message.set_content("Здравствуйте.\nПодшипники для станка.\nРеквизиты во вложении.")
+    message.add_attachment(b"unreadable", maintype="application", subtype="octet-stream", filename="details.docx")
+
+    result = extract_incoming_mail(message.as_bytes())
+
+    assert result.classification == "review"
+    assert result.evidence == (("body", "Здравствуйте.\nПодшипники для станка.\nРеквизиты во вложении."),)
+    assert result.model_eligible
+
+
+def test_free_form_availability_request_and_quantities_without_field_labels():
+    result = extract_incoming_mail(message_bytes(
+        "Подскажите, есть ли подшипник SKF 6205-2RS, 4 штуки?", subject="Проверка наличия"
+    ))
+
+    assert result.classification == "request"
+    assert [(item.article, item.name, item.quantity) for item in result.items] == [("6205-2RS", "подшипник SKF", "4")]
+
+
+def test_ambiguous_free_form_request_survives_without_inventing_a_quantity():
+    result = extract_incoming_mail(message_bytes(
+        "Что по наличию муфты для станка?", subject="Добрый день"
+    ))
+
+    assert result.classification == "review"
+    assert all(item.quantity is None for item in result.items)
+    assert result.model_eligible
+
+
+def test_word_attachment_requisites_are_read_and_kept_out_of_the_email_body():
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph('ООО «Механика»')
+    document.add_paragraph('ИНН/КПП 5001007322 / 500101001')
+    data = BytesIO()
+    document.save(data)
+    message = EmailMessage(policy=policy.SMTP)
+    message['From'] = 'buyer@example.test'
+    message['Subject'] = 'Наличие запчастей'
+    message.set_content('Сколько стоит подшипник SKF 6205-2RS, 4 штуки?')
+    message.add_attachment(data.getvalue(), maintype='application', subtype='octet-stream', filename='company.docx')
+
+    result = extract_incoming_mail(message.as_bytes())
+
+    assert result.attachments[0].parse_status == 'parsed'
+    assert result.requisites.inn == '5001007322'
+    assert result.requisites.kpp == '500101001'
+    assert result.requisites.legal_name == 'ООО «Механика»'
+    assert '5001007322' not in result.body
+
+
+def test_bulk_mail_and_quote_only_replies_do_not_reach_the_model():
+    newsletter = EmailMessage()
+    newsletter['From'] = 'news@example.test'
+    newsletter['Subject'] = 'Запрос запчастей'
+    newsletter['List-ID'] = '<sale.news.example.test>'
+    newsletter.set_content('Сколько стоит подшипник SKF 6205-2RS, 4 штуки?')
+    quote_only = message_bytes('Спасибо.\n> Нужен заказ запчастей\n> Подшипник 6205-2RS, 4 штуки.', subject='Re: Запрос')
+
+    for raw in (newsletter.as_bytes(), quote_only):
+        result = extract_incoming_mail(raw)
+        assert result.classification == 'ignore'
+        assert not result.model_eligible
+
+
+def test_current_free_form_order_still_counts_when_the_message_has_quoted_history():
+    result = extract_incoming_mail(message_bytes(
+        'Можете отгрузить подшипник ABC-72, 4 шт.?\n> Подшипник OLD-80, 99 шт.',
+        subject='Re: Расчёт цены',
+    ))
+
+    assert result.classification == 'request'
+    assert [(item.article, item.quantity) for item in result.items] == [('ABC-72', '4')]
+    assert 'OLD-80' in result.body
+    assert all('OLD-80' not in text for _, text in result.evidence)
