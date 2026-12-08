@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('switching companies in the inbox opens only the selected company mailbox without another login', async ({ page, request }) => {
+test('switching companies in the inbox opens only the selected company mailbox without another login', async ({ page, request, baseURL }) => {
   const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
   expect(login.ok()).toBe(true);
   const session = await login.json();
@@ -27,7 +27,7 @@ test('switching companies in the inbox opens only the selected company mailbox w
   await page.route(webmail, route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><h1>Почта SIRNICE</h1>' +
-      '<script>parent.postMessage({type:"sm-techno-mail",status:"ready"},"http://127.0.0.1:13000");</script>',
+      `<script>parent.postMessage({type:"sm-techno-mail",status:"ready"},${JSON.stringify(baseURL)});</script>`,
   }));
 
   const companySwitch = page.getByRole('combobox', { name: 'Компания', exact: true });
@@ -43,7 +43,87 @@ test('switching companies in the inbox opens only the selected company mailbox w
   await expect(inbox.getByRole('heading', { name: 'Почта SIRNICE' })).toBeVisible();
 });
 
-test('mail settings are separate and the inbox fits between CRM navigation and the mobile dock', async ({ page, request }) => {
+test('both companies keep CRM actions reachable at the available width', async ({ page, request }) => {
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
+  expect(login.ok()).toBe(true);
+  const session = await login.json();
+  const companies = await request.get('/api/companies', { headers: { Authorization: `Bearer ${session.token}` } });
+  expect(companies.ok()).toBe(true);
+  const { items } = await companies.json() as { items: { id: string; name: string; isLegacy: boolean }[] };
+  await page.addInitScript(saved => localStorage.setItem('sm-techno-auth-session', JSON.stringify(saved)), session);
+
+  const longName = 'Поставка'.repeat(14);
+  await page.route(/\/api\/crm\/tabs(?:\?|$)/, route => route.fulfill({ json: {
+    items: [{ id: 211, name: longName, systemKind: 'custom', sortOrder: 1 }],
+  } }));
+  await page.route('**/api/incoming-mail/settings', route => route.fulfill({ json: { enabled: true, mailboxes: [] } }));
+  await page.route('**/api/incoming-mail/drafts', route => route.fulfill({ json: {
+    drafts: [], stats: { pending: 123, acceptedUnchanged: 0, acceptedEdited: 0, rejected: 0 },
+  } }));
+  const main = page.getByRole('main');
+  const nav = page.getByRole('navigation', { name: 'Разделы CRM' });
+  const mobile = page.viewportSize()!.width < 768;
+  const overflow = () => main.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+  for (const company of [items.find(company => company.isLegacy)!, items.find(company => company.name === 'SIRNICE')!]) {
+    await page.goto(`/crm?companyId=${company.id}`);
+    const attention = main.getByRole('region', { name: 'Требуют внимания' });
+    await expect(attention).toBeVisible();
+    const [panelBox, navBox] = await Promise.all([attention.boundingBox(), nav.boundingBox()]);
+    expect(Math.abs(panelBox!.x + panelBox!.width - navBox!.x - navBox!.width)).toBeLessThanOrEqual(1);
+    await expect.poll(overflow).toBeLessThanOrEqual(1);
+
+    await nav.getByRole('link', { name: 'Клиенты', exact: true }).click();
+    if (mobile) {
+      const list = main.getByRole('combobox', { name: 'Список клиентов' });
+      await list.press('Enter');
+      const longOption = page.getByRole('option', { name: longName });
+      await expect(longOption).toBeVisible();
+      await page.getByRole('option', { name: /^Архив/ }).click();
+      await expect(list).toHaveText(/Архив/);
+    } else {
+      const tabs = main.getByRole('navigation', { name: 'Вкладки CRM' });
+      await expect(tabs.getByRole('button', { name: longName, exact: true })).toBeVisible();
+      const archive = main.getByRole('button', { name: /^Архив/ });
+      await expect(archive).toBeEnabled();
+      const [tabsBox, archiveBox] = await Promise.all([tabs.boundingBox(), archive.boundingBox()]);
+      expect(archiveBox!.x).toBeGreaterThan(tabsBox!.x + tabsBox!.width);
+      expect(archiveBox!.y).toBeGreaterThanOrEqual(tabsBox!.y);
+      expect(archiveBox!.y + archiveBox!.height).toBeLessThanOrEqual(tabsBox!.y + tabsBox!.height);
+      await archive.press('Enter');
+      await expect(archive).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect.poll(overflow).toBeLessThanOrEqual(1);
+
+    await nav.getByRole('link', { name: 'Заявки', exact: true }).click();
+    await expect(main.getByRole('group', { name: 'Отбор заявок' }).getByRole('searchbox')).toBeVisible();
+    const drafts = main.getByRole('link', { name: /^Почтовые черновики/ });
+    await expect(drafts).toBeVisible();
+    await expect(drafts).toHaveAttribute('href', `/requests/incoming-mail?companyId=${company.id}`);
+    const filterSheet = page.getByRole('dialog', { name: 'Фильтры' });
+    if (mobile) {
+      await main.getByRole('button', { name: /^Фильтры/ }).press('Enter');
+      await expect(filterSheet).toBeVisible();
+    }
+    const listView = (mobile ? filterSheet : main).getByRole('group', { name: 'Вид заявок' }).getByRole('button', { name: 'Список' });
+    await listView.press('Enter');
+    await expect(listView).toHaveAttribute('aria-pressed', 'true');
+    if (mobile) {
+      await page.keyboard.press('Escape');
+      await expect(filterSheet).toHaveCount(0);
+    }
+    const menu = main.getByRole('group', { name: 'Действия с заявками' }).getByRole('button', { name: 'Настройки заявок' });
+    await menu.press('Enter');
+    const settings = page.getByRole('dialog', { name: 'Настройки заявок' });
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(main.getByRole('button', { name: 'Новая заявка' })).toBeVisible();
+    await expect.poll(overflow).toBeLessThanOrEqual(1);
+  }
+});
+
+test('mail settings are separate and the inbox fits between CRM navigation and the mobile dock', async ({ page, request, baseURL }) => {
   const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
   expect(login.ok()).toBe(true);
   await page.addInitScript(session => localStorage.setItem('sm-techno-auth-session', JSON.stringify(session)), await login.json());
@@ -77,7 +157,7 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
   await page.route(webmail, route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><h1>Входящие</h1><p>Контрольное письмо</p>' +
-      '<script>parent.postMessage({type:"sm-techno-mail",status:"ready"},"http://127.0.0.1:13000");</script>',
+      `<script>parent.postMessage({type:"sm-techno-mail",status:"ready"},${JSON.stringify(baseURL)});</script>`,
   }));
 
   await page.goto('/crm/mail');
@@ -118,6 +198,13 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
   await expect(navigation.getByRole('link', { name: 'Требует действия', exact: true })).toHaveCount(0);
   await expect(page.getByText('Профили доменов почты')).toHaveCount(0);
   await expect(page.getByLabel('Новый пароль почты')).toHaveCount(0);
+
+  const dock = page.getByRole('navigation', { name: 'Основная навигация' });
+  await expect.poll(async () => {
+    const [mail, navigation] = await Promise.all([iframe.boundingBox(), dock.isVisible().then(visible => visible ? dock.boundingBox() : null)]);
+    const bottom = navigation?.y ?? page.viewportSize()!.height;
+    return mail ? bottom - mail.y - mail.height : Infinity;
+  }).toBeLessThanOrEqual(24);
 
   if (page.viewportSize()!.width < 768) {
     for (const width of [page.viewportSize()!.width, 320]) {

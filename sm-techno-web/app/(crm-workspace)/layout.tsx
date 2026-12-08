@@ -4,7 +4,7 @@ import { CrmSectionNav } from '@/components/crm/crm-section-nav';
 
 export default function CrmLayout({ children }: { children: ReactNode }) {
   return <AppShell>
-    <div className="crm-request-ui crm-layout mx-auto w-full max-w-[1500px]">
+    <div className="crm-request-ui crm-layout w-full min-w-0">
       <Suspense fallback={<div className="mb-3 h-14" aria-hidden="true" />}>
         <CrmSectionNav />
       </Suspense>

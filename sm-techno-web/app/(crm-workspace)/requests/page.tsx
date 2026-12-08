@@ -5,8 +5,7 @@ import { RequestsWorkspace } from '@/components/requests/requests-workspace';
 export default function RequestsPage() {
   return (
     <Suspense fallback={<output>Загрузка заявок…</output>}>
-      <IncomingMailPilotLink target="drafts" />
-      <RequestsWorkspace />
+      <RequestsWorkspace draftsAction={<IncomingMailPilotLink target="drafts" />} />
     </Suspense>
   );
 }

@@ -28,6 +28,55 @@ html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria
   background: linear-gradient(140deg, #203652, #07162e);
 }
 
+.app-shell:has(.crm-mail-inbox) {
+  min-height: 100dvh;
+}
+
+.app-shell-frame:has(.crm-mail-inbox) {
+  display: flex;
+  min-height: max(100dvh, 30rem);
+}
+
+.app-shell-frame:has(.crm-mail-inbox) .app-shell-column,
+:is(.app-shell-main, .app-shell-content, .crm-layout):has(.crm-mail-inbox) {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.crm-layout:has(.crm-mail-inbox) > nav,
+.app-shell-column:has(.crm-mail-inbox) > :is(.app-shell-mobile-header, .app-shell-dock) {
+  flex: none;
+}
+
+.app-shell-column:has(.crm-mail-inbox) > .app-shell-dock {
+  position: relative;
+  inset: auto;
+}
+
+.app-shell-main:has(.crm-mail-inbox) {
+  padding-bottom: 0.5rem;
+}
+
+html[data-ui-theme='glassy'] .app-shell-main:has(.crm-mail-inbox) {
+  padding-bottom: 0;
+}
+
+html[data-ui-theme='glassy'] .app-shell-column:has(.crm-mail-inbox) > .app-shell-dock {
+  margin: 0.5rem 9px max(10px, env(safe-area-inset-bottom));
+}
+
+.crm-layout .crm-mail-inbox {
+  position: relative;
+  flex: 1;
+}
+
+.crm-mail-inbox > iframe {
+  position: absolute;
+  inset: 0;
+}
+
 @media (width < 48rem) {
   .crm-layout:has([data-mobile-request-detail]) > nav {
     display: none;
@@ -66,30 +115,6 @@ html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria
 
   .crm-layout .crm-section-link:not([aria-current='page']) .crm-section-counter {
     background: color-mix(in srgb, var(--brand-dark) 9%, transparent);
-  }
-
-  .app-shell-frame > div:has(.crm-mail-inbox) {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-  }
-
-  :is(.app-shell-main, .app-shell-content, .crm-layout):has(.crm-mail-inbox) {
-    display: flex;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-  }
-
-  .crm-layout:has(.crm-mail-inbox) > nav,
-  .app-shell-frame > div:has(.crm-mail-inbox) > .app-shell-mobile-header {
-    flex: none;
-  }
-
-  .crm-layout .crm-mail-inbox {
-    height: auto;
-    min-height: 16rem;
-    flex: 1;
   }
 
   .app-shell-frame > div:has(.crm-fab-footer) {
@@ -158,11 +183,6 @@ html[data-ui-theme='glassy'] .crm-layout .crm-section-nav .crm-section-link[aria
   .crm-mail-settings :is(input, select) {
     font-size: 16px;
   }
-}
-
-.crm-mail-inbox {
-  height: 72dvh;
-  min-height: 20rem;
 }
 
 .crm-request-ui {
