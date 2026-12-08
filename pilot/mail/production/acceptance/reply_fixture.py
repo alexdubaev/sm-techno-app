@@ -7,6 +7,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from pathlib import Path
+import re
 import ssl
 import sys
 
@@ -17,6 +18,14 @@ CLIENT = "operator@ya.ru"
 
 
 def main(action, token, *args):
+    if action in {"receipt-ready", "receipt-release"}:
+        assert re.fullmatch(r"recover-[0-9a-f-]{36}", token)
+        marker = Path("/tmp") / token
+        if action == "receipt-release":
+            marker.with_suffix(".release").touch()
+        else:
+            print(int(marker.with_suffix(".ready").is_file()))
+        return
     accounts = json.loads((FIXTURE / "mailboxes.json").read_text())
     mailbox = CLIENT if action == "proof" else SOURCE
     with imaplib.IMAP4_SSL("localhost", 993, ssl_context=ssl.create_default_context(cafile=str(FIXTURE / "ca.pem")),

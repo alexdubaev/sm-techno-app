@@ -93,6 +93,46 @@ def test_reply_commitment_fences_fresh_leases_and_only_receipt_records_history(a
                     "references": redeemed["reply"]["references"], "filename": content["name"], "sha256": content["sha256"],
                     "outbound_id": f"<{compose_id}@mail.example>"}
 
+        from stock_sync_web import incoming_mail_reply
+
+        workbook = incoming_mail_reply._workbook
+        revoked = prepare(ctx.creator, "56789abcdef01")
+
+        def revoke_lease_on_read(context, offer_id):
+            file = workbook(context, offer_id)
+            assert ctx.api.post("/api/mail/revoke", headers=ctx.creator).status_code == 200
+            return file
+
+        with monkeypatch.context() as transient:
+            transient.setattr(incoming_mail_reply, "_workbook", revoke_lease_on_read)
+            assert bridge("reply-authorize", revoked).status_code == 403
+        assert ctx.api.post(launch_url, headers=ctx.creator).status_code == 200
+
+        stale = prepare(ctx.creator, "6789abcdef012")
+        with ctx.registry.db.transaction() as conn:
+            membership = ctx.registry._membership(conn, ctx.company, ctx.user_ids["creator"])
+
+        def revoke_platform_access_on_read(context, offer_id):
+            file = workbook(context, offer_id)
+            with ctx.registry.db.transaction(immediate=True) as conn:
+                conn.execute(
+                    """INSERT INTO platform_company_memberships(company_id,user_id,role) VALUES(?,?,'revoked')
+                       ON CONFLICT(company_id,user_id) DO UPDATE SET role='revoked'""",
+                    (ctx.company, ctx.user_ids["creator"]),
+                )
+            return file
+
+        with monkeypatch.context() as transient:
+            transient.setattr(incoming_mail_reply, "_workbook", revoke_platform_access_on_read)
+            assert bridge("reply-authorize", stale).status_code == 403
+        with ctx.registry.db.transaction(immediate=True) as conn:
+            if membership is None:
+                conn.execute("DELETE FROM platform_company_memberships WHERE company_id=? AND user_id=?",
+                             (ctx.company, ctx.user_ids["creator"]))
+            else:
+                conn.execute("UPDATE platform_company_memberships SET role=? WHERE company_id=? AND user_id=?",
+                             (membership["role"], ctx.company, ctx.user_ids["creator"]))
+
         first = prepare(ctx.creator, "0123456789abc")
         next_claim = prepare(second_session, "123456789abcd")
         assert bridge("reply-authorize", {**first, "address": "buyer@other.example"}).status_code == 409

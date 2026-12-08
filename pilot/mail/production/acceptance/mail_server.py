@@ -1,14 +1,18 @@
 """Closed synthetic IMAPS/SMTPS fixture. Only the two generated mailboxes can receive mail."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import imaplib
 import json
+import re
 import signal
 import ssl
 import subprocess
 import threading
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 
 from aiosmtpd.controller import Controller
@@ -39,6 +43,18 @@ class Submission:
         return "250 Recipient accepted"
 
     async def handle_DATA(self, server, session, envelope):
+        # The recovery test disconnects Roundcube from the synthetic CRM authority after permit issuance.
+        headers = BytesParser(policy=policy.default).parsebytes(envelope.original_content, headersonly=True)
+        recovery = re.fullmatch(r"Re: Запрос запчастей (recover-[0-9a-f-]{36})", str(headers.get("Subject")))
+        if recovery:
+            marker = Path("/tmp") / recovery[1]
+            marker.with_suffix(".ready").touch()
+            for _ in range(80):
+                if marker.with_suffix(".release").exists():
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                return "451 Synthetic acceptance barrier timed out"
         for recipient in set(envelope.rcpt_tos):
             with imaplib.IMAP4_SSL("localhost", 993, ssl_context=ssl.create_default_context(cafile=str(ROOT / "ca.pem")),
                                   timeout=5) as imap:

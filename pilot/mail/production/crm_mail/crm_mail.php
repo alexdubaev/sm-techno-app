@@ -1,9 +1,12 @@
 <?php
 
+require_once __DIR__ . '/receipt_spool.php';
+
 class crm_mail extends rcube_plugin
 {
     private const MAIL_PATH = '/webmail/';
     private const GATEWAY = 'http://mail-authority:8011/_internal/mail/';
+    private const RECEIPT_DB = '/var/roundcube/db/crm_mail_receipts.db';
     private const WORKBOOK_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     private const ORIGINAL_UNAVAILABLE = 'Исходное письмо перемещено, удалено или изменилось. Ответ с КП недоступен.';
     private const REPLY_ACCESS_CHANGED = 'Доступ к исходному ящику или сессии CRM изменился. Откройте ответ заново из заявки.';
@@ -271,15 +274,32 @@ class crm_mail extends rcube_plugin
     public function confirm_reply_delivery(array $args): array
     {
         if ($this->receipt && $this->receipt['outbound_id'] === ($args['headers']['Message-ID'] ?? null)) {
-            $result = $this->bridge('reply-delivered', $this->receipt);
-            if (empty($result['acknowledged'])) {
-                // Retry only the idempotent CRM receipt. SMTP has already accepted the message.
-                $result = $this->bridge('reply-delivered', $this->receipt);
+            $spool = null;
+            $stored = null;
+            try {
+                $spool = $this->receipt_spool();
+                // Only message_sent can enqueue: Roundcube has already received SMTP acceptance.
+                $stored = $spool->remember($this->receipt, time());
+            } catch (Throwable) {
+                rcube::write_log('errors', 'CRM reply receipt could not be stored.');
             }
-            if (!empty($result['acknowledged'])) {
+            $acknowledged = $this->deliver_receipt($this->receipt) || $this->deliver_receipt($this->receipt);
+            if ($acknowledged) {
+                if ($stored) {
+                    try {
+                        $spool->complete($stored);
+                    } catch (Throwable) {
+                        // Deletion can be retried after an idempotent acknowledgement.
+                        rcube::write_log('errors', 'CRM reply receipt could not be removed.');
+                    }
+                }
                 $this->app->output->command('plugin.crm-mail-reply-recorded', []);
             } else {
-                $_SESSION['crm_mail_delivery_receipt'] = $this->receipt;
+                if ($stored) {
+                    $_SESSION['crm_mail_waiting_receipt_id'] = $stored;
+                } else {
+                    $_SESSION['crm_mail_delivery_receipt'] = $this->receipt;
+                }
                 $this->app->output->command('plugin.crm-mail-reply-receipt-pending', []);
             }
             unset($_SESSION['crm_mail_replies'][$this->composeId]);
@@ -325,11 +345,47 @@ JS, 'head_top');
         return $args;
     }
 
+    private function receipt_spool(): crm_mail_receipt_spool
+    {
+        return new crm_mail_receipt_spool(self::RECEIPT_DB, $this->app->config->get('des_key'));
+    }
+
+    private function deliver_receipt(array $receipt): bool
+    {
+        return !empty($this->bridge('reply-delivered', $receipt)['acknowledged']);
+    }
+
+    private function replay_receipt(): bool
+    {
+        if (!is_file(self::RECEIPT_DB)) {
+            return false;
+        }
+        try {
+            $spool = $this->receipt_spool();
+            $entry = $spool->claim(time());
+            if (!$entry || !$this->deliver_receipt($entry['receipt'])) {
+                return false;
+            }
+            $spool->complete($entry['id']);
+            if (($_SESSION['crm_mail_waiting_receipt_id'] ?? null) === $entry['id']) {
+                unset($_SESSION['crm_mail_waiting_receipt_id']);
+                return true;
+            }
+        } catch (Throwable) {
+            rcube::write_log('errors', 'CRM reply receipt could not be replayed.');
+        }
+        return false;
+    }
+
     public function heartbeat(): never
     {
         $receipt = $_SESSION['crm_mail_delivery_receipt'] ?? null;
-        if ($receipt && !empty($this->bridge('reply-delivered', $receipt)['acknowledged'])) {
+        $recorded = $this->replay_receipt();
+        if ($receipt && $this->deliver_receipt($receipt)) {
             unset($_SESSION['crm_mail_delivery_receipt']);
+            $recorded = true;
+        }
+        if ($recorded) {
             header('X-CRM-Mail-Reply-Recorded: 1');
         }
         http_response_code(204);

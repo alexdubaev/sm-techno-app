@@ -208,7 +208,7 @@ def prepare_compose(context, scope, account):
             "data": base64.b64encode(content).decode("ascii")}
 
 
-def authorize_delivery(context, scope, account, lease_hash, claim):
+def validate_delivery(context, scope, claim):
     filename, content = _workbook(context, scope.offer_id)
     if (claim.compose_id != scope.compose_id or claim.address != scope.source.address
             or claim.original_id != scope.source.message_id or claim.references != scope.source.references
@@ -216,19 +216,21 @@ def authorize_delivery(context, scope, account, lease_hash, claim):
             or hashlib.sha256(content).hexdigest() != claim.sha256 or claim.sha256 != scope.sha256
             or not valid_message_id(claim.outbound_id) or claim.outbound_id == scope.source.message_id):
         raise HTTPException(409, INVALID_COMPOSE)
+
+
+def authorize_delivery_in_tx(conn, context, scope, account, lease_hash, outbound_id):
     permit = secrets.token_urlsafe(32)
     board = RequestBoard(context)
-    with board.db.transaction(immediate=True) as conn:
-        _recheck(conn, context, scope, account)
-        row = conn.execute(
-            """INSERT INTO incoming_mail_reply_deliveries
-               (lease_hash,permit_hash,request_id,offer_id,actor_id,actor_name,recipient,outbound_message_id,authorized_at)
-               VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING lease_hash""",
-            (lease_hash, _digest(permit), scope.request_id, scope.offer_id, board.actor_id,
-             board.actor_name, scope.source.address, claim.outbound_id, utc_now()),
-        ).fetchone()
-        if not row:
-            raise HTTPException(409, DUPLICATE_SEND)
+    _recheck(conn, context, scope, account)
+    row = conn.execute(
+        """INSERT INTO incoming_mail_reply_deliveries
+           (lease_hash,permit_hash,request_id,offer_id,actor_id,actor_name,recipient,outbound_message_id,authorized_at)
+           VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING lease_hash""",
+        (lease_hash, _digest(permit), scope.request_id, scope.offer_id, board.actor_id,
+         board.actor_name, scope.source.address, outbound_id, utc_now()),
+    ).fetchone()
+    if not row:
+        raise HTTPException(409, DUPLICATE_SEND)
     return permit
 
 

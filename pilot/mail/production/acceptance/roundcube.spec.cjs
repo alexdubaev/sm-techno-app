@@ -166,7 +166,7 @@ function mailFixture(action, token, ...params) {
 }
 
 test('CRM offer replies in the original thread and records only confirmed SMTP delivery', async ({page, request}) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
   const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
   const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));
   const admin = { ...await login(request, adminName, adminPass), 'X-Company-Id': legacyCompany };
@@ -197,13 +197,15 @@ test('CRM offer replies in the original thread and records only confirmed SMTP d
   });
   const supplier = { ...await login(request, supplierName, supplierPassword), 'X-Company-Id': legacyCompany };
   const {account} = await sendApi('get', '/api/mail/account', {headers: manager});
-  await sendApi('put', path + `/admin/users/${managerId}/settings?targetCompanyId=${legacyCompany}`, {
-    headers: admin, data: {enabled: true, mailboxIds: [account.id]},
-  });
+  const settings = path + `/admin/users/${managerId}/settings?targetCompanyId=${legacyCompany}`;
+  // A rebuilt synthetic IMAP container can have a new UIDVALIDITY while CRM keeps its volume.
+  await sendApi('put', settings, {headers: admin, data: {enabled: false, mailboxIds: []}});
+  await sendApi('put', settings, {headers: admin, data: {enabled: true, mailboxIds: [account.id]}});
+
   const {client} = await sendApi('post', '/api/crm/clients', {
     headers: manager, data: {documentName: 'Synthetic Quote Client ' + randomUUID()},
   });
-  const cases = ['sent', 'refused', 'revoked', 'missing'].map(label => ({
+  const cases = ['sent', 'refused', 'revoked', 'missing', 'recover'].map(label => ({
     label, token: `${label}-${randomUUID()}`, replyAddress: label === 'refused' ? 'unavailable@fixture.test' : customer,
   }));
   for (const {token, replyAddress} of cases) mailFixture('seed', token, replyAddress);
@@ -240,6 +242,7 @@ test('CRM offer replies in the original thread and records only confirmed SMTP d
 
     if (label === 'missing') mailFixture('delete', token);
     if (label === 'revoked') await page.setViewportSize({width: 390, height: 844});
+    if (label === 'recover') await page.setViewportSize({width: 1440, height: 980});
     await page.goto(crm + `/requests?request=${requestId}&companyId=${legacyCompany}`);
     const panel = page.getByRole('region', {name: 'КП заявки'});
     await panel.getByRole('button', {name: 'Ответить клиенту с КП'}).click();
@@ -266,7 +269,43 @@ test('CRM offer replies in the original thread and records only confirmed SMTP d
         sendResponse = page.waitForResponse(response => new URL(response.url()).origin === mail
           && response.request().method() === 'POST');
       }
-      await frame.locator('#layout-content .send:visible').first().click();
+      const sendButton = frame.locator('#layout-content .send:visible').first();
+      if (label === 'recover') {
+        const webmail = 'crm-mail-release-synthetic-roundcube-1';
+        const privateNetwork = 'crm-mail-release-synthetic_mail_bridge';
+        const sending = sendButton.click();
+        try {
+          await expect.poll(() => mailFixture('receipt-ready', token).trim(), {
+            timeout: 3500, intervals: [100],
+          }).toBe('1');
+          execFileSync('docker', ['network', 'disconnect', privateNetwork, webmail]);
+          try {
+            mailFixture('receipt-release', token);
+            await sending;
+            await expect(modal.getByRole('alert')).toContainText('Почтовый сервер принял письмо');
+            expect((await currentOffers()).offers[0].sent_at).toBeNull();
+            await page.goto('about:blank');
+          } finally {
+            execFileSync('docker', ['network', 'connect', privateNetwork, webmail]);
+          }
+        } finally {
+          await sending;
+        }
+
+        expect((await currentOffers()).offers[0].sent_at).toBeNull();
+        execFileSync('docker', ['restart', webmail]);
+        await expect.poll(async () => (await request.get(mail + '/webmail/static.php/plugins/crm_mail/bridge.js')).status())
+          .toBe(200);
+        const replacement = await page.context().browser().newPage();
+        try {
+          await open(replacement, request, manager);
+          await expect.poll(async () => (await requestEvents()).length, {timeout: 30_000}).toBe(1);
+        } finally {
+          await replacement.close();
+        }
+      } else {
+        await sendButton.click();
+      }
       if (sendResponse) expect((await sendResponse).status()).toBe(403);
       if (label === 'refused') {
         await expect(frame.getByText('Почтовый сервер отклонил письмо.', {exact: false})).toBeVisible();
@@ -276,8 +315,8 @@ test('CRM offer replies in the original thread and records only confirmed SMTP d
     }
 
     const readDelivery = () => JSON.parse(mailFixture('proof', token));
-    if (label === 'sent') {
-      await expect(panel.getByText('КП отправлено клиенту.', {exact: true})).toBeVisible();
+    if (label === 'sent' || label === 'recover') {
+      if (label === 'sent') await expect(panel.getByText('КП отправлено клиенту.', {exact: true})).toBeVisible();
       const quoteFile = await request.get(api + `/api/commercial-offers/${offer.id}/download/output`, {headers: manager});
       expect(quoteFile.status()).toBe(200);
       const digest = require('node:crypto').createHash('sha256').update(await quoteFile.body()).digest('hex');

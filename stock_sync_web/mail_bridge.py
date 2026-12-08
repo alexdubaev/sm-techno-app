@@ -9,7 +9,7 @@ import re
 import secrets
 import socket
 import threading
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from time import monotonic
 from urllib.parse import urlsplit
@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyAccessDenied
 from stock_sync_web.incoming_mail_reply import (
-    ReplyScope, acknowledge_delivery, authorize_delivery, prepare_compose, prepare_launch, reject_delivery,
+    ReplyScope, acknowledge_delivery, authorize_delivery_in_tx, prepare_compose, prepare_launch, reject_delivery,
+    validate_delivery,
 )
 from stock_sync_web.mail_accounts import account_password, get_owned_account
 
@@ -169,10 +170,18 @@ class MailBridge:
             key, grant, context, account = self.checked_reply(payload.lease)
             if not grant.reply.compose_id:
                 raise denied()
-            permit = authorize_delivery(context, grant.reply, account, key, payload)
-            with self.lock:
-                if self.leases.get(key) != grant:
-                    raise denied()
+            validate_delivery(context, grant.reply, payload)
+            # Take database locks in platform-to-tenant order. The lease guard survives the
+            # commit so a concurrent revoke either prevents the insert or follows issuance.
+            with ExitStack() as lease_guard:
+                with self.reply_issuance_transaction(grant, context) as (platform, conn, current_context):
+                    lease_guard.enter_context(self.lock)
+                    if self.leases.get(key) != grant or grant.expiry <= monotonic():
+                        raise denied()
+                    self.require_live_session(platform, grant)
+                    permit = authorize_delivery_in_tx(
+                        conn, current_context, grant.reply, account, key, payload.outbound_id,
+                    )
             return {"company": grant.company, "permit": permit}
 
         @private.post("/reply-delivered")
@@ -227,18 +236,40 @@ class MailBridge:
         context = self.live_context(grant)
         return key, grant, context, self.live_account(grant, context)
 
+    @staticmethod
+    def require_live_session(conn, grant):
+        now = utc_now()
+        live = conn.execute(
+            """SELECT 1 FROM app_sessions JOIN users ON users.id=app_sessions.user_id
+               WHERE token_hash=? AND user_id=? AND users.is_active=1
+               AND expires_at>? AND absolute_expires_at>?""",
+            (grant.session_hash, grant.owner, now, now),
+        ).fetchone()
+        if not live:
+            raise denied()
+
+    @contextmanager
+    def reply_issuance_transaction(self, grant, context):
+        registry = self.service().company_registry
+        tenant = context.service.db
+        with registry.db.transaction(immediate=True) as platform:
+            actor = registry._account(platform, grant.owner)
+            role = registry._role(platform, grant.company, actor) if actor else None
+            if role not in ACCESS_ROLES or not registry._company(platform, grant.company):
+                raise denied()
+            current = replace(context, actor={**actor, "role": registry._scoped_role(role), "is_active": True})
+            if tenant.db_path == registry.db.db_path:
+                yield platform, platform, current
+            else:
+                with tenant.transaction(immediate=True) as conn:
+                    yield platform, conn, current
+
     def live_context(self, grant):
         if not grant or grant.expiry <= monotonic():
             raise denied()
         service = self.service()
-        now = utc_now()
         with service.db.transaction() as conn:
-            live = conn.execute("""SELECT 1 FROM app_sessions JOIN users ON users.id=app_sessions.user_id
-                                   WHERE token_hash=? AND user_id=? AND users.is_active=1
-                                   AND expires_at>? AND absolute_expires_at>?""",
-                                (grant.session_hash, grant.owner, now, now)).fetchone()
-        if not live:
-            raise denied()
+            self.require_live_session(conn, grant)
         try:
             context = service.company_registry.resolve({"id": grant.owner}, grant.company)
         except CompanyAccessDenied:
