@@ -5,7 +5,6 @@ import { Table } from "@/components/ui/table";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
 import { ClientRequestsPanel } from "@/components/crm/client-requests-panel";
-import { ActionQueuePanel } from "@/components/crm/action-queue/action-queue-panel";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type SetStateAction, type SubmitEvent } from "react";
 
@@ -37,7 +36,7 @@ import { CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type CrmAll
 import { CrmClientPhoneActions } from "@/components/crm/crm-client-phone-actions";
 import { ClientSourceNotes } from "@/components/crm/crm-client-source-notes";
 import { getCrmClientEmail, getCrmClientPhones } from "@/components/crm/crm-client-phones";
-import { withCompanyContext, withCompanyNavigation } from "@/lib/company-context";
+import { withCompanyContext } from "@/lib/company-context";
 import { ClientDocumentsPanel } from "@/components/crm/client-documents-panel";
 import { ClientSalesPanel } from "@/components/crm/client-sales-panel";
 import { ClientDealsPanel } from "@/components/crm/client-deals-panel";
@@ -152,9 +151,7 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
   const {user,isAdmin,isObserver,company,companyId}=useAuth();
   const router=useRouter();
   const isMobile=useIsMobile();
-  const returnHref = isMobile
-    ? withCompanyContext("/crm?view=clients", companyId)
-    : withCompanyNavigation("/crm", companyId ?? undefined);
+  const returnHref = withCompanyContext("/crm?view=clients", companyId);
   const [resolved,setResolved]=useState<{client:CrmWorkspaceClient | null} | null>(null);
   useEffect(() => {
     let active=true;
@@ -171,7 +168,7 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
 }
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
-  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, company, companyId } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, company } = useAuth();
   const isMobile = useIsMobile();
   const canViewAllocation = usesAllocation && canViewAdminData;
   const isAllocationAdmin = usesAllocation && isAdmin;
@@ -183,6 +180,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const canEditWorkspace = !isObserver && ownerId === user.id;
   const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
   const [tabs, setTabs] = useState<CrmTab[]>(() => initialWorkspaceCache?.tabs ?? []);
+  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
   const [activeTab, setActiveTab] = useState<ActiveTab>("primary");
   const [primaryArchiveMode, setPrimaryArchiveMode] = useState<PrimaryArchiveMode>("active");
   const [primaryArchive, setPrimaryArchive] = useState<CrmPrimaryArchiveResponse | null>(null);
@@ -765,7 +763,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
   const moveClient = async (client: CrmWorkspaceClient, targetTabId: number) => {
     if (!canEditWorkspace) return;
-    const target = tabs.find((tab) => tab.id === targetTabId);
+    const target = displayTabs.find((tab) => tab.id === targetTabId);
     if (!target) return;
     const requestOwnerId = ownerId;
     const requestTab = activeTab;
@@ -1036,7 +1034,6 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const isPrimaryArchiveView = canViewAdminData && activeTab === "primary" && primaryArchiveMode === "archive";
   const primaryActiveCount = primaryArchive?.activeCount ?? clients.length;
   const primaryArchivedCount = primaryArchive?.archivedCount ?? 0;
-  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
   const isAllocationPrimary = canViewAllocation && activeTab === "primary";
   const shownClients = isAllocationPrimary ? visibleClients.slice(0, primaryPageSize) : visibleClients;
   const showMore = isAllocationPrimary && visibleClients.length > primaryPageSize ? () => setPrimaryPageSize((size) => size + 50) : undefined;
@@ -1152,7 +1149,6 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
         />
       </div>
       <div className="hidden md:block">
-      {!isMobile && companyId ? <div className="mb-4"><ActionQueuePanel companyId={companyId} /></div> : null}
       <header className="app-surface flex flex-col justify-between gap-4 rounded-[22px] border border-[var(--border-color)] bg-white/90 px-4 py-4 shadow-[0_12px_30px_rgba(7,22,46,0.05)] sm:px-5 lg:flex-row lg:items-center">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-secondary)]">Рабочее пространство</p>

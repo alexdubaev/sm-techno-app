@@ -1,14 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { countActionQueue } from '@/components/offers/offer-status';
 import { requestsApi } from '@/components/requests/request-api';
 import { isAccessLoss } from '@/components/requests/use-request-data';
 import { supplyRequest, type SupplyCard } from '@/components/supply/supply-api';
-import { ApiRequestError, fetchActionQueue } from '@/lib/api';
+import { ApiRequestError } from '@/lib/api';
 import type { CompanyRole } from '@/lib/company-context';
 
-type CountKey = 'requests' | 'supply' | 'actions';
+type CountKey = 'requests' | 'supply';
 type SectionCounts = Partial<Record<CountKey, number>>;
 type Snapshot = { scope: string; counts: SectionCounts };
 type PersonalRequest = { answer_unread?: boolean };
@@ -45,7 +44,7 @@ export function useCrmSectionCounts(
     async function refresh() {
       if (active || document.visibilityState === 'hidden') return;
       active = true;
-      const updates = [read('actions', async () => countActionQueue((await fetchActionQueue(company, {}, signal)).counts))];
+      const updates: Promise<void>[] = [];
       if (canReadOwnRequests) updates.push(read('requests', async () => {
         const { requests } = await requestsApi<{ requests: PersonalRequest[] }>('?mine=1', 'GET', undefined, signal, company);
         return requests.filter(request => request.answer_unread === true).length;

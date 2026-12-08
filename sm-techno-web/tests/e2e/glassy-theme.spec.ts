@@ -23,6 +23,8 @@ test('appearance switches immediately and is restored on a direct load', async (
   await page.getByLabel('Логин').fill('admin');
   await page.getByLabel('Пароль').fill('admin-e2e-password');
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/dashboard$/);
   const theme = page.locator('html');
   await expect(theme).toHaveAttribute('data-ui-theme', 'glassy');

@@ -33,10 +33,11 @@ function dueView(item: ActionItem): DueView {
 }
 
 /** Карточка очереди: что делать, по какой записи, кто отвечает и к какому сроку, плюс одно основное действие. */
-export function ActionCard({ item, companyId, onDone }: {
+export function ActionCard({ item, companyId, onDone, compact: compactCard = false }: {
   item: ActionItem;
   companyId: string;
   onDone: () => void;
+  compact?: boolean;
 }) {
   const { company, user, isObserver } = useAuth();
   const [sheet, setSheet] = useState<SheetName | null>(null);
@@ -91,7 +92,7 @@ export function ActionCard({ item, companyId, onDone }: {
   // Закрыть можно черновик, отправленное и согласованное КП (причина потери записывается при закрытии).
   const canClose = item.can_write && offer && item.bucket !== 'answer_no_offer';
 
-  return <article className="crm-panel crm-card grid min-w-0 gap-2 p-3" aria-label={`${BUCKET_LABELS[item.bucket]}: ${numbers}`}
+  return <article className={`crm-panel crm-card grid min-w-0 gap-2 ${compactCard ? 'p-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center' : 'p-3'}`} aria-label={`${BUCKET_LABELS[item.bucket]}: ${numbers}`}
     data-bucket={item.bucket} data-overdue={item.overdue || undefined}>
     <Link href={recordHref(item, companyId)} className="grid min-w-0 gap-1">
       <span className="flex flex-wrap items-center gap-1.5">
@@ -102,12 +103,12 @@ export function ActionCard({ item, companyId, onDone }: {
       </span>
       <strong className="min-w-0 break-words text-sm">{numbers}</strong>
       <span className="min-w-0 break-words text-sm">{item.client.name || 'Клиент не указан'}</span>
-      <span className="min-w-0 break-words text-xs text-[var(--text-secondary)]">
+      <span className={`min-w-0 break-words text-xs text-[var(--text-secondary)] ${compactCard ? 'max-sm:hidden' : ''}`}>
         Отвечает: {item.responsible.name || 'не назначен'}{since ? ` · ${since}` : ''}
       </span>
     </Link>
     {error && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text)]">{error}</p>}
-    {canAct && <div data-action-row className="flex flex-wrap items-stretch gap-2">
+    {canAct && <div data-action-row className={`flex flex-wrap items-stretch gap-2 ${compactCard ? 'sm:justify-end' : ''}`}>
       {action()}
       {canClose && <button type="button" className={compact} onClick={() => setSheet('close')}>
         <CircleX className="size-4 shrink-0" aria-hidden="true" /><span className="max-sm:sr-only">Закрыть КП</span>

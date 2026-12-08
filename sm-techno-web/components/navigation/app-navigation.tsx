@@ -86,7 +86,7 @@ export const navigationGroups: AppNavGroup[] = [
   {
     label: 'CRM',
     items: [{
-      href: '/crm?view=clients',
+      href: '/crm',
       label: 'CRM',
       mobileIcon: '/mobile-icons/crm.webp',
       Icon: UsersIcon,

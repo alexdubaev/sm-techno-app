@@ -83,6 +83,8 @@ test('full ledger cycle preserves closed snapshots, avatar and employee privacy'
     admin,
   );
   await page.goto('/');
+  await expect(page).toHaveURL(/\/crm(?:\?|$)/);
+  await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole('link', { name: 'Мои продажи →' }).click();
   await expect(page).toHaveURL(/\/manager$/);
@@ -230,6 +232,8 @@ test('full ledger cycle preserves closed snapshots, avatar and employee privacy'
   );
   const employeePage = await employeeContext.newPage();
   await employeePage.goto('/');
+  await expect(employeePage).toHaveURL(/\/crm(?:\?|$)/);
+  await employeePage.goto('/manager');
   await expect(employeePage).toHaveURL(/\/manager$/);
   await employeePage.getByLabel('Месяц', { exact: true }).fill('2026-10');
   await expect(

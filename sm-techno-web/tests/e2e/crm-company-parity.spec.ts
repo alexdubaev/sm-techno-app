@@ -93,6 +93,12 @@ async function installCrmFixture(page: Page, user: { id: number }) {
       case `/api/crm/clients/${local.id}`:
         expect(isSirnice).toBe(true);
         return respond({ client: local });
+      case `/api/crm/clients/${local.id}/move`:
+        expect(isSirnice).toBe(true);
+        expect(request.method()).toBe('POST');
+        expect(request.postDataJSON()).toEqual({ tabId: workTabId });
+        local.assignment = { id: 38, tabId: workTabId, tabName: workTab.name, archivedAt: null };
+        return respond({ assignment: local.assignment });
       case `/api/crm/clients/${local.id}/primary-archive`:
         expect(isSirnice).toBe(true);
         expect(request.method()).toBe('POST');
@@ -203,7 +209,8 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   }));
   for (const value of overflow) expect(value).toBeLessThanOrEqual(0);
   const sections = page.getByRole('navigation', { name: 'Разделы CRM' });
-  await expect(sections.locator('[aria-current="page"]')).toHaveCount(0);
+  await expect(sections.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(sections.getByRole('link', { name: 'Главная', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(sections.getByRole('link', { name: 'Заявки', exact: true }))
     .toHaveAttribute('href', `/requests?companyId=${legacyId}`);
   await expect(sections.getByRole('link', { name: 'Снабжение', exact: true }))
@@ -268,6 +275,20 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
 
   await workspace.getByRole('button', { name: new RegExp(`^${localClient}`) }).click();
   const details = page.getByRole('dialog', { name: localClient });
+  await details.getByRole('button', { name: 'Ещё действия с клиентом' }).click();
+  const [moved] = await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/crm/clients/1501/move' && response.request().method() === 'POST'),
+    details.getByRole('button', { name: 'Добавить во вкладку «В работе»', exact: true }).click(),
+  ]);
+  expect(moved.ok()).toBe(true);
+  await details.getByRole('button', { name: 'Назад к списку клиентов' }).click();
+  await expect(workspace.getByText('Клиент добавлен во вкладку «В работе».', { exact: true })).toBeVisible();
+  await selectList(workspace, page, 'В работе');
+  await expect(workspace.getByRole('heading', { name: localClient, exact: true })).toBeVisible();
+  await selectList(workspace, page, 'Общая база');
+
+  await workspace.getByRole('button', { name: new RegExp(`^${localClient}`) }).click();
   await details.getByRole('button', { name: 'Ещё действия с клиентом' }).click();
   await details.getByRole('button', { name: 'Архивировать', exact: true }).click();
   await page.getByRole('alertdialog', { name: 'Подтверждение архивации клиента', exact: true })

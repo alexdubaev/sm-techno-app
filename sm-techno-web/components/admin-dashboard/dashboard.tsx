@@ -89,6 +89,7 @@ export function Dashboard() {
   const currentSalesValue = sales.key === salesKey && sales.savedAt !== null ? sales.data : cachedSales ?? null;
   const currentUsageValue = usage.key === usageKey && usage.savedAt !== null ? usage.data : cachedUsage ?? null;
   const currentSales = currentSalesValue?.period.kind === period && currentSalesValue.period.anchorDate === date ? currentSalesValue : null;
+  const salesFailed = sales.key === salesKey && sales.error;
   const currentUsage = currentUsageValue?.period.kind === period && currentUsageValue.period.anchorDate === date ? currentUsageValue : null;
   const currentBalance = balance.key === balanceKey && balance.savedAt !== null ? balance.data : cachedBalance ?? null;
   const salesChartTitle = glassy && period === 'year' ? 'Продажи по месяцам' : 'Продажи по дням';
@@ -98,7 +99,6 @@ export function Dashboard() {
       <h1>Обзор</h1>
       <p>Ключевые показатели продаж и выполнение планов</p>
     </header>
-    {companyId && company && !company.capabilities.onec && <ManagerActivityPanel key={scope} companyId={companyId} />}
     <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}><div className={styles.toolbar}>
       <div className={styles.bankActions} aria-label="Действия"><div className={styles.dates}><button data-app-action="secondary" aria-label="Предыдущий период" onClick={() => selectDateAndPeriod(period,shift(date,period,-1))}>←</button><strong title={currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}><span className={styles.desktopOnly}>{currentSales ? formatPeriod(currentSales.period.start, period) : formatDate(date)}</span><span className={styles.mobileOnly}>{currentSales ? formatPeriod(currentSales.period.start, period, true) : formatDate(date)}</span></strong><button data-app-action="secondary" aria-label="Следующий период" onClick={() => selectDateAndPeriod(period,shift(date,period,1))}>→</button></div><button data-app-action="primary" className={styles.uploadButton} onClick={() => setBankImportOpen(true)} aria-label={bankButtonLabel}>{isObserver ? <Banknote size={18}/> : <Upload size={18}/>}<span className={styles.uploadLabel}>{bankButtonLabel}</span></button><Link data-app-action="secondary" className={styles.link} href={withCompanyContext("/manager", managerLinkCompanyId)} aria-label={`${managerLinkLabel} →`}><BarChart3 size={18}/><span className={styles.desktopOnly}>{managerLinkLabel}</span></Link></div>
       <section className={styles.controls} aria-label="Период"><div className={styles.tabs}>{periods.map(([key,label]) => <button key={key} aria-pressed={period===key} onClick={() => selectDateAndPeriod(key,date)}>{label}</button>)}</div><div className={styles.dates}><DialogTrigger data-app-action="secondary" aria-label="Выбрать дату"><CalendarDays size={18}/></DialogTrigger><button data-app-action="secondary" className={styles.todayButton} onClick={() => selectDateAndPeriod(period,today())}>Сегодня</button></div><p className={styles.periodInfo}>{currentSales ? `${formatDate(currentSales.period.start)} — ${formatDate(currentSales.period.end)}` : formatDate(date)} · Сегодня: {formatDate(today())}</p></section>
@@ -108,7 +108,7 @@ export function Dashboard() {
     <Dialog>
       <section className={`${styles.panel} app-surface`}>
         <h2>Продажи компании</h2>
-        {sales.key === salesKey && sales.error ? <ErrorState retry={() => retrySales(value => value + 1)} /> : !currentSales ? <p>Загрузка…</p> : (
+        {salesFailed ? <ErrorState retry={() => retrySales(value => value + 1)} /> : !currentSales ? <p>Загрузка…</p> : (
           <>
             <div className={styles.summary}>
               <strong>{money(currentSales.totals.salesTotal)}</strong>
@@ -159,6 +159,7 @@ export function Dashboard() {
         </DialogPopup>
       </DialogPortal>
     </Dialog>
+    {companyId && company && <ManagerActivityPanel key={scope} companyId={companyId} sales={currentSales ?? undefined} salesFailed={salesFailed} />}
     <CompanySales period={period} date={date}/>
     <section className={`${styles.panel} app-surface`}><h2>DeepSeek</h2><p className={styles.muted}>Измеренные запросы этого приложения, не вся история аккаунта.</p>{usage.key === usageKey && usage.error ? <ErrorState retry={() => retryUsage(x=>x+1)} /> : !currentUsage ? <p>Загрузка…</p> : <><p>Учёт ведётся с {currentUsage.trackingStartedAt ? new Date(currentUsage.trackingStartedAt).toLocaleString('ru-RU') : 'неизвестной даты'}. Предыдущая история недоступна.</p>{currentUsage.recordingDegraded && <p role="alert">Часть записей могла не сохраниться.</p>}<div className={styles.metrics}><span>Запросы <strong>{number(currentUsage.totals.requests)}</strong></span><span>Ошибки <strong>{number(currentUsage.totals.failedRequests)}</strong></span><span>Вход <strong>{number(currentUsage.totals.promptTokens)}</strong></span><span>Выход <strong>{number(currentUsage.totals.completionTokens)}</strong></span><span>Всего токенов <strong>{number(currentUsage.totals.totalTokens)}</strong></span><span>Неизвестный расход <strong>{number(currentUsage.totals.unknownUsageRequests)}</strong></span></div>{currentUsage.totals.requests ? <><h3>Запросы</h3><Chart data={currentUsage.series} field="requests" label="Запросы DeepSeek" /><h3>Токены</h3><Chart data={currentUsage.series} field="totalTokens" label="Токены DeepSeek" /><details><summary>Данные графика запросов и токенов</summary>{currentUsage.series.map(row=><div key={row.date}>{row.date}: {row.requests} запросов, {number(row.totalTokens)} токенов; неизвестно: {row.unknownUsageRequests}</div>)}</details></> : <p>За этот период нет наблюдений.</p>}</>}
       {canViewBalance && <div className={styles.balance}><h3>Баланс аккаунта</h3>{balance.key === balanceKey && balance.error ? <ErrorState retry={retryBalanceNow} /> : !currentBalance ? <p>Загрузка…</p> : currentBalance.status !== 'available' ? <><p>{currentBalance.status === 'unconfigured' ? 'Ключ не настроен' : 'Баланс временно недоступен'}</p><button onClick={retryBalanceNow}>Повторить</button></> : <><p>{currentBalance.isAvailable ? 'Доступен' : 'Недоступен для запросов'} · обновлён {new Date(currentBalance.checkedAt).toLocaleString('ru-RU')}</p>{currentBalance.balances.map(b=><p key={b.currency}><strong>{b.totalBalance} {b.currency}</strong> (бонусный {b.grantedBalance}, пополненный {b.toppedUpBalance})</p>)}</>}</div>}

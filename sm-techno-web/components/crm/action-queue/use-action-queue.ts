@@ -12,12 +12,10 @@ export type ActionQueueOptions = {
   bucket?: ActionBucket | null;
   responsibleId?: number | null;
   onlyStuck?: boolean;
-  /** Сколько карточек отдать. Счётчики всегда полные. */
-  limit?: number;
 };
 
 /** Очередь «Требует действия»: опрос раз в 30 с и ручной reload после каждого действия. */
-export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck, limit }: ActionQueueOptions) {
+export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: ActionQueueOptions) {
   const [queue, setQueue] = useState<ActionQueue | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -43,6 +41,5 @@ export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck, li
     return () => window.clearInterval(timer);
   }, [reload]);
 
-  const data = queue && limit !== undefined ? { ...queue, items: queue.items.slice(0, limit) } : queue;
-  return { data, loading, error, reload };
+  return { data: queue, loading, error, reload };
 }
