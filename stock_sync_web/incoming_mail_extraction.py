@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from email.header import decode_header, make_header
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from io import BytesIO
+from pathlib import PurePath
 
 
 MAX_MESSAGE_BYTES = 15 * 1024 * 1024
@@ -21,6 +23,43 @@ MAX_SHEETS = 10
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 MAX_BODY_CHARS = 100_000
+_DOCUMENT_BUDGET_SECONDS = 14.0
+_CLASSIFICATION_REVIEW = "Нужно проверить, относится ли письмо к запросу на запчасти."
+_PART_NAME = (
+    r"запчаст\w*|запасн\w*\s+част\w*|подшипник\w*|фильтр\w*|рем(?:е|ё)н[ьи]\w*|прокладк\w*|"
+    r"муфт\w*|сальник\w*|шестер[её]н\w*|втулк\w*|форсунк\w*|редуктор\w*|клапан\w*|"
+    r"комплектующ\w*|детал\w*|ролик\w*|артикул\w*|каталожн\w*\s+номер\w*|"
+    r"bearing[s]?|filter[s]?|gasket[s]?|spare\s+parts?"
+)
+_PART = re.compile(rf"\b(?:{_PART_NAME})\b", re.IGNORECASE)
+_CURRENT_REQUEST = re.compile(
+    r"\b(?:просим|прошу|нужн(?:а|ы|о)|закаж(?:ите|и)|постав(?:ить|ьте)|пришл(?:ите|и)|"
+    r"оформите|предоставьте|сколько\s+стоит|поч[её]м|есть\s+ли|что\s+по\s+наличию|"
+    r"сориентируйте|интересу(?:ет|ют)|подскажите\s*,?\s*(?:цену|наличие|можете|есть)|"
+    r"можете\s+(?:подобрать|привезти|поставить|отгрузить)|уточните\s+наличие|хочу\s+купить|"
+    r"сколько\s+будет|есть\s+в\s+наличии|по\s+срокам|срок\s+поставки|можно\s+заказать)\b",
+    re.IGNORECASE,
+)
+_SUBJECT_REQUEST = re.compile(r"^(?:запрос|заказ|потребность|наличие|подбор)\b", re.IGNORECASE)
+_INVOICE = re.compile(r"^(?:(?:re|fw|fwd):\s*)?(?:сч[её]т\b|invoice\b)", re.IGNORECASE)
+_NEWSLETTER = re.compile(r"\b(?:list-unsubscribe|unsubscribe|новости компании)\b|отписаться\s+от\s+рассылки", re.IGNORECASE)
+_DOCUMENT_INTENT = re.compile(r"\b(?:во вложении|в приложении|см\.\s*вложение|прикрепляю|заявк\w*)\b", re.IGNORECASE)
+_PART_CODE = re.compile(r"(?<!\w)(?=[A-Za-z0-9/-]{4,24}\b)(?=[A-Za-z0-9/-]*[A-Za-z])(?=[A-Za-z0-9/-]*\d)[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*(?!\w)")
+_PROCUREMENT_HINT = re.compile(
+    r"\b(?:предложени\w*|достать|ищ[еу](?:м)?|хотелось\s+бы|нам\s+бы|возможно\s+ли|подойд[её]т\s+ли|"
+    r"покупк\w*|закупк\w*|прайс\w*|цен[ауеы]|в\s+наличии|по\s+наличию|покупа\w*|требу\w*|"
+    r"поставщик\w*|поставк\w*|прода[её]те|продаж\w*|quote|purchase|in\s+stock|available|looking\s+for)\b",
+    re.IGNORECASE,
+)
+_ACKNOWLEDGEMENT = re.compile(
+    r"(?:(?:добрый день|здравствуйте|спасибо|благодарю|принято|(?:вс[её]\s+)?получили|"
+    r"подтверждаю предыдущий запрос)[.!?,\s]*)+", re.IGNORECASE,
+)
+_ROUTINE_REPLY = re.compile(
+    r"^\s*(?:(?:здравствуйте|добрый день)\s*[,!.]?\s*)?"
+    r"(?:спасибо за|благодарю за|вс[её] получили|верн[её]мся с ответом|ответим позже|thank you for)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +98,8 @@ class MailExtraction:
     requisites: MailRequisites
     attachments: tuple[MailAttachment, ...]
     checks: tuple[str, ...]
+    evidence: tuple[tuple[str, str], ...] = ()
+    model_eligible: bool = False
 
 
 class IncomingMailLimitError(ValueError):
@@ -78,6 +119,8 @@ class _VisibleText(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag.casefold() in {"script", "style", "head", "title", "noscript", "svg", "iframe", "object"}:
             self.hidden_depth += 1
+        elif tag.casefold() == "blockquote" and not self.hidden_depth:
+            self.parts.append("\n> ")
         elif tag.casefold() in {"br", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3"} and not self.hidden_depth:
             self.parts.append("\n")
 
@@ -123,20 +166,26 @@ def _decode_part(part) -> str:
         return payload.decode("utf-8", "replace")
 
 
-def _strip_quoted_history(body: str) -> str:
+def _current_text(body: str) -> tuple[str, bool]:
     kept = []
     for line in body.splitlines():
         stripped = line.lstrip()
         if stripped.startswith(">") or re.match(r"(?i)^on .{1,160} wrote:\s*$", stripped):
-            break
+            return "\n".join(kept).strip(), True
         kept.append(line)
-    return "\n".join(kept).strip()
+    return "\n".join(kept).strip(), False
 
 
 _FIELD = r"(?:article|артикул|код|номер|наименование|название|товар|деталь|позиция|количество|кол-во|кол\.|qty|quantity|инн|кпп)"
 
 
 def _requisites(text: str) -> MailRequisites:
+    paired = re.compile(r"^\s*ИНН\s*/\s*КПП\s*[:№#\-]?\s*(\d[\d \u00a0]*)\s*[/;\t]\s*(\d[\d \u00a0]*)\s*$", re.IGNORECASE)
+    text = "\n".join(
+        f"ИНН: {match.group(1).strip()}\nКПП: {match.group(2).strip()}" if (match := paired.fullmatch(line)) else line
+        for line in text.splitlines()
+    )
+
     def values(label_pattern: str, *, normalize):
         result = []
         for line in text.splitlines():
@@ -163,6 +212,10 @@ def _requisites(text: str) -> MailRequisites:
     inn = single_or_conflict(values(r"ИНН", normalize=tax_key))
     kpp = single_or_conflict(values(r"КПП", normalize=tax_key))
     names = values(r"полное\s+наименование|наименование\s+организации|организация|компания", normalize=name_key)
+    if not names:
+        names = list(dict.fromkeys(match.group(0).strip() for match in re.finditer(
+            r'(?im)^\s*(?:ООО|АО|ПАО|ЗАО|ИП)\s+(?:«[^\n»]{1,140}»|"[^\n"]{1,140}"|[^\n\t;:]{1,100})\s*$', text,
+        )))
     legal_name = names[0] if len(names) == 1 else None
     return MailRequisites(inn=inn, kpp=kpp, legal_name=legal_name)
 
@@ -197,19 +250,55 @@ def _quantity(value: str) -> str | None:
     return candidate
 
 
+def _natural_item(line: str, source: str) -> MailItem | None:
+    part = _PART.search(line)
+    amount = re.search(r"(?<![\w/.-])(\d+(?:[.,]\d+)?)\s*(?:шт(?:ук[аи]?)?|комплект(?:а|ов)?|pcs)\b", line, re.IGNORECASE)
+    if not part or not amount or amount.start() < part.end():
+        return None
+    description = line[part.start():amount.start()].strip(" ,.;:?!–—-")
+    if not description or len(description) > 160 or re.search(r"[!?;]", description):
+        return None
+    # A number on its own may be a size or a model. Only lift a clear printed code.
+    code = re.search(r"(?<![\w/-])([A-Za-z0-9][A-Za-z0-9/-]{2,62})(?:\s*[,.;:–—-])?\s*$", description)
+    article = None
+    if code and re.search(r"\d", code[1]) and re.search(r"[A-Za-z/-]", code[1]) and code.start() >= len(part[0]):
+        article = code[1]
+        description = description[:code.start()].rstrip(" ,.;:–—-")
+    return MailItem(article, description, _quantity(amount[1]), source)
+
+
+_TABLE_LABELS = (
+    re.compile(r"(?:арт\.?|артикул|код(?: товара)?|каталожный номер|article|part\s*(?:no\.?|number))", re.IGNORECASE),
+    re.compile(r"(?:наименование(?: товара| детали)?|название|товар|деталь|описание|name|description)", re.IGNORECASE),
+    re.compile(r"(?:количество(?:,\s*шт\.?)?|кол-во|кол\.|qty|quantity)", re.IGNORECASE),
+)
+
+
 def _extract_items(text: str, source: str) -> tuple[MailItem, ...]:
     items: list[MailItem] = []
     pending: dict[str, str | None] = {"article": None, "name": None, "quantity": None}
+    columns = None
 
     def flush_pending():
         if any(pending.values()):
             items.append(MailItem(pending["article"], pending["name"], pending["quantity"], source))
             pending.update(article=None, name=None, quantity=None)
 
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line for line in text.splitlines() if line.strip()]
     for line in lines:
         if "\t" in line:
             cells = [cell.strip() for cell in line.split("\t")]
+            header = tuple(next((i for i, cell in enumerate(cells) if pattern.fullmatch(cell)), None) for pattern in _TABLE_LABELS)
+            if sum(index is not None for index in header) >= 2:
+                columns = header
+                continue
+            if columns is not None:
+                article, name, qty = (cells[i] if i is not None and i < len(cells) else "" for i in columns)
+                quantity = _quantity(qty)
+                if article or name:
+                    flush_pending()
+                    items.append(MailItem(article[:64] or None, name[:160] or None, quantity, source))
+                continue
             if len(cells) >= 3 and not re.search(_FIELD, " ".join(cells), re.IGNORECASE):
                 article, name, qty = cells[:3]
                 quantity = _quantity(qty)
@@ -217,10 +306,15 @@ def _extract_items(text: str, source: str) -> tuple[MailItem, ...]:
                     flush_pending()
                     items.append(MailItem(article, name, quantity, source))
             continue
+        if line.startswith("Лист: "):
+            columns = None
 
         label_pattern = r"(артикул|article|код|наименование|название|товар|деталь|позиция|количество|кол-во|кол\.|qty|quantity)\s*[:：№#]\s*"
         matches = list(re.finditer(rf"{label_pattern}([^,;|]+?)(?=\s*(?:[,;|]\s*)?{label_pattern}|$)", line, re.IGNORECASE))
         if not matches:
+            if item := _natural_item(line, source):
+                flush_pending()
+                items.append(item)
             continue
         has_article = any(re.match(r"(?i)артикул|article|код", match.group(1)) for match in matches)
         if has_article and pending["article"]:
@@ -282,6 +376,7 @@ def _xlsx_text(content: bytes) -> tuple[str, bool]:
 
     try:
         from openpyxl import load_workbook
+        from stock_sync_web.assistant_extraction import DocumentSourceReader
 
         book = load_workbook(BytesIO(content), read_only=True, data_only=True, keep_links=False)
     except IncomingMailLimitError:
@@ -307,37 +402,48 @@ def _xlsx_text(content: bytes) -> tuple[str, bool]:
                         formulas_seen = True
                         values.append("")
                     else:
-                        values.append("" if cell.value is None else str(cell.value))
+                        values.append(DocumentSourceReader._cell_text(cell.value, cell.number_format or ""))
                 rows.append("\t".join(values))
     finally:
         book.close()
     return "\n".join(rows), formulas_seen
 
 
-def _classification(subject: str, body: str, items: tuple[MailItem, ...], checks: list[str]) -> str:
-    subject_lower = subject.casefold()
-    body_lower = body.casefold()
-    if re.search(r"(?i)unsubscribe|list-unsubscribe|рассылка|новости компании", body) or re.search(r"(?i)сч[её]т\s*(?:на\s+оплату)?|invoice", subject_lower):
-        return "ignore"
-    if not body and not items:
-        return "review"
-    action_cues = r"просим|прошу|нужн(?:а|ы|о)|закаж(?:ите|и)|постав(?:ить|ьте)|пришл(?:ите|и)|оформите|предоставьте"
-    body_request_cues = bool(re.search(rf"(?i){action_cues}", body_lower))
-    subject_request_cue = bool(re.search(r"(?i)^(?:запрос|заказ)\b", subject_lower))
-    request_cues = body_request_cues or subject_request_cue
-    parts_pattern = r"(?i)запчаст|запасн(?:ая|ые|ой|ых)\s+част|подшипник|фильтр|рем(?:е|ё)н[ьи]|прокладк|каталожн(?:ый|ого)\s+номер"
-    explicit_part_in_body = bool(re.search(parts_pattern, body_lower))
-    parts_cues = explicit_part_in_body or bool(re.search(parts_pattern + r"|артикул", subject_lower))
-    complete_item = any(sum(bool(value) for value in (item.article, item.name, item.quantity)) >= 2 for item in items)
-    if request_cues and parts_cues and (explicit_part_in_body or complete_item):
-        return "request"
-    is_reply = bool(re.search(r"(?i)^(?:re|fwd|fw|ответ|пересланное):", subject_lower))
-    if is_reply and not body_request_cues and not items:
-        return "ignore"
-    if (request_cues or items) and (parts_cues or items):
-        checks.append("Нужно проверить, относится ли письмо к запросу на запчасти.")
-        return "review"
-    return "ignore"
+def _bulk_mail(message) -> bool:
+    if message is None:
+        return False
+    return bool(
+        message.get("List-ID") or message.get("List-Unsubscribe")
+        or str(message.get("Precedence", "")).casefold() in {"bulk", "list", "junk"}
+        or str(message.get("Auto-Submitted", "")).split(";")[0].strip().casefold() not in {"", "no"}
+    )
+
+
+def _model_procurement_hint(text: str) -> bool:
+    return bool(_CURRENT_REQUEST.search(text) or _PROCUREMENT_HINT.search(text) or _PART.search(text) or _PART_CODE.search(text))
+
+
+def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, checks):
+    body_request = bool(_CURRENT_REQUEST.search(body))
+    document_request = any(_CURRENT_REQUEST.search(text) for text in document_texts)
+    fresh_request = body_request or document_request
+    # A reply that only acknowledges a quoted request does not start a new draft.
+    acknowledgement = not body or bool(_ACKNOWLEDGEMENT.fullmatch(body))
+    if is_bulk or _INVOICE.search(subject.strip()) or _NEWSLETTER.search(body):
+        return "ignore", False
+    if _ROUTINE_REPLY.search(body) and not (fresh_request or _PROCUREMENT_HINT.search(body) or items or document_texts or parse_problem):
+        return "ignore", False
+    subject_request = bool(_SUBJECT_REQUEST.search(subject.strip())) and not quoted
+    document_needs_review = parse_problem and (not body or bool(_DOCUMENT_INTENT.search(body)))
+    if acknowledgement and not fresh_request and not items and not document_needs_review and not subject_request and not document_texts:
+        return "ignore", False
+    parts = bool(_PART.search(subject) or _PART.search(body)) or any(_PART.search(text) for text in document_texts)
+    if (fresh_request or subject_request) and (parts or items):
+        return "request", True
+    if document_needs_review or items or parts or subject_request or (fresh_request and _PART_CODE.search(body)):
+        checks.append(_CLASSIFICATION_REVIEW)
+        return "review", True
+    return "ignore", _model_procurement_hint(body) or any(_model_procurement_hint(text) for text in document_texts)
 
 
 def _leaf_parts(part):
@@ -386,6 +492,28 @@ def _sender_address(message) -> str | None:
     return address
 
 
+def _read_attachment(filename, payload, media_type, deadline, checks):
+    if media_type == "message/rfc822":
+        return ()
+    if filename.casefold().endswith(".xlsx"):
+        text, formulas_seen = _xlsx_text(payload)
+        if formulas_seen:
+            checks.append("Формулы Excel не исполнялись и не использовались для разбора.")
+        return (text,) if text.strip() else ()
+    if media_type == "text/plain" and not PurePath(filename).suffix:
+        filename += ".txt"
+    from document_runtime.errors import ExtractionError
+    from stock_sync_web.incoming_mail_documents import PartialAttachmentError, read_attachment_text
+
+    try:
+        return read_attachment_text(filename, payload, deadline=deadline)
+    except PartialAttachmentError as error:
+        checks.append(f"Не удалось полностью разобрать вложение {filename}.")
+        return error.texts
+    except (ExtractionError, OSError, ValueError):
+        return ()
+
+
 def extract_incoming_mail(raw: bytes) -> MailExtraction:
     """Parse one RFC 5322 message without network, CRM access, or side effects."""
     if len(raw) > MAX_MESSAGE_BYTES:
@@ -412,7 +540,9 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
     body_parts: list[str] = []
     attachments: list[MailAttachment] = []
     items: list[MailItem] = []
-    requisite_texts: list[str] = []
+    evidence: list[tuple[str, str]] = []
+    document_size = 0
+    deadline = time.monotonic() + _DOCUMENT_BUDGET_SECONDS
     if message is not None:
         body_parts.extend(
             _html_text(_decode_part(part)) if part.get_content_type().casefold() == "text/html" else _decode_part(part)
@@ -423,6 +553,12 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
             media_type = part.get_content_type().casefold()
             is_nested_message = media_type == "message/rfc822"
             is_attachment = bool(is_nested_message or filename or part.get_content_disposition() == "attachment")
+            if not is_attachment and media_type in {"image/png", "image/jpeg", "image/webp", "image/tiff"}:
+                # Inline photos often have no filename. Leave tiny signature graphics alone.
+                content = part.get_payload(decode=True) or b""
+                if len(content) >= 3000:
+                    filename = 'image.' + media_type.partition('/')[2]
+                    is_attachment = True
             if is_attachment:
                 if is_nested_message:
                     nested = part.get_payload()
@@ -434,49 +570,41 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
                     raise IncomingMailLimitError("attachment_count_limit")
                 if len(payload) > MAX_ATTACHMENT_BYTES:
                     raise IncomingMailLimitError("attachment_size_limit")
-                status = "unsupported"
-                if filename.casefold().endswith(".xlsx") and media_type in {
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "application/octet-stream",
-                }:
-                    workbook_text, formulas_seen = _xlsx_text(payload)
-                    if workbook_text:
-                        items.extend(_extract_items(workbook_text, f"attachment:{filename}"))
-                        requisites = _requisites(workbook_text)
-                        status = "parsed"
-                    else:
-                        status = "unsupported"
-                        checks.append(f"Не удалось безопасно разобрать вложение {filename}.")
-                    if formulas_seen:
-                        checks.append("Формулы Excel не исполнялись и не использовались для разбора.")
-                elif not is_nested_message and (filename.casefold().endswith((".txt", ".csv", ".tsv")) or media_type == "text/plain"):
-                    attachment_text = _decode_part(part)[:MAX_BODY_CHARS]
-                    items.extend(_extract_items(attachment_text, f"attachment:{filename or 'text'}"))
-                    requisite_texts.append(attachment_text)
-                    status = "parsed"
-                else:
-                    checks.append(f"Вложение {filename or 'без имени'} не разбиралось автоматически.")
+                texts = _read_attachment(filename, payload, media_type, deadline, checks) if document_size < MAX_BODY_CHARS and time.monotonic() < deadline else ()
+                status = "parsed" if texts else "unsupported"
+                if not texts:
+                    checks.append(f"Не удалось безопасно разобрать вложение {filename or 'без имени'}.")
+                for text in texts:
+                    remaining = MAX_BODY_CHARS - document_size
+                    if len(text) > remaining:
+                        checks.append("Часть текста вложений требует проверки из-за ограничения размера.")
+                    fragment = text[:remaining]
+                    if fragment:
+                        source = f"attachment:{filename or 'текст'}"
+                        document_size += len(fragment)
+                        items.extend(_extract_items(fragment, source))
+                        evidence.append((source, fragment))
                 attachments.append(MailAttachment(filename or "attachment", payload, media_type, status))
     raw_body = "\n".join(body_parts)
     body = raw_body[:MAX_BODY_CHARS]
-    classification_body = _strip_quoted_history(body)
-    requisite_texts = [classification_body, *requisite_texts]
+    classification_body, quoted = _current_text(body)
+    document_texts = [text for _, text in evidence]
+    if classification_body:
+        evidence.insert(0, ("body", classification_body))
+    requisite_texts = [classification_body, *document_texts]
     requisites = _merge_requisites(requisite_texts)
     if len(raw_body) > MAX_BODY_CHARS:
         checks.append("Текст письма ограничен безопасным размером.")
+    model_eligible = False
     if message is not None and message.defects:
         classification = "review"
     else:
         items.extend(_extract_items(classification_body, "body"))
-        requisite_texts.append(classification_body)
-        requisites = _merge_requisites(requisite_texts)
         current_items = tuple(items)
-        quote_was_removed = len(classification_body) < len(body.strip())
-        has_current_request = bool(re.search(r"(?i)просим|прошу|нужн(?:а|ы|о)|закаж(?:ите|и)|постав(?:ить|ьте)|пришл(?:ите|и)|оформите|предоставьте", classification_body))
-        if quote_was_removed and not has_current_request and not current_items:
-            classification = "ignore"
-        else:
-            classification = _classification(subject, classification_body, current_items, checks)
+        classification, model_eligible = _classification(
+            subject, classification_body, document_texts, current_items, quoted=quoted, is_bulk=_bulk_mail(message),
+            parse_problem=any(a.parse_status != "parsed" and a.media_type != "message/rfc822" for a in attachments), checks=checks,
+        )
         source_requisites = [_requisites(text) for text in requisite_texts]
         source_inn = [value for part in source_requisites for value in (part.inn if isinstance(part.inn, tuple) else (part.inn,) if part.inn else ())]
         source_kpp = [value for part in source_requisites for value in (part.kpp if isinstance(part.kpp, tuple) else (part.kpp,) if part.kpp else ())]
@@ -487,8 +615,9 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
         source_names = [part.legal_name for part in source_requisites if part.legal_name]
         if len({re.sub(r"\s+", " ", value.casefold().replace("ё", "е")).strip() for value in source_names}) > 1:
             checks.append("Наименования организации расходятся.")
-        if not sender:
+        if not sender and (classification != "ignore" or model_eligible):
             classification = "review"
+            model_eligible = False
         if classification == "request" and not current_items:
             checks.append("Позиции не распознаны полностью.")
             classification = "review"
@@ -511,4 +640,6 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
         requisites=requisites,
         attachments=tuple(attachments),
         checks=tuple(checks),
+        evidence=tuple(evidence),
+        model_eligible=model_eligible,
     )

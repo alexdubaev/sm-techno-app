@@ -102,6 +102,39 @@ def test_processing_starts_only_after_enable_and_does_not_duplicate_on_restart(a
     assert detail["items"][0]["quantity"] == "3"
 
 
+def test_ambiguous_request_in_free_form_creates_review_draft(auth_api):
+    ctx, store, worker, fixture = setup(auth_api)
+    fixture.mail["one"] = {10: message("Добрый день", "Что по наличию муфты для станка?")}
+
+    worker.configure(ctx, enabled=True, mailbox_ids=["one"])
+    assert worker.poll_once() == 1
+    assert worker.poll_once() == 0
+
+    drafts = store.list_drafts(ctx)["drafts"]
+    assert len(drafts) == 1
+    detail = store.get_draft(ctx, drafts[0]["id"])
+    assert detail["status"] == "review"
+    assert detail["items"] == []
+    assert detail["requestId"] is None
+    assert detail["reviewFields"]
+
+
+def test_slow_attachment_processing_commits_only_the_finished_uid_window(auth_api, monkeypatch):
+    from stock_sync_web import incoming_mail_worker as worker_module
+
+    ctx, store, worker, fixture = setup(auth_api)
+    fixture.mail["one"] = {10: message("Первый запрос", need_parts()), 11: message("Второй запрос", need_parts())}
+    clock = iter((0, 60, 60, 60))
+    monkeypatch.setattr(worker_module, "monotonic", lambda: next(clock))
+
+    worker.configure(ctx, enabled=True, mailbox_ids=["one"])
+    assert worker.poll_once() == 1
+    assert worker.poll_once() == 1
+    assert worker.poll_once() == 0
+    assert fixture.reads == [("one", 10), ("one", 11), ("one", 12)]
+    assert len(store.list_drafts(ctx)["drafts"]) == 2
+
+
 def test_attachments_thread_updates_and_explicit_handoff(auth_api):
     from stock_sync_web.incoming_mail_store import IncomingMailInvalid
 

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-import re
 import sqlite3
 from dataclasses import replace
 from datetime import datetime
+from time import monotonic
 from uuid import uuid4
 
 from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail
@@ -15,10 +15,7 @@ from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, 
 
 
 LOGGER = logging.getLogger(__name__)
-_PARTS_EVIDENCE = re.compile(
-    r"запчаст|запасн\w+\s+част|подшипник|фильтр|прокладк|форсунк|каталожн\w+\s+номер|"
-    r"\b(?:parts?|bearing|gasket|filter|spare)\b", re.IGNORECASE,
-)
+_PARSE_BUDGET_SECONDS = 18.0
 
 
 class IncomingMailWorker:
@@ -95,20 +92,19 @@ class IncomingMailWorker:
         if not self.store.poll_is_current(target):
             return 0
         parsed = []
+        deadline = monotonic() + _PARSE_BUDGET_SECONDS
         for received in batch.messages:
             if received.internal_date <= enabled_at:
                 continue
+            if parsed and monotonic() >= deadline:
+                # Restart at the first unread UID on the next cycle, after this batch commits.
+                batch = replace(batch, next_uid=received.uid,
+                                skipped=tuple(item for item in batch.skipped if item.uid < received.uid))
+                break
             if self.extract is not extract_incoming_mail and not self.store.poll_is_current(target):
                 return 0
             try:
-                extracted = self.extract(received.raw)
+                parsed.append((received, self.extract(received.raw)))
             except IncomingMailLimitError:
                 parsed.append((received, None))
-                continue
-            if (
-                extracted.classification == "review" and not extracted.items
-                and not _PARTS_EVIDENCE.search(extracted.subject + "\n" + extracted.body)
-            ):
-                extracted = replace(extracted, classification="ignore")
-            parsed.append((received, extracted))
         return self.store.accept_batch(target, batch, parsed)
