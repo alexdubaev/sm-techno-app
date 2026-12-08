@@ -164,7 +164,7 @@ function IncomingMailDraftReviewContent({
   return (
     <article
       aria-labelledby="incoming-mail-draft-title"
-      className="grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] p-3 text-[var(--text-primary)] sm:px-4"
+      className="crm-incoming-mail-draft grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] p-3 text-[var(--text-primary)] sm:px-4"
     >
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 [overflow-wrap:anywhere]">

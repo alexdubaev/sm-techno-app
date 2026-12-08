@@ -185,6 +185,18 @@ html[data-ui-theme='glassy'] .app-shell-column:has(.crm-mail-inbox) > .app-shell
   }
 }
 
+@media (width < 48rem) and (pointer: coarse) {
+  /* Use the native scrollbar size so the panel edges align with CRM navigation. */
+  .crm-home-scroll::-webkit-scrollbar {
+    width: auto;
+    height: auto;
+  }
+
+  .crm-incoming-mail-draft :is(input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='file']), select, textarea) {
+    font-size: 16px;
+  }
+}
+
 .crm-request-ui {
   --crm-panel: color-mix(in srgb, white 76%, transparent);
   --crm-inset: color-mix(in srgb, white 50%, transparent);
