@@ -84,6 +84,28 @@ describe('useRequestFilters', () => {
     expect(renderHook(() => useRequestFilters('c2', 'manager', 7)).result.current.filters.mine).toBe(true);
     expect(renderHook(() => useRequestFilters('c1', 'manager', 8)).result.current.filters.mine).toBe(true);
   });
+
+  it('сохраняет «Все» при поиске до следующей перерисовки', () => {
+    open('/requests?companyId=c2&request=5&tab=chat#latest');
+    const historyLength = window.history.length;
+    const { result, rerender } = renderHook(() => useRequestFilters('c2', 'manager', 7));
+
+    act(() => {
+      result.current.setFilters({ mine: false });
+      result.current.setFilters({ q: 'стартовая заявка' });
+    });
+    rerender();
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('mine')).toBe('0');
+    expect(params.get('q')).toBe('стартовая заявка');
+    expect(params.get('companyId')).toBe('c2');
+    expect(params.get('request')).toBe('5');
+    expect(params.get('tab')).toBe('chat');
+    expect(window.location.hash).toBe('#latest');
+    expect(window.history.length).toBe(historyLength);
+    expect(result.current.filters).toMatchObject({ mine: false, q: 'стартовая заявка' });
+  });
 });
 
 describe('useRequestData', () => {

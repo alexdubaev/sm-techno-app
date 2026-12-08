@@ -6,13 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestBoard } from '@/components/requests/request-board';
 import { server } from '../auth/server';
 
-// Навигация с настоящим URL: router.replace меняет адрес и перерисовывает подписчиков.
+// App Router сообщает подписчикам и о прямых изменениях истории.
 const nav = vi.hoisted(() => {
   const listeners = new Set<() => void>();
-  const go = (url: string) => {
-    window.history.replaceState(null, '', url);
-    listeners.forEach((listener) => listener());
-  };
+  const go = (url: string) => window.history.replaceState(null, '', url);
   return { listeners, go, replace: vi.fn(go), push: vi.fn(go) };
 });
 
@@ -101,6 +98,11 @@ beforeEach(() => {
   viewport(true);
   vi.stubGlobal('scrollTo', vi.fn());
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const replaceState = window.history.replaceState.bind(window.history);
+  vi.spyOn(window.history, 'replaceState').mockImplementation((...args) => {
+    replaceState(...args);
+    nav.listeners.forEach((listener) => listener());
+  });
   nav.go('/requests');
 });
 afterEach(() => vi.unstubAllGlobals());

@@ -1,6 +1,12 @@
 import { Suspense } from 'react';
+import { IncomingMailPilotLink } from '@/components/incoming-mail/incoming-mail-pilot-link';
 import { RequestsWorkspace } from '@/components/requests/requests-workspace';
 
 export default function RequestsPage() {
-  return <Suspense fallback={<output>Загрузка заявок…</output>}><RequestsWorkspace /></Suspense>;
+  return (
+    <Suspense fallback={<output>Загрузка заявок…</output>}>
+      <IncomingMailPilotLink target="drafts" />
+      <RequestsWorkspace />
+    </Suspense>
+  );
 }

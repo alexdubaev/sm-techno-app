@@ -48,6 +48,11 @@ from stock_sync_web.observer_access import (
 from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
+from stock_sync_web.incoming_mail_api import create_incoming_mail_router, run_incoming_mail_poller
+from stock_sync_web.incoming_mail_deepseek import enrich_mail_extraction
+from stock_sync_web.incoming_mail_extraction import extract_incoming_mail
+from stock_sync_web.incoming_mail_store import IncomingMailStore
+from stock_sync_web.incoming_mail_worker import IncomingMailWorker
 from stock_sync_web.mail_api import MailRoute, create_mail_router
 from stock_sync_web.mail_bridge import MailBridge
 from stock_sync_web.request_board import RequestBoard, create_request_board_router
@@ -137,6 +142,9 @@ async def _app_lifespan(_: FastAPI):
     telegram_task = asyncio.create_task(
         run_request_telegram_worker(lambda: SERVICE.company_registry, stop_event, telegram_config)
     ) if telegram_config else None
+    incoming_mail_task = asyncio.create_task(
+        run_incoming_mail_poller(INCOMING_MAIL_WORKER, stop_event)
+    ) if INCOMING_MAIL_STORE.allowed_user_id is not None else None
     try:
         with MAIL_BRIDGE.listener():
             yield
@@ -146,6 +154,8 @@ async def _app_lifespan(_: FastAPI):
             await task
         if telegram_task is not None:
             await telegram_task
+        if incoming_mail_task is not None:
+            await incoming_mail_task
 
 ALLOWED_ORIGINS = [
     origin.strip()
@@ -847,6 +857,18 @@ def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):
 
 app.include_router(create_request_supply_router(get_requests_context, _queue_request_telegram))
 app.include_router(create_request_telegram_router(get_requests_context, get_company_registry))
+
+
+def _extract_for_incoming_mail_pilot(raw):
+    return enrich_mail_extraction(extract_incoming_mail(raw))
+
+
+INCOMING_MAIL_STORE = IncomingMailStore(get_company_registry())
+INCOMING_MAIL_WORKER = IncomingMailWorker(INCOMING_MAIL_STORE, extract=_extract_for_incoming_mail_pilot)
+app.include_router(create_incoming_mail_router(
+    _get_company_context, INCOMING_MAIL_STORE, INCOMING_MAIL_WORKER, _queue_request_telegram,
+))
+
 app.include_router(create_manager_router(_get_current_user, lambda: _company_service().db))
 app.add_middleware(BankUploadLimitMiddleware)
 app.include_router(create_bank_router(

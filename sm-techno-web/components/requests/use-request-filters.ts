@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import type { CompanyRole } from '@/lib/company-context';
 import { useMobileRequestViewport } from './mobile-request-header';
 import { dueView, type SupplyKey } from './request-status';
@@ -54,13 +54,24 @@ function parseStage(value: string | null) {
   return value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 }
 
+function readFilters(params: URLSearchParams, stored: string | null, role: CompanyRole, mobile: boolean | null): RequestFilters {
+  const preset = params.get('preset');
+  const layout = params.get('layout');
+  return {
+    mine: parseMine(params.get('mine')) ?? parseMine(stored) ?? role === 'manager',
+    preset: presets.includes(preset as RequestPreset) ? (preset as RequestPreset) : 'active',
+    q: params.get('q') ?? '',
+    stage: parseStage(params.get('stage')),
+    layout: layout === 'list' || layout === 'board' ? layout : mobile ? 'list' : 'board',
+  };
+}
+
 export function useRequestFilters(companyId: string, role: CompanyRole, userId: number | undefined): {
   filters: RequestFilters;
   setFilters: (patch: Partial<RequestFilters>) => void;
   activeCount: number;
   reset: () => void;
 } {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
@@ -68,21 +79,16 @@ export function useRequestFilters(companyId: string, role: CompanyRole, userId: 
   const stored = useSyncExternalStore(subscribeToStorage, () => readStorage(storageKey), () => null);
   const mobile = useMobileRequestViewport();
 
-  const filters = useMemo<RequestFilters>(() => {
-    const params = new URLSearchParams(search);
-    const preset = params.get('preset');
-    const layout = params.get('layout');
-    return {
-      mine: parseMine(params.get('mine')) ?? parseMine(stored) ?? role === 'manager',
-      preset: presets.includes(preset as RequestPreset) ? (preset as RequestPreset) : 'active',
-      q: params.get('q') ?? '',
-      stage: parseStage(params.get('stage')),
-      layout: layout === 'list' || layout === 'board' ? layout : mobile ? 'list' : 'board',
-    };
-  }, [search, stored, role, mobile]);
+  const filters = useMemo(() => readFilters(new URLSearchParams(search), stored, role, mobile), [search, stored, role, mobile]);
 
-  const write = useCallback((next: RequestFilters, explicitMine: boolean) => {
-    const params = new URLSearchParams(search);
+  const setFilters = useCallback((patch: Partial<RequestFilters>) => {
+    // Быстрые последовательные действия должны читать предыдущую правку уже из адреса.
+    const url = new URL(window.location.href);
+    const params = url.searchParams;
+    const linkedCompany = params.get('companyId');
+    if (url.pathname !== pathname || (linkedCompany && linkedCompany !== companyId)) return;
+    const next = { ...readFilters(params, readStorage(storageKey), role, mobile), ...patch };
+    const explicitMine = patch.mine !== undefined;
     const keepMine = explicitMine || params.has('mine');
     filterKeys.forEach((key) => params.delete(key));
     if (keepMine) {
@@ -92,18 +98,13 @@ export function useRequestFilters(companyId: string, role: CompanyRole, userId: 
     if (next.q) params.set('q', next.q);
     if (next.stage !== null) params.set('stage', String(next.stage));
     if (next.layout !== (mobile ? 'list' : 'board')) params.set('layout', next.layout);
-    const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-  }, [mobile, pathname, router, search]);
-
-  const setFilters = useCallback((patch: Partial<RequestFilters>) => {
+    window.history.replaceState(null, '', url);
     if (patch.mine !== undefined) writeStorage(storageKey, patch.mine ? '1' : '0');
-    write({ ...filters, ...patch }, patch.mine !== undefined);
-  }, [filters, storageKey, write]);
+  }, [companyId, mobile, pathname, role, storageKey]);
 
   const reset = useCallback(() => {
-    write({ ...filters, preset: 'active', q: '', stage: null }, false);
-  }, [filters, write]);
+    setFilters({ preset: 'active', q: '', stage: null });
+  }, [setFilters]);
 
   const activeCount = Number(filters.preset !== 'active') + Number(filters.q.trim() !== '') + Number(filters.stage !== null);
   return { filters, setFilters, activeCount, reset };
