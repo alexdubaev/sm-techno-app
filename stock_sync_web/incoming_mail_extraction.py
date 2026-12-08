@@ -275,7 +275,8 @@ _DASH_ARTICLE = re.compile(r"[A-Za-zА-Яа-яЁё0-9]+(?:[./_-][A-Za-zА-Яа-�
 
 
 def _dash_list_item(line: str, source: str) -> MailItem | None:
-    match = _DASH_ITEM.fullmatch(line.strip())
+    # Collapse long runs of spacing before matching separators in untrusted mail.
+    match = _DASH_ITEM.fullmatch(" ".join(line.split()))
     if not match:
         return None
     fields = match["item"].strip().rsplit(maxsplit=1)
