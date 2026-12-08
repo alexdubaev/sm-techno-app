@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const frontend = createRequire(join(__dirname, '../../../../sm-techno-web/package.json'));
-const { test, expect } = frontend('@playwright/test');
+const { chromium, test, expect } = frontend('@playwright/test');
 
 const api = 'http://localhost:17481';
 const crm = 'http://localhost:17480';
@@ -72,6 +72,18 @@ async function editor(frame) {
     ? frame.frameLocator('#composebody_ifr').locator('body') : body;
 }
 
+async function openHtmlEditor(mail) {
+  await mail.locator('a.compose:visible').first().click();
+  const format = mail.locator('#editor-selector');
+  await expect.poll(() => format.evaluate(() =>
+    !!window.rcmail?.commands['toggle-editor']).catch(() => false)).toBe(true);
+  await format.evaluate((select) => {
+    select.value = 'html';
+    select.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  return mail.frameLocator('#composebody_ifr');
+}
+
 async function send(frame) {
   await frame.locator('#layout-content .send:visible').first().click();
   await expect(frame.getByText('Сообщение отправлено.', {exact: true})).toBeVisible();
@@ -87,19 +99,50 @@ test('the embedded inbox and HTML editor limit touch gestures to scrolling', asy
     await open(page, request, headers);
     const mail = inbox(page);
     await expect(mail.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
-    await mail.locator('a.compose:visible').first().click();
-    const format = mail.locator('#editor-selector');
-    await expect.poll(() => format.evaluate(() =>
-      !!window.rcmail?.commands['toggle-editor']).catch(() => false)).toBe(true);
-    await format.evaluate((select) => {
-      select.value = 'html';
-      select.dispatchEvent(new Event('change', {bubbles: true}));
-    });
-    const editor = mail.frameLocator('#composebody_ifr');
+    const editor = await openHtmlEditor(mail);
     await expect(editor.locator('html')).toHaveCSS('touch-action', 'pan-x pan-y');
     await expect(editor.locator('body')).toHaveCSS('font-size', '16px');
   } finally {
     await page.close();
+  }
+});
+
+test('desktop app ignores a trackpad pinch inside the inbox and HTML editor', async ({request}, info) => {
+  const [adminName, adminPass] = (await readFile(join(dir, 'crm-login.txt'), 'utf8')).split(/\r?\n/);
+  const accounts = JSON.parse(await readFile(join(dir, 'tls/mailboxes.json'), 'utf8'));
+  const admin = await login(request, adminName, adminPass);
+  const headers = await prepareAccount(request, admin, 'mail-acceptance-sender', 'operator@ya.ru', accounts['operator@ya.ru']);
+  const context = await chromium.launchPersistentContext(info.outputPath('chromium-app-profile'), {
+    channel: 'chromium',
+    headless: true,
+    args: [`--app=${crm}/api/health`],
+    viewport: { width: 1200, height: 900 },
+  });
+  try {
+    const [page] = context.pages();
+    await open(page, request, headers);
+    const mail = inbox(page);
+    await expect.poll(() => mail.locator('html').evaluate(() =>
+      matchMedia('(display-mode: standalone)').matches)).toBe(true);
+
+    const session = await context.newCDPSession(page);
+    const expectUnchangedScale = async (target) => {
+      await expect.poll(() => target.evaluate((element) => !element.dispatchEvent(
+        new WheelEvent('wheel', { ctrlKey: true, cancelable: true, bubbles: true }),
+      ))).toBe(true);
+      const { x, y, width, height } = await target.boundingBox();
+      await session.send('Input.synthesizePinchGesture', {
+        x: Math.round(x + width / 2), y: Math.round(y + height / 2),
+        scaleFactor: 1.5, relativeSpeed: 480, gestureSourceType: 'mouse',
+      });
+      expect(await page.evaluate(() => window.visualViewport.scale)).toBe(1);
+    };
+    await expectUnchangedScale(mail.locator('#layout-list'));
+    await expectUnchangedScale(mail.frameLocator('#messagecontframe').locator('html'));
+    const editor = await openHtmlEditor(mail);
+    await expectUnchangedScale(editor.locator('html'));
+  } finally {
+    await context.close();
   }
 });
 
@@ -262,7 +305,9 @@ test('CRM offer replies in the original thread and records only confirmed SMTP d
       await expect(frame.locator('#attachment-list li')).toContainText(offer.number);
       expect((await currentOffers()).offers[0].sent_at).toBeNull();
       expect(await requestEvents()).toHaveLength(0);
-      await frame.locator('#composebody').fill('Синтетическое письмо с клиентским КП');
+      const body = await editor(frame);
+      await body.fill('Синтетическое письмо с клиентским КП');
+      await expect(body).toHaveValue('Синтетическое письмо с клиентским КП');
       let sendResponse;
       if (label === 'revoked') {
         await sendApi('post', '/api/mail/revoke', {headers: browserHeaders});

@@ -1,4 +1,24 @@
 (() => {
+  if (window.matchMedia('(display-mode: standalone) and (pointer: fine)').matches) {
+    const preventPinch = (event) => {
+      if (event.ctrlKey) event.preventDefault();
+    };
+    const options = { capture: true, passive: false };
+    window.addEventListener('wheel', preventPinch, options);
+
+    // The preview and TinyMCE documents each receive their own wheel events.
+    const bindFrame = (frame) => {
+      frame?.contentDocument?.defaultView?.addEventListener('wheel', preventPinch, options);
+    };
+    const mailFrames = '#messagecontframe, #composebody_ifr';
+    document.querySelectorAll(mailFrames).forEach(bindFrame);
+    document.addEventListener('load', (event) => {
+      if (event.target instanceof HTMLIFrameElement && event.target.matches(mailFrames)) {
+        bindFrame(event.target);
+      }
+    }, true);
+  }
+
   const crmOrigin = () => window.rcmail?.env?.crm_mail_origin || document.body?.dataset.crmOrigin;
   const MAIL_ORIGIN = window.location.origin;
   const notify = (status, detail) => {
