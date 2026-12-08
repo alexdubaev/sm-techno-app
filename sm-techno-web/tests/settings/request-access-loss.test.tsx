@@ -7,13 +7,10 @@ import { RequestBoard } from '@/components/requests/request-board';
 import { SupplyWorkspace } from '@/components/supply/supply-workspace';
 import { server } from '../auth/server';
 
-// Навигация с настоящим URL: фильтры заявок живут в адресе.
+// App Router сообщает подписчикам и о прямых изменениях истории.
 const nav = vi.hoisted(() => {
   const listeners = new Set<() => void>();
-  const go = (url: string) => {
-    window.history.replaceState(null, '', url);
-    listeners.forEach((listener) => listener());
-  };
+  const go = (url: string) => window.history.replaceState(null, '', url);
   return { listeners, go };
 });
 vi.mock('next/navigation', async () => {
@@ -55,6 +52,11 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', ViewportObserver);
   vi.stubGlobal('ResizeObserver', ViewportObserver);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const replaceState = window.history.replaceState.bind(window.history);
+  vi.spyOn(window.history, 'replaceState').mockImplementation((...args) => {
+    replaceState(...args);
+    nav.listeners.forEach((listener) => listener());
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
