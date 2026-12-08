@@ -13,11 +13,22 @@ type MailMode = 'inbox' | 'settings';
 const fieldClass = 'h-11 w-full rounded-xl border border-[var(--border-color)] bg-[var(--panel-bg)] px-3 text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]';
 
 export function MailScreen({ mode }: { mode: MailMode }) {
-  const { company, companyId, user } = useAuth();
+  const { companies, company, companyId, selectCompany, user } = useAuth();
   if (!companyId || !company || !['admin', 'manager'].includes(company.role)) {
     return <section className="crm-panel p-5"><h1 className="text-lg font-semibold">Почта CRM</h1><p className="mt-2 text-sm text-[var(--text-secondary)]">У вас нет доступа к почте этой компании.</p></section>;
   }
-  return <MailWorkspace key={`${companyId}:${user.id}`} companyId={companyId} mode={mode} isAdmin={company.role === 'admin'} />;
+  const mailCompanies = companies.filter(({ role }) => role === 'admin' || role === 'manager');
+  return <>
+    {mailCompanies.length > 1 ? (
+      <label className="mb-2 flex shrink-0 items-center gap-2 text-sm font-medium">
+        Компания
+        <select className={`${fieldClass} max-w-56`} value={companyId} onChange={(event) => selectCompany(event.target.value)}>
+          {mailCompanies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+    ) : mode === 'settings' ? <p className="mb-2 text-sm">Компания · {company.name}</p> : null}
+    <MailWorkspace key={`${companyId}:${user.id}`} companyId={companyId} mode={mode} isAdmin={company.role === 'admin'} />
+  </>;
 }
 
 function isAccessFailure(error: unknown) {

@@ -10,6 +10,7 @@ const { test, expect } = frontend('@playwright/test');
 const api = 'http://localhost:17481';
 const crm = 'http://localhost:17480';
 const mail = 'http://localhost:17482';
+const legacyCompany = '00000000000000000000000000000001';
 const dir = join(tmpdir(), 'sm-techno-release-mail-acceptance/synthetic');
 const inbox = (page) => page.frameLocator('iframe[name=webmail]');
 
@@ -32,7 +33,9 @@ async function prepareAccount(request, admin, username, address, password) {
   const existing = await request.get(api + '/api/mail/account', {headers});
   expect(existing.status()).toBe(200);
   if (!(await existing.json()).account) {
-    const created = await request.post(api + '/api/mail/account', {headers, data: {address, password}});
+    const created = await request.post(api + '/api/mail/account', {
+      headers: {...headers, 'X-Company-Id': legacyCompany}, data: {address, password},
+    });
     expect(created.status()).toBe(200);
   }
   return headers;

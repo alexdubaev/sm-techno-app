@@ -846,7 +846,7 @@ def _get_admin_reader(current_user: dict[str, Any] = Depends(_get_current_user))
 
 app.include_router(create_company_router(_get_platform_user, get_company_registry))
 MAIL_BRIDGE = MailBridge(lambda: SERVICE, MailRoute)
-app.include_router(create_mail_router(_get_company_context, _get_session_user, _extract_bearer_token, MAIL_BRIDGE))
+app.include_router(create_mail_router(_get_company_context, _get_session_user, _extract_bearer_token, MAIL_BRIDGE, lambda: SERVICE.db))
 app.include_router(create_request_board_router(get_requests_context))
 app.include_router(create_request_lines_router(get_requests_context))
 def _queue_request_telegram(conn, company_id, event_id, kind, creator_user_id):

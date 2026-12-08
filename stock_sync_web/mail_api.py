@@ -70,7 +70,7 @@ def owned_account(context):
         return mail.get_owned_account(conn, context.company_id, context.actor["id"])
 
 
-def create_mail_router(company_dependency, session_dependency, bearer_token, bridge):
+def create_mail_router(company_dependency, session_dependency, bearer_token, bridge, get_platform_db):
     router = APIRouter(prefix="/api/mail", route_class=MailRoute)
 
     def mail_context(context: CompanyContext = Depends(company_dependency)):
@@ -94,7 +94,9 @@ def create_mail_router(company_dependency, session_dependency, bearer_token, bri
         return {"account": current.public() if current else None}
 
     @router.post("/account")
-    def connect(payload: ConnectInput, context=Depends(mail_context)):
+    def connect(payload: ConnectInput, request: Request, context=Depends(mail_context)):
+        if request.headers.getlist("X-Company-Id") != [context.company_id]:
+            raise HTTPException(400, "Выберите компанию, в которой подключаете почту.")
         if owned_account(context):
             raise HTTPException(409, "Ящик уже подключён.")
         address, domain = mail.normalize_address(payload.address)
@@ -104,7 +106,7 @@ def create_mail_router(company_dependency, session_dependency, bearer_token, bri
         provider = mail.resolve_provider(domain, context.company_id, db)
         mail.verify_connection(address, password, provider)
         owner = context.actor["id"]
-        with db.transaction(immediate=True) as conn:
+        with mail.connect_transaction(get_platform_db(), context, address) as conn:
             result = conn.execute(
                 """INSERT INTO mail_accounts(id,company_id,owner_user_id,address,provider,encrypted_password,revision)
                    VALUES (?,?,?,?,?,?,1) ON CONFLICT(company_id,owner_user_id) DO NOTHING""",

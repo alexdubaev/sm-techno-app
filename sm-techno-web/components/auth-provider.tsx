@@ -391,8 +391,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (company) await revokeMailBeforeSwitch(company.id, company.role);
       if (current !== sessionRevisionRef.current) return;
       rememberCompany(session.user.id, companyId);
+      const keepMailPage = (pathname === '/crm/mail' || pathname === '/settings/mail')
+        && (target.role === 'admin' || target.role === 'manager');
       // A fresh document cancels in-flight page work and resets data held outside React.
-      window.location.assign(withCompanyContext(companyHome(target), companyId));
+      window.location.assign(withCompanyContext(keepMailPage ? pathname : companyHome(target), companyId));
     };
     const accepted = window.dispatchEvent(new CustomEvent(COMPANY_SWITCH_REQUEST, {
       cancelable: true,

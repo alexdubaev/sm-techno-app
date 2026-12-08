@@ -10,10 +10,14 @@ import smtplib
 import sqlite3
 import ssl
 import subprocess
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
+
+from stock_sync_web.company_context import LEGACY_COMPANY_ID
+from stock_sync_web.vps_integrity import registered_tenant_ids, verify_company_database
 
 
 LOGGER = logging.getLogger(__name__)
@@ -56,6 +60,42 @@ def get_owned_account(conn, company_id, owner_user_id):
            FROM mail_accounts WHERE company_id=? AND owner_user_id=?""", (company_id, owner_user_id),
     ).fetchone()
     return MailAccount(**dict(row)) if row else None
+
+
+def _address_is_linked(conn, company_id, owner_id, address):
+    # A tenant that has never been opened after the mail migration has no mailbox table.
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_accounts'").fetchone():
+        return False
+    return conn.execute(
+        "SELECT 1 FROM mail_accounts WHERE company_id=? AND owner_user_id=? AND lower(address)=?",
+        (company_id, owner_id, address.lower()),
+    ).fetchone() is not None
+
+
+@contextmanager
+def connect_transaction(platform_db, context, address):
+    owner_id = context.actor["id"]
+    company_id = context.company_id
+    # Mailboxes are stored in separate databases. Serialize new links on the platform DB
+    # so that two companies cannot both pass the same-address check before inserting.
+    try:
+        with platform_db.transaction(immediate=True) as platform:
+            if company_id != LEGACY_COMPANY_ID and _address_is_linked(platform, LEGACY_COMPANY_ID, owner_id, address):
+                raise HTTPException(409, "Этот ящик уже подключён вами в другой компании.")
+            for other_id in registered_tenant_ids(platform_db.db_path):
+                if other_id == company_id:
+                    continue
+                path = platform_db.db_path.parent / "companies" / other_id / "stock_sync.db"
+                verify_company_database(path, other_id)
+                with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as other:
+                    if _address_is_linked(other, other_id, owner_id, address):
+                        raise HTTPException(409, "Этот ящик уже подключён вами в другой компании.")
+            target = nullcontext(platform) if company_id == LEGACY_COMPANY_ID else context.service.db.transaction(immediate=True)
+            with target as conn:
+                yield conn
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        LOGGER.warning("Mail links could not be checked (%s)", type(exc).__name__)
+        raise HTTPException(503, "Не удалось проверить привязку почтового ящика.") from None
 
 
 def migrate(conn: sqlite3.Connection):
