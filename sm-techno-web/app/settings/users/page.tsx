@@ -19,7 +19,7 @@ import { SettingsAccessDenied } from "../settings-access";
 
 export default function UsersSettingsPage() {
   const router = useRouter();
-  const { isAdmin, isObserver, isOwner, refreshUser, user, company, companies } = useAuth();
+  const { isAdmin, isObserver, isOwner, refreshUser, user, company, companyId, companies } = useAuth();
 
   const updateUser = useCallback(
     async (userId: number, payload: AppUserUpdatePayload) => {
@@ -40,6 +40,10 @@ export default function UsersSettingsPage() {
           loadUsers={fetchUsers}
           readOnly={isObserver}
           managedCompanies={companies.filter((item) => isOwner || item.role === 'admin')}
+          incomingMailScope={companyId ? {
+            activeCompanyId: companyId,
+            companies: companies.filter((item) => item.role === 'admin'),
+          } : undefined}
           createUser={createAppUser}
           updateUser={updateUser}
           deleteUser={deleteAppUser}

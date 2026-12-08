@@ -116,6 +116,7 @@ class MailExtraction:
     checks: tuple[str, ...]
     evidence: tuple[tuple[str, str], ...] = ()
     model_eligible: bool = False
+    reply_address: str | None = None
 
 
 class IncomingMailLimitError(ValueError):
@@ -537,6 +538,31 @@ def _sender_address(message) -> str | None:
     return address
 
 
+_REPLY_ADDRESS = re.compile(
+    r"[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+)*"
+    r"@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+)
+
+
+def _reply_address(message) -> str | None:
+    try:
+        headers = message.get_all("Reply-To", [])
+        if not headers:
+            headers = message.get_all("From", [])
+        if len(headers) != 1:
+            return None
+        header = headers[0]
+        if header.defects or len(header.addresses) != 1 or any(group.display_name is not None for group in header.groups):
+            return None
+        address = header.addresses[0].addr_spec
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
+    if len(address) <= 254 and _REPLY_ADDRESS.fullmatch(address):
+        return address
+    return None
+
+
 def _read_attachment(filename, payload, media_type, deadline, checks):
     if media_type == "message/rfc822":
         return ()
@@ -687,4 +713,5 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
         checks=tuple(checks),
         evidence=tuple(evidence),
         model_eligible=model_eligible,
+        reply_address=_reply_address(message) if message is not None else None,
     )

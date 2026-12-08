@@ -6,16 +6,6 @@ import type {
 } from '@/components/incoming-mail/incoming-mail-draft-review';
 import { ApiRequestError, downloadApiFile, requestJsonWithInit } from '@/lib/api';
 
-export type PilotMailbox = {
-  id: string;
-  companyId: string;
-  companyName: string;
-  address: string;
-  selected: boolean;
-  status: 'active' | 'paused' | 'disabled';
-};
-
-export type PilotSettings = { enabled: boolean; mailboxes: PilotMailbox[] };
 export type PilotDraftStatus = 'review' | 'transferring' | 'sent' | 'rejected';
 
 export type PilotDraftSummary = {
@@ -44,6 +34,7 @@ export type PilotDraft = IncomingMailDraftReviewDraft & {
 };
 
 export type PilotDraftList = {
+  available: boolean;
   drafts: PilotDraftSummary[];
   stats: { pending: number; acceptedUnchanged: number; acceptedEdited: number; rejected: number };
 };
@@ -108,10 +99,6 @@ export function pilotErrorMessage(error: unknown) {
 }
 
 export const incomingMailApi = {
-  settings: (companyId: string, signal: AbortSignal) =>
-    request<PilotSettings>(companyId, '/settings', signal),
-  configure: (companyId: string, enabled: boolean, mailboxIds: string[], signal: AbortSignal) =>
-    request<PilotSettings>(companyId, '/settings', signal, 'PUT', { enabled, mailboxIds }),
   list: (companyId: string, signal: AbortSignal) =>
     request<PilotDraftList>(companyId, '/drafts', signal),
   draft: (companyId: string, id: string, signal: AbortSignal) =>

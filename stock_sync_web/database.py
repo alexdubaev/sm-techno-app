@@ -526,6 +526,8 @@ class WebDatabase(Database):
         ("2026-12-07-personal-mail-v1", "_add_personal_mail"),
         ("2026-12-08-incoming-mail-pilot-v1", "_add_incoming_mail_pilot"),
         ("2026-12-08-incoming-mail-draft-workflow-v1", "_add_incoming_mail_draft_workflow"),
+        ("2026-12-08-incoming-mail-activation-v1", "_add_incoming_mail_activation"),
+        ("2026-12-08-incoming-mail-reply-v1", "_add_incoming_mail_reply"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -557,6 +559,16 @@ class WebDatabase(Database):
     def _add_incoming_mail_draft_workflow(conn: sqlite3.Connection) -> None:
         from stock_sync_web.incoming_mail_store import migrate_draft_workflow
         migrate_draft_workflow(conn)
+
+    @staticmethod
+    def _add_incoming_mail_reply(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.incoming_mail_reply import migrate
+        migrate(conn)
+
+    @staticmethod
+    def _add_incoming_mail_activation(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.incoming_mail_store import migrate_activation
+        migrate_activation(conn)
 
     @staticmethod
     def _add_request_telegram(conn: sqlite3.Connection) -> None:
@@ -702,6 +714,12 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-08-incoming-mail-reply-v1":
+            from stock_sync_web.incoming_mail_reply import migration_present
+            return migration_present(conn)
+        if version == "2026-12-08-incoming-mail-activation-v1":
+            from stock_sync_web.incoming_mail_store import activation_migration_present
+            return activation_migration_present(conn)
         if version == "2026-12-08-incoming-mail-draft-workflow-v1":
             from stock_sync_web.incoming_mail_store import draft_workflow_migration_present
             return draft_workflow_migration_present(conn)

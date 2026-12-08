@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { SettingsFeedback } from '@/components/settings/shared/settings-feedback';
+import { IncomingMailUserSettings } from '@/components/settings/users/incoming-mail-user-settings';
 import { requestJsonWithInit } from '@/lib/api';
 import type { Company, CompanyRole } from '@/lib/company-context';
 import { fieldClass } from './company-fields';
@@ -12,7 +13,9 @@ type Accounts = { items: Account[] };
 const roleLabels = { admin: 'Администратор', manager: 'Менеджер', observer: 'Наблюдатель', supplier: 'Снабженец' };
 const accountsError = 'Не удалось загрузить список сотрудников.';
 
-export function CompanyMembers({ company, isOwner }: { company: Company; isOwner: boolean }) {
+export function CompanyMembers({ company, isOwner, activeCompanyId }: {
+  company: Company; isOwner: boolean; activeCompanyId?: string | null;
+}) {
   const readOnly = company.role === 'observer';
   const canListCandidates = isOwner && !company.isLegacy && !readOnly;
   const url = `/api/companies/${company.id}`;
@@ -26,6 +29,7 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [mailUserId, setMailUserId] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,6 +145,9 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
             const canRevoke = canManageMember && (member.role === 'supplier' || member.role === 'observer' || member.role === 'manager' || !company.isLegacy);
             const canChangeRole = canManageMember && (member.role === 'manager' || member.role === 'admin'
               || (member.role === 'supplier' && member.platformRole !== 'supplier'));
+            const canManageMail = activeCompanyId && company.role === 'admin'
+              && (member.role === 'manager' || member.role === 'admin');
+            const mailOpen = member.userId === mailUserId;
             return (
               <li key={member.userId} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1 break-words">
@@ -166,6 +173,13 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                       Просмотр заявок коллег
                     </label>
                   )}
+                  {canManageMail && (
+                    <button className="app-action-button app-action-button--secondary min-h-11" type="button"
+                      aria-expanded={mailOpen} aria-label={`Обработка писем · ${member.username}`}
+                      onClick={() => setMailUserId(mailOpen ? null : member.userId)}>
+                      Обработка писем
+                    </button>
+                  )}
                   {canRevoke && (
                     <button className="app-action-button app-action-button--secondary min-h-11" type="button" disabled={pending}
                       aria-label={`Закрыть доступ: ${member.username}`}
@@ -181,6 +195,12 @@ export function CompanyMembers({ company, isOwner }: { company: Company; isOwner
                     </button>
                   )}
                 </div>
+                {canManageMail && mailOpen && (
+                  <div className="min-w-0 basis-full border-t border-[var(--border-color)] pt-3">
+                    <IncomingMailUserSettings userId={member.userId} activeCompanyId={activeCompanyId}
+                      companies={[company]} disabled={pending} />
+                  </div>
+                )}
               </li>
             );
           })}

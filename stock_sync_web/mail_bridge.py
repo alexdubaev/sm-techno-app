@@ -20,6 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyAccessDenied
+from stock_sync_web.incoming_mail_reply import (
+    ReplyScope, acknowledge_delivery, authorize_delivery, prepare_compose, prepare_launch, reject_delivery,
+)
 from stock_sync_web.mail_accounts import account_password, get_owned_account
 
 ACCESS_ROLES = {"user", "manager", "admin"}
@@ -72,6 +75,7 @@ class Grant:
     account: str
     revision: int
     expiry: float
+    reply: ReplyScope | None = None
 
 
 class Ticket(BaseModel):
@@ -82,6 +86,26 @@ class Ticket(BaseModel):
 class Lease(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lease: str = Field(pattern=OPAQUE)
+
+
+class ComposeClaim(Lease):
+    compose_id: str = Field(pattern=r"^[a-f0-9]{13,32}$")
+
+
+class SendClaim(ComposeClaim):
+    address: str = Field(min_length=3, max_length=254)
+    original_id: str = Field(min_length=5, max_length=255)
+    references: str = Field(min_length=5, max_length=8192)
+    outbound_id: str = Field(min_length=5, max_length=255)
+    filename: str = Field(min_length=1, max_length=255)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class DeliveryReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    company: str = Field(pattern=r"^[a-f0-9]{32}$")
+    permit: str = Field(pattern=OPAQUE)
+    outbound_id: str = Field(min_length=5, max_length=255)
 
 
 class MailBridge:
@@ -115,7 +139,8 @@ class MailBridge:
                 self.leases[lease_key] = replace(grant, expiry=monotonic() + 1800)
             account = self.checked_lease(lease_key)
             password = account_password(account)
-            return {"mailbox": account.address, "provider": account.provider, "lease": lease, "password": password}
+            return {"mailbox": account.address, "provider": account.provider, "lease": lease, "password": password,
+                    **({"reply": grant.reply.native_source()} if grant.reply else {})}
 
         @private.post("/check")
         def check(payload: Lease, x_mail_bridge_key: str = Header("")):
@@ -123,7 +148,55 @@ class MailBridge:
             account = self.checked_lease(digest(payload.lease))
             return {"mailbox": account.address, "provider": account.provider}
 
+        @private.post("/reply-compose")
+        def reply_compose(payload: ComposeClaim, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            key, grant, context, account = self.checked_reply(payload.lease)
+            if grant.reply.compose_id:
+                raise denied()
+            workbook = prepare_compose(context, grant.reply, account)
+            with self.lock:
+                if self.leases.get(key) != grant:
+                    raise denied()
+                self.leases[key] = replace(grant, reply=replace(
+                    grant.reply, compose_id=payload.compose_id, filename=workbook["name"], sha256=workbook["sha256"],
+                ))
+            return workbook
+
+        @private.post("/reply-authorize")
+        def reply_authorize(payload: SendClaim, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            key, grant, context, account = self.checked_reply(payload.lease)
+            if not grant.reply.compose_id:
+                raise denied()
+            permit = authorize_delivery(context, grant.reply, account, key, payload)
+            with self.lock:
+                if self.leases.get(key) != grant:
+                    raise denied()
+            return {"company": grant.company, "permit": permit}
+
+        @private.post("/reply-delivered")
+        def reply_delivered(payload: DeliveryReceipt, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            acknowledge_delivery(self.receipt_database(payload.company), payload.permit, payload.outbound_id)
+            return {"acknowledged": True}
+
+        @private.post("/reply-rejected")
+        def reply_rejected(payload: DeliveryReceipt, x_mail_bridge_key: str = Header("")):
+            self.authorize_service(x_mail_bridge_key)
+            reject_delivery(self.receipt_database(payload.company), payload.permit, payload.outbound_id)
+            return {"rejected": True}
+
         self.private_app.include_router(private)
+
+    def receipt_database(self, company):
+        registry = self.service().company_registry
+        with registry.db.transaction() as conn:
+            existing = conn.execute("SELECT 1 FROM platform_companies WHERE id=?", (company,)).fetchone()
+        if not existing:
+            raise denied()
+        # The receipt is bound to the committed permit, not to the sender's live CRM session.
+        return registry._service(company).db
 
     @staticmethod
     def authorize_service(value):
@@ -145,7 +218,16 @@ class MailBridge:
                 raise denied()
         return account
 
-    def live_account(self, grant):
+    def checked_reply(self, lease):
+        key = digest(lease)
+        with self.lock:
+            grant = self.leases.get(key)
+        if not grant or not grant.reply:
+            raise denied()
+        context = self.live_context(grant)
+        return key, grant, context, self.live_account(grant, context)
+
+    def live_context(self, grant):
         if not grant or grant.expiry <= monotonic():
             raise denied()
         service = self.service()
@@ -163,6 +245,10 @@ class MailBridge:
             raise denied() from None
         if context.actor["role"] not in ACCESS_ROLES:
             raise denied()
+        return context
+
+    def live_account(self, grant, context=None):
+        context = context or self.live_context(grant)
         with context.service.db.transaction() as conn:
             account = get_owned_account(conn, grant.company, grant.owner)
         if not account or account.id != grant.account or account.revision != grant.revision:
@@ -197,12 +283,22 @@ class MailBridge:
             account = get_owned_account(conn, context.company_id, owner)
             if account is None:
                 raise HTTPException(404, "Почтовый ящик не подключён.")
+        return self.issue_ticket(token, context, account, origin)
+
+    def launch_reply(self, token, context, request_id, offer_id):
+        scope, account = prepare_launch(context, request_id, offer_id)
+        if not self.available.is_set():
+            raise unavailable()
+        origin, _ = runtime_settings()
+        return self.issue_ticket(token, context, account, origin, reply=scope)
+
+    def issue_ticket(self, token, context, account, origin, reply=None):
         with self.lock:
             session_hash = digest(token)
             self.forget(session_hash)
             ticket = secrets.token_urlsafe(32)
-            self.tickets[digest(ticket)] = Grant(session_hash, owner, context.company_id, account.id,
-                                                 account.revision, monotonic() + 45)
+            self.tickets[digest(ticket)] = Grant(session_hash, context.actor["id"], context.company_id, account.id,
+                                                 account.revision, monotonic() + 45, reply)
         return {"ticket": ticket, "launchUrl": origin + "/webmail/"}
 
     @contextmanager

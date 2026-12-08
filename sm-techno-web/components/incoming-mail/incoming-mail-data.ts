@@ -14,7 +14,7 @@ export function preparedNotice(newClient: boolean) {
 
 export function usePilotScope() {
   const { company, companyId, user } = useAuth();
-  return company?.role === 'admin' && companyId && user?.id
+  return (company?.role === 'admin' || company?.role === 'manager') && companyId && user?.id
     ? { companyId, key: companyId + ':' + user.id }
     : null;
 }

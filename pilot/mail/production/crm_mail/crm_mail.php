@@ -4,7 +4,14 @@ class crm_mail extends rcube_plugin
 {
     private const MAIL_PATH = '/webmail/';
     private const GATEWAY = 'http://mail-authority:8011/_internal/mail/';
+    private const WORKBOOK_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    private const ORIGINAL_UNAVAILABLE = 'Исходное письмо перемещено, удалено или изменилось. Ответ с КП недоступен.';
+    private const REPLY_ACCESS_CHANGED = 'Доступ к исходному ящику или сессии CRM изменился. Откройте ответ заново из заявки.';
     private ?array $granted = null;
+    private ?array $reply = null;
+    private ?string $composeId = null;
+    private array $sendAttachments = [];
+    private ?array $receipt = null;
     private ?string $password = null;
     private rcmail $app;
 
@@ -23,7 +30,11 @@ class crm_mail extends rcube_plugin
         $this->add_hook('unauthenticated', [$this, 'deny']);
         $this->add_hook('logout_after', [$this, 'deny']);
         $this->add_hook('ready', [$this, 'browser_checks']);
+        $this->add_hook('message_compose', [$this, 'start_reply']);
+        $this->add_hook('message_compose_body', [$this, 'reply_thread']);
+        $this->add_hook('attachment_get', [$this, 'inspect_reply_attachment']);
         $this->add_hook('message_before_send', [$this, 'enforce_sender']);
+        $this->add_hook('message_sent', [$this, 'confirm_reply_delivery']);
         $this->add_hook('message_send_error', [$this, 'explain_delivery_error']);
         $this->register_action('plugin.crm-mail-check', [$this, 'heartbeat']);
     }
@@ -78,11 +89,27 @@ class crm_mail extends rcube_plugin
         if (!$this->app->check_request()) {
             $this->deny();
         }
+        $this->composeId = rcube_utils::get_input_string('_id', rcube_utils::INPUT_GPC);
+        $pending = $_SESSION['crm_mail_pending_reply'] ?? null;
+        $this->reply = $_SESSION['crm_mail_replies'][$this->composeId] ?? null;
         $grant = $this->bridge('check', ['lease' => $lease]);
         if (($grant['mailbox'] ?? null) !== $mailbox
             || !$this->configure_provider($grant['provider'] ?? null)) {
             $this->app->kill_session();
-            $this->deny();
+            $this->deny_mail($this->reply || $pending ? self::REPLY_ACCESS_CHANGED : null);
+        }
+
+        if ($pending || $this->reply) {
+            $this->app->config->set('compose_save_localstorage', false);
+            if ($route['task'] === 'mail' && $route['action'] === 'compose') {
+                $this->app->config->set('drafts_mbox', '');
+                $this->app->config->set('draft_autosave', 0);
+            }
+        }
+        if ($this->reply && $route['action'] === 'send' &&
+            (!empty($_GET['_saveonly']) || !empty($_POST['_draft']) || !empty($_POST['_draft_saveid'])
+                || !empty($_POST['_is_html']) || isset($_POST['_pgpmime']))) {
+            $this->deny_mail('Ответ с КП отправляется из открытой формы. Сохранение черновика и смена формата недоступны.');
         }
 
         return $route;
@@ -106,7 +133,158 @@ class crm_mail extends rcube_plugin
     public function after_login(array $args): array
     {
         $_SESSION['crm_mail_lease'] = $this->granted['lease'];
-        return ['_task' => 'mail'];
+        $reply = $this->granted['reply'] ?? null;
+        if (!$reply) {
+            return ['_task' => 'mail'];
+        }
+        $_SESSION['crm_mail_pending_reply'] = $reply;
+        return ['_task' => 'mail', '_action' => 'compose', '_mbox' => 'INBOX', '_reply_uid' => $reply['uid']];
+    }
+
+    private function original_subject(array $reply): string
+    {
+        $storage = $this->app->get_storage();
+        $storage->set_folder('INBOX');
+        $storage->set_options(['all_headers' => true]);
+        $folder = $storage->folder_data('INBOX');
+        if ((string) ($folder['UIDVALIDITY'] ?? '') !== (string) $reply['uidvalidity']) {
+            $this->deny_mail(self::ORIGINAL_UNAVAILABLE);
+        }
+        $header = $storage->get_message_headers($reply['uid'], 'INBOX', true);
+        $raw = $storage->get_raw_headers($reply['uid']);
+        if (!$header || !empty($header->flags['DELETED']) || !is_string($raw)) {
+            $this->deny_mail(self::ORIGINAL_UNAVAILABLE);
+        }
+        $raw = preg_replace('/\r?\n[\t ]+/', ' ', $raw);
+        preg_match_all('/^Message-ID:[\t ]*([^\r\n]*)/mi', $raw, $ids);
+        preg_match_all('/^Reply-To:[\t ]*([^\r\n]*)/mi', $raw, $replyTo);
+        preg_match_all('/^From:[\t ]*([^\r\n]*)/mi', $raw, $from);
+        $addresses = $replyTo[1] ?: $from[1];
+        if (count($ids[1]) !== 1 || trim($ids[1][0]) !== $reply['messageId']
+            || $header->messageID !== $reply['messageId'] || count($addresses) !== 1
+            || !$this->address_matches($addresses[0], $reply['address'])) {
+            $this->deny_mail(self::ORIGINAL_UNAVAILABLE);
+        }
+        return rcmail_sendmail::reply_subject(str_replace("\n", '', (string) $header->get('subject')));
+    }
+
+    private function address_matches(mixed $value, string $address): bool
+    {
+        if (!is_string($value)) {
+            return false;
+        }
+        $addresses = rcube_mime::decode_address_list($value, addronly: true);
+        return count($addresses) === 1 && reset($addresses) === $address;
+    }
+
+    public function start_reply(array $compose): array
+    {
+        $reply = $_SESSION['crm_mail_pending_reply'] ?? null;
+        if (!$reply) {
+            return $compose;
+        }
+        $params = $compose['param'];
+        if ((string) ($params['reply_uid'] ?? '') !== (string) $reply['uid']
+            || ($params['mbox'] ?? '') !== 'INBOX' || !empty($params['all'])
+            || !empty($params['draft_uid']) || !empty($params['forward_uid']) || !empty($params['uid'])) {
+            $this->deny_mail(self::ORIGINAL_UNAVAILABLE);
+        }
+        $subject = $this->original_subject($reply);
+        $workbook = $this->bridge('reply-compose', [
+            'lease' => $_SESSION['crm_mail_lease'],
+            'compose_id' => $compose['id'],
+        ], true);
+        $data = isset($workbook['data']) ? base64_decode($workbook['data'], true) : false;
+        if (!$data || ($workbook['mimeType'] ?? null) !== self::WORKBOOK_MIME
+            || !isset($workbook['name'], $workbook['sha256']) || hash('sha256', $data) !== $workbook['sha256']) {
+            $this->deny_mail($workbook['detail'] ?? 'Не удалось приложить клиентский файл КП. Откройте ответ заново из заявки.');
+        }
+
+        unset($_SESSION['crm_mail_pending_reply']);
+        $_SESSION['crm_mail_replies'][$compose['id']] = $reply + [
+            'name' => $workbook['name'], 'sha256' => $workbook['sha256'], 'subject' => $subject,
+        ];
+        $compose['param'] = ['mbox' => 'INBOX', 'reply_uid' => $reply['uid'], 'html' => false,
+            'to' => $reply['address'], 'subject' => $subject];
+        $compose['attachments'] = [[
+            'name' => $workbook['name'], 'mimetype' => self::WORKBOOK_MIME, 'data' => $data, 'size' => strlen($data),
+        ]];
+        return $compose;
+    }
+
+    public function reply_thread(array $args): array
+    {
+        if ($this->reply) {
+            $compose = &$_SESSION['compose_data_' . $this->composeId];
+            if (($compose['mode'] ?? null) !== rcmail_sendmail::MODE_REPLY
+                || ($compose['reply_msgid'] ?? null) !== $this->reply['messageId']) {
+                $this->deny_mail(self::ORIGINAL_UNAVAILABLE);
+            }
+            $compose['references'] = $this->reply['references'];
+        }
+        return $args;
+    }
+
+    public function inspect_reply_attachment(array $attachment): array
+    {
+        if ($this->reply && $this->app->action === 'send') {
+            $path = $attachment['path'] ?? '';
+            $checksum = $path && is_file($path) ? hash_file('sha256', $path) : false;
+            $this->sendAttachments[] = [$attachment['name'], $attachment['mimetype'], $checksum];
+        }
+        return $attachment;
+    }
+
+    private function authorize_reply(array $args): array
+    {
+        $reply = $this->reply;
+        $headers = $args['message']->headers();
+        $address = $reply['address'];
+        $subject = rcube_mime::decode_header((string) ($headers['Subject'] ?? ''), RCUBE_CHARSET);
+        $references = trim(preg_replace('/[\r\n\t ]+/', ' ', (string) ($headers['References'] ?? '')));
+        $invalid = ['abort' => true, 'error' => 'Проверьте получателя, тему и клиентский файл КП. При необходимости откройте ответ заново из заявки.'];
+        if ($this->app->action !== 'send'
+            || !$this->address_matches($args['mailto'], $address)
+            || !$this->address_matches($headers['To'] ?? null, $address)
+            || !empty($headers['Cc']) || !empty($headers['Bcc'])
+            || $subject !== $reply['subject']
+            || ($headers['In-Reply-To'] ?? null) !== $reply['messageId']
+            || $references !== $reply['references']
+            || $this->sendAttachments !== [[$reply['name'], self::WORKBOOK_MIME, $reply['sha256']]]) {
+            return $invalid;
+        }
+        if ($this->original_subject($reply) !== $reply['subject']) {
+            return $invalid;
+        }
+        $claim = $this->bridge('reply-authorize', [
+            'lease' => $_SESSION['crm_mail_lease'], 'compose_id' => $this->composeId, 'address' => $address,
+            'original_id' => $reply['messageId'], 'references' => $reply['references'],
+            'outbound_id' => $headers['Message-ID'] ?? '', 'filename' => $reply['name'], 'sha256' => $reply['sha256'],
+        ], true);
+        if (!$this->opaque($claim['permit'] ?? null) || !is_string($claim['company'] ?? null)) {
+            return ['abort' => true, 'error' => $claim['detail'] ?? self::REPLY_ACCESS_CHANGED];
+        }
+        $this->receipt = ['company' => $claim['company'], 'permit' => $claim['permit'], 'outbound_id' => $headers['Message-ID']];
+        return $args;
+    }
+
+    public function confirm_reply_delivery(array $args): array
+    {
+        if ($this->receipt && $this->receipt['outbound_id'] === ($args['headers']['Message-ID'] ?? null)) {
+            $result = $this->bridge('reply-delivered', $this->receipt);
+            if (empty($result['acknowledged'])) {
+                // Retry only the idempotent CRM receipt. SMTP has already accepted the message.
+                $result = $this->bridge('reply-delivered', $this->receipt);
+            }
+            if (!empty($result['acknowledged'])) {
+                $this->app->output->command('plugin.crm-mail-reply-recorded', []);
+            } else {
+                $_SESSION['crm_mail_delivery_receipt'] = $this->receipt;
+                $this->app->output->command('plugin.crm-mail-reply-receipt-pending', []);
+            }
+            unset($_SESSION['crm_mail_replies'][$this->composeId]);
+        }
+        return $args;
     }
 
     public function browser_checks(array $args): array
@@ -131,6 +309,9 @@ JS, 'head_top');
         $this->app->output->set_env('dark_mode_support', false);
         $this->include_stylesheet('crm-mail.css');
 
+        if ($this->reply && $args['action'] === 'compose') {
+            $this->app->output->set_env('crm_mail_client_reply', true);
+        }
         $this->app->output->set_env('crm_mail_origin', getenv('SM_TECHNO_MAIL_CRM_ORIGIN'));
         if (!$this->app->output->get_env('framed')) {
             $this->app->output->set_env('crm_mail_check_url', $this->app->url([
@@ -146,6 +327,11 @@ JS, 'head_top');
 
     public function heartbeat(): never
     {
+        $receipt = $_SESSION['crm_mail_delivery_receipt'] ?? null;
+        if ($receipt && !empty($this->bridge('reply-delivered', $receipt)['acknowledged'])) {
+            unset($_SESSION['crm_mail_delivery_receipt']);
+            header('X-CRM-Mail-Reply-Recorded: 1');
+        }
         http_response_code(204);
         exit;
     }
@@ -175,12 +361,24 @@ JS, 'head_top');
             return $blocked;
         }
         $args['from'] = $mailbox;
-        return $args;
+        return $this->reply ? $this->authorize_reply($args) : $args;
     }
 
     public function explain_delivery_error(array $args): array
     {
-        if (($args['error']['label'] ?? null) === 'smtperror') {
+        $label = $args['error']['label'] ?? null;
+        if ($this->receipt) {
+            // These labels occur before DATA. For DATA itself, roundcube 1.7.7 preserves
+            // an explicit 4xx/5xx SMTP reply in vars.msg, otherwise the outcome is uncertain.
+            $refused = in_array($label, ['smtpconnerror', 'smtpautherror', 'smtpfromerror', 'smtptoerror',
+                'smtputf8error', 'smtpsizeerror'], true)
+                || ($label === 'smtperror' && preg_match('/\A\[[45][0-9]{2}\] /', $args['error']['vars']['msg'] ?? ''));
+            if ($refused && !empty($this->bridge('reply-rejected', $this->receipt)['rejected'])) {
+                return ['error' => 'Почтовый сервер отклонил письмо. Чтобы попробовать снова, откройте ответ из заявки.'];
+            }
+            return ['error' => 'Не удалось подтвердить отправку. Проверьте папку «Отправленные» перед повтором.'];
+        }
+        if ($label === 'smtperror') {
             return ['error' => 'Не удалось подтвердить отправку. Перед повтором проверьте папку «Отправленные».'];
         }
 
@@ -189,11 +387,17 @@ JS, 'head_top');
 
     public function deny(): never
     {
+        $this->deny_mail(null);
+    }
+
+    private function deny_mail(?string $reason): never
+    {
         http_response_code(403);
         header('Content-Type: text/html; charset=UTF-8');
         echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Почта CRM</title></head>';
         echo '<body data-crm-mail-denied="true" data-crm-origin="' . htmlspecialchars(getenv('SM_TECHNO_MAIL_CRM_ORIGIN'), ENT_QUOTES) . '"><main><h1>Почта недоступна</h1>';
-        echo '<p>Откройте раздел «Почта» в CRM ещё раз.</p></main>';
+        echo '<p id="crm-mail-denial">' . htmlspecialchars($reason ?? 'Откройте раздел «Почта» в CRM ещё раз.',
+            ENT_QUOTES) . '</p></main>';
         echo '<script src="/webmail/static.php/plugins/crm_mail/bridge.js"></script></body></html>';
         exit;
     }
@@ -218,7 +422,7 @@ JS, 'head_top');
         return true;
     }
 
-    private function bridge(string $action, array $claim): array
+    private function bridge(string $action, array $claim, bool $explain = false): array
     {
         $key = getenv('SM_TECHNO_MAIL_BRIDGE_SECRET');
         if (!$this->opaque($key)) {
@@ -245,6 +449,16 @@ JS, 'head_top');
         $status = curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         curl_close($handle);
 
-        return $status === 200 && is_string($response) ? (json_decode($response, true) ?? []) : [];
+        if (!is_string($response)) {
+            return [];
+        }
+        $result = json_decode($response, true) ?? [];
+        if ($status === 200) {
+            return $result;
+        }
+        if ($explain && in_array($status, [403, 404, 409], true) && is_string($result['detail'] ?? null)) {
+            return ['detail' => $result['detail']];
+        }
+        return [];
     }
 }

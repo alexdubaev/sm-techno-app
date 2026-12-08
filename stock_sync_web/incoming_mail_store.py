@@ -16,7 +16,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from pydantic import ValidationError
 
 from stock_sync_web.bank_parser import normalize_inn
-from stock_sync_web.company_context import CompanyAccessDenied
+from stock_sync_web.company_context import CompanyAccessDenied, CompanyRegistry
 from stock_sync_web import incoming_mail_excel as draft_excel
 from stock_sync_web.incoming_mail_matching import ClientMatch, resolve_incoming_client
 from stock_sync_web.mail_accounts import MailAccount, get_owned_account
@@ -25,7 +25,7 @@ from stock_sync_web.request_lines import RequestLineInput
 
 
 PILOT_USER_ENV = "SM_TECHNO_INCOMING_MAIL_PILOT_USER_ID"
-MAX_MAILBOXES = 20
+MAX_MAILBOXES = 1
 MAX_DRAFTS = 100
 MAX_ITEMS = 300
 UNSET = object()
@@ -118,6 +118,50 @@ def migrate_draft_workflow(conn):
         conn.execute("ALTER TABLE incoming_mail_drafts ADD COLUMN excel_preview TEXT")
 
 
+def activation_migration_present(conn):
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(incoming_mail_activation)")}
+    return {"company_id", "owner_user_id", "enabled", "generation"} <= columns
+
+
+def migrate_activation(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS incoming_mail_activation (
+            company_id TEXT NOT NULL, owner_user_id INTEGER NOT NULL,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), generation TEXT NOT NULL,
+            PRIMARY KEY(company_id,owner_user_id)
+        )"""
+    )
+    try:
+        legacy_owner = int(os.getenv(PILOT_USER_ENV, "").strip())
+    except ValueError:
+        return
+    if not 0 < legacy_owner < 2**63:
+        return
+
+    selections = conn.execute(
+        """SELECT s.company_id, c.enabled, c.generation
+           FROM incoming_mail_selected s JOIN incoming_mail_configuration c
+           ON c.id=1 AND c.owner_user_id=s.owner_user_id WHERE s.owner_user_id=?""",
+        (legacy_owner,),
+    ).fetchall()
+    if not selections or not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_company_memberships'"
+    ).fetchone():
+        return
+    account = CompanyRegistry._account(conn, legacy_owner)
+    if account is not None:
+        conn.executemany(
+            """INSERT INTO incoming_mail_activation(company_id,owner_user_id,enabled,generation)
+               VALUES (?,?,?,?) ON CONFLICT(company_id,owner_user_id) DO NOTHING""",
+            [
+                (row["company_id"], legacy_owner, row["enabled"], row["generation"])
+                for row in selections
+                if CompanyRegistry._company(conn, row["company_id"])
+                and CompanyRegistry._role(conn, row["company_id"], account) == "admin"
+            ],
+        )
+
+
 class IncomingMailAccessDenied(PermissionError):
     pass
 
@@ -135,12 +179,6 @@ class IncomingMailInvalid(ValueError):
 
 
 @dataclass(frozen=True)
-class InventoryEntry:
-    context: Any
-    account: MailAccount
-
-
-@dataclass(frozen=True)
 class Activation:
     company_id: str
     mailbox_id: str
@@ -148,6 +186,17 @@ class Activation:
     enabled_at: str
     uidvalidity: int
     start_uid: int
+
+
+@dataclass(frozen=True)
+class ConfigurationSnapshot:
+    context: Any
+    owner_id: int
+    generation: str | None
+    enabled: bool
+    account: MailAccount | None
+    activation: Activation | None
+    paused: bool
 
 
 @dataclass(frozen=True)
@@ -261,36 +310,27 @@ def _scalar(value):
 class IncomingMailStore:
     """The allowed actor, active company and mailbox IDs are verified for every operation."""
 
-    def __init__(self, registry, *, allowed_user_id=None):
+    def __init__(self, registry):
         self.registry = registry
         self.platform_db = registry.db
-        self._allowed_user_id = allowed_user_id
 
-    @property
-    def allowed_user_id(self):
-        value = self._allowed_user_id
-        if value is None:
-            value = os.getenv(PILOT_USER_ENV, "").strip()
-        try:
-            result = int(value)
-        except (ValueError, TypeError):
-            return None
-        return result if 0 < result <= (2**63 - 1) and not isinstance(value, bool) else None
-
-    def _active_admin(self, platform, owner_id, company_id):
-        if owner_id is None or owner_id != self.allowed_user_id:
-            return False
-        account = self.registry._account(platform, owner_id)
-        return bool(
-            account and self.registry._company(platform, company_id)
-            and self.registry._role(platform, company_id, account) == "admin"
-        )
+    def _role(self, platform, user_id, company_id):
+        account = self.registry._account(platform, user_id)
+        if account and self.registry._company(platform, company_id):
+            return self.registry._role(platform, company_id, account)
+        return None
 
     def _require_owner(self, platform, context):
-        if context.actor["role"] != "admin" or not self._active_admin(
+        if context.actor["role"] not in {"admin", "user", "manager"} or self._role(
             platform, context.actor["id"], context.company_id
-        ):
-            raise IncomingMailAccessDenied("Почтовый пилот недоступен.")
+        ) not in {"admin", "manager"}:
+            raise IncomingMailAccessDenied("Черновики из почты недоступны.")
+
+    def _require_admin(self, platform, actor_id, owner_id, company_id):
+        if self._role(platform, actor_id, company_id) != "admin" or self._role(
+            platform, owner_id, company_id
+        ) not in {"admin", "manager"}:
+            raise IncomingMailAccessDenied("Настройка обработки писем недоступна.")
 
     @contextmanager
     def _company_transaction(self, context, *, write=False, required=True):
@@ -310,128 +350,129 @@ class IncomingMailStore:
                     yield platform, conn
 
     @staticmethod
-    def _configuration(platform, owner_id):
+    def _configuration(platform, owner_id, company_id):
         return platform.execute(
-            "SELECT enabled,generation FROM incoming_mail_configuration WHERE id=1 AND owner_user_id=?",
-            (owner_id,),
+            "SELECT enabled,generation FROM incoming_mail_activation WHERE company_id=? AND owner_user_id=?",
+            (company_id, owner_id),
         ).fetchone()
 
     @staticmethod
-    def _selections(platform, owner_id):
+    def _activation_from_row(row):
+        return Activation(**{field: row[field] for field in Activation.__dataclass_fields__})
+
+    def _selected(self, platform, owner_id, company_id):
+        row = platform.execute(
+            "SELECT * FROM incoming_mail_selected WHERE company_id=? AND owner_user_id=?",
+            (company_id, owner_id),
+        ).fetchone()
+        return self._activation_from_row(row) if row else None
+
+    def _snapshot(self, platform, conn, context, owner_id):
+        company_id = context.company_id
+        state = self._configuration(platform, owner_id, company_id)
+        account = get_owned_account(conn, company_id, owner_id)
+        activation = self._selected(platform, owner_id, company_id) if state and state["enabled"] and account else None
+        if activation and activation.mailbox_id != account.id:
+            activation = None
+        paused = bool(activation and self._cursor(conn, account, activation)[1] == "paused")
+        return ConfigurationSnapshot(
+            context, owner_id, state["generation"] if state else None, bool(state and state["enabled"]),
+            account, activation, paused,
+        )
+
+    def configuration_snapshot(self, context, *, owner_id=None, company_id=None):
+        actor_id = context.actor["id"]
+        owner_id = actor_id if owner_id is None else owner_id
+        company_id = context.company_id if company_id is None else company_id
+        target = context
+        if company_id != context.company_id:
+            # Resolving a company can write its user projection. Authorize before opening it,
+            # then check the target again within the platform/tenant transaction.
+            with self.platform_db.transaction() as platform:
+                platform.execute("BEGIN")
+                self._require_admin(platform, actor_id, owner_id, company_id)
+            try:
+                target = self.registry.resolve({"id": actor_id}, company_id)
+            except CompanyAccessDenied:
+                raise IncomingMailAccessDenied("Настройка обработки писем недоступна.") from None
+        with self._company_transaction(target, required=False) as (platform, conn):
+            self._require_admin(platform, actor_id, owner_id, company_id)
+            return self._snapshot(platform, conn, target, owner_id)
+
+    @staticmethod
+    def settings_view(snapshot):
+        box = snapshot.account
+        selected = snapshot.activation is not None
         return {
-            row["mailbox_id"]: Activation(**{
-                field: row[field] for field in Activation.__dataclass_fields__
-            })
-            for row in platform.execute(
-                "SELECT * FROM incoming_mail_selected WHERE owner_user_id=?",
-                (owner_id,),
-            )
+            "enabled": selected,
+            "mailboxes": [{
+                "id": box.id, "companyId": snapshot.context.company_id,
+                "companyName": snapshot.context.company_name, "address": box.address,
+                "selected": selected,
+                "status": "paused" if snapshot.paused else "active" if selected else "disabled",
+            }] if box is not None else [],
         }
 
-    def configuration_snapshot(self, context):
-        with self.platform_db.transaction() as platform:
-            platform.execute("BEGIN")
-            self._require_owner(platform, context)
-            owner_id = context.actor["id"]
-            state = self._configuration(platform, owner_id)
-            return (
-                state["generation"] if state else None,
-                bool(state and state["enabled"]),
-                self._selections(platform, owner_id),
-            )
-
-    def inventory(self, context):
-        """Resolve tenant contexts outside central transactions (resolve can write a projection)."""
-        owner_id = context.actor["id"]
-        with self.platform_db.transaction() as platform:
-            self._require_owner(platform, context)
-        actor = {"id": owner_id}
-        try:
-            companies = self.registry.list_for_user(actor)
-        except CompanyAccessDenied:
-            raise IncomingMailAccessDenied("Почтовый пилот недоступен.") from None
-        entries = {}
-        for company in companies:
-            if company["role"] != "admin":
-                continue
-            company_id = company["id"]
-            try:
-                selected = context if company_id == context.company_id else self.registry.resolve(actor, company_id)
-            except CompanyAccessDenied:
-                continue
-            with selected.service.db.transaction() as conn:
-                account = get_owned_account(conn, company_id, owner_id)
-            if account is not None:
-                entries[account.id] = InventoryEntry(selected, account)
-        return entries
-
     def settings(self, context):
-        _, enabled, selected = self.configuration_snapshot(context)
-        entries = self.inventory(context)
-        mailboxes = []
-        for box_id, entry in entries.items():
-            activation = selected.get(box_id)
-            status = "active" if enabled and activation else "disabled"
-            if activation and enabled and self.activation_paused(entry, activation):
-                status = "paused"
-            mailboxes.append({
-                "id": box_id, "companyId": entry.context.company_id,
-                "companyName": entry.context.company_name, "address": entry.account.address,
-                "selected": bool(activation), "status": status,
-            })
-        return {"enabled": enabled, "mailboxes": mailboxes}
+        with self._company_transaction(context) as (platform, conn):
+            owner_id = context.actor["id"]
+            snapshot = self._snapshot(platform, conn, context, owner_id)
+            has_draft = snapshot.account is not None or conn.execute(
+                """SELECT 1 FROM incoming_mail_drafts
+                   WHERE company_id=? AND owner_user_id=? AND deleted_at IS NULL LIMIT 1""",
+                (context.company_id, owner_id),
+            ).fetchone() is not None
+            return {**self.settings_view(snapshot), "available": has_draft}
 
-    def activation_paused(self, entry, activation):
-        with entry.context.service.db.transaction() as conn:
-            return self._cursor(conn, entry.account, activation)[1] == "paused"
+    def admin_settings(self, context, owner_id, company_id):
+        return self.settings_view(self.configuration_snapshot(context, owner_id=owner_id, company_id=company_id))
 
-    def save_configuration(self, context, *, expected, enabled, entries, activations):
-        owner_id = context.actor["id"]
-        with self.platform_db.transaction(immediate=True) as platform:
-            self._require_owner(platform, context)
-            state = self._configuration(platform, owner_id)
-            if (state["generation"] if state else None) != expected:
+    def save_configuration(self, context, snapshot, activation):
+        company_id = snapshot.context.company_id
+        owner_id = snapshot.owner_id
+        with self._company_transaction(snapshot.context, write=True, required=False) as (platform, conn):
+            self._require_admin(platform, context.actor["id"], owner_id, company_id)
+            current = self._snapshot(platform, conn, snapshot.context, owner_id)
+            if current.generation != snapshot.generation:
                 raise IncomingMailConflict("Настройки изменились. Обновите страницу.")
-            for box_id, activation in activations.items():
-                entry = entries[box_id]
-                if not self._active_admin(platform, owner_id, activation.company_id):
-                    raise IncomingMailAccessDenied("Ящик недоступен для пилота.")
-                tenant_db = entry.context.service.db
-                if tenant_db.db_path == self.platform_db.db_path:
-                    actual = get_owned_account(platform, activation.company_id, owner_id)
-                else:
-                    with tenant_db.transaction() as conn:
-                        actual = get_owned_account(conn, activation.company_id, owner_id)
-                if actual is None or actual.id != box_id or actual.revision != entry.account.revision:
-                    raise IncomingMailConflict("Подключённый ящик изменился. Обновите страницу.")
-            platform.execute(
-                """INSERT INTO incoming_mail_configuration(id,owner_user_id,enabled,generation) VALUES (1,?,?,?)
-                   ON CONFLICT(id) DO UPDATE SET owner_user_id=excluded.owner_user_id, enabled=excluded.enabled,
-                   generation=excluded.generation""", (owner_id, int(enabled), uuid4().hex)
-            )
-            platform.execute("DELETE FROM incoming_mail_selected")
-            platform.executemany(
-                """INSERT INTO incoming_mail_selected (mailbox_id,company_id,owner_user_id,activation_id,
-                   enabled_at,uidvalidity,start_uid) VALUES (?,?,?,?,?,?,?)""",
-                [
-                    (a.mailbox_id, a.company_id, owner_id, a.activation_id, a.enabled_at, a.uidvalidity, a.start_uid)
-                    for a in activations.values()
-                ],
-            )
-        return self.settings(context)
+            if activation and (
+                current.account is None or current.account.id != activation.mailbox_id
+                or current.account.revision != snapshot.account.revision
+            ):
+                raise IncomingMailConflict("Подключённый ящик изменился. Обновите страницу.")
+
+            if current.enabled != (activation is not None) or current.activation != activation:
+                platform.execute(
+                    """INSERT INTO incoming_mail_activation(company_id,owner_user_id,enabled,generation)
+                       VALUES (?,?,?,?) ON CONFLICT(company_id,owner_user_id) DO UPDATE SET
+                       enabled=excluded.enabled, generation=excluded.generation""",
+                    (company_id, owner_id, int(activation is not None), uuid4().hex),
+                )
+                platform.execute(
+                    "DELETE FROM incoming_mail_selected WHERE company_id=? AND owner_user_id=?",
+                    (company_id, owner_id),
+                )
+                if activation:
+                    platform.execute(
+                        """INSERT INTO incoming_mail_selected(mailbox_id,company_id,owner_user_id,activation_id,
+                           enabled_at,uidvalidity,start_uid) VALUES (?,?,?,?,?,?,?)""",
+                        (activation.mailbox_id, company_id, owner_id, activation.activation_id,
+                         activation.enabled_at, activation.uidvalidity, activation.start_uid),
+                    )
+                current = self._snapshot(platform, conn, snapshot.context, owner_id)
+            return self.settings_view(current)
 
     def polling_selections(self):
-        owner_id = self.allowed_user_id
-        if owner_id is None:
-            return ()
         with self.platform_db.transaction() as platform:
             platform.execute("BEGIN")
-            state = self._configuration(platform, owner_id)
-            if not state or not state["enabled"]:
-                return ()
             return tuple(
-                (owner_id, a) for a in self._selections(platform, owner_id).values()
-                if self._active_admin(platform, owner_id, a.company_id)
+                (row["owner_user_id"], self._activation_from_row(row))
+                for row in platform.execute(
+                    """SELECT s.* FROM incoming_mail_selected s JOIN incoming_mail_activation a
+                       ON a.company_id=s.company_id AND a.owner_user_id=s.owner_user_id
+                       WHERE a.enabled=1 ORDER BY s.company_id,s.owner_user_id"""
+                )
+                if self._role(platform, row["owner_user_id"], row["company_id"]) in {"admin", "manager"}
             )
 
     @staticmethod
@@ -444,10 +485,12 @@ class IncomingMailStore:
         return (int(row["next_uid"]), row["status"]) if row else (activation.start_uid, "active")
 
     def _poll_account(self, platform, conn, owner_id, activation):
-        state = self._configuration(platform, owner_id)
-        if not state or not state["enabled"] or not self._active_admin(platform, owner_id, activation.company_id):
+        state = self._configuration(platform, owner_id, activation.company_id)
+        if not state or not state["enabled"] or self._role(platform, owner_id, activation.company_id) not in {
+            "admin", "manager",
+        }:
             return None
-        selected = self._selections(platform, owner_id).get(activation.mailbox_id)
+        selected = self._selected(platform, owner_id, activation.company_id)
         if selected != activation:
             return None
         account = get_owned_account(conn, activation.company_id, owner_id)
@@ -458,7 +501,7 @@ class IncomingMailStore:
             context = self.registry.resolve({"id": owner_id}, activation.company_id)
         except (CompanyAccessDenied, RuntimeError):
             return None
-        if context.actor["role"] != "admin":
+        if context.actor["role"] not in {"admin", "user", "manager"}:
             return None
         with self._company_transaction(context, required=False) as (platform, conn):
             account = self._poll_account(platform, conn, owner_id, activation)
@@ -529,6 +572,9 @@ class IncomingMailStore:
              extraction.subject[:500] if extraction else "", received_at,
              extraction.body if extraction and is_source else "", draft_id, int(is_source), status),
         ).fetchone()
+        if cursor and extraction and status == "draft":
+            from stock_sync_web.incoming_mail_reply import record_reply_source
+            record_reply_source(conn, cursor["id"], extraction)
         if cursor and extraction and is_source:
             conn.executemany(
                 """INSERT INTO incoming_mail_attachments(id,message_id,filename,content,media_type,parse_status)
@@ -738,7 +784,8 @@ class IncomingMailStore:
                           COUNT(CASE WHEN status='review' AND deleted_at IS NULL THEN 1 END) pending
                    FROM incoming_mail_drafts WHERE company_id=? AND owner_user_id=?""", scope,
             ).fetchone()
-        return {"drafts": drafts, "stats": dict(stats)}
+            available = bool(drafts) or get_owned_account(conn, *scope) is not None
+        return {"drafts": drafts, "stats": dict(stats), "available": available}
 
     @staticmethod
     def _source(row):

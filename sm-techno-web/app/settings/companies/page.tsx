@@ -44,7 +44,7 @@ export default function CompaniesPage() {
                   {manageable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
-              <CompanyMembers key={company.id} company={company} isOwner={isOwner} />
+              <CompanyMembers key={company.id} company={company} isOwner={isOwner} activeCompanyId={companyId} />
             </>
           )}
         </div>

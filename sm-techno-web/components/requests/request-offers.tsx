@@ -3,11 +3,13 @@
 // КП заявки: список созданных КП (номер, «Создано»/«Отправлено», сумма, дата, автор) и кнопка «Создать КП».
 // Сам редактор КП открывается на /commercial-offers/new?request=ID. У снабженца блока нет.
 import Link from 'next/link';
+import { useState } from 'react';
 import { withCompanyNavigation } from '@/lib/company-context';
 import { requestUi } from './request-api';
 import { formatRubles, offerStatusLabel, type RequestOffers } from './request-lines-api';
 import { useRequestData } from './use-request-data';
 import { supplyDate } from '@/components/supply/supply-api';
+import { RequestOfferReply } from './request-offer-reply';
 
 const { button, panel, link } = requestUi;
 
@@ -17,13 +19,16 @@ const blockers = {
   client_archived: 'Клиент заявки в архиве. Восстановите его, чтобы создать КП.',
 } as const;
 
-export function RequestOffersPanel({ requestId, companyId, refreshKey = '', onBindClient }: {
+export function RequestOffersPanel({ requestId, companyId, refreshKey = '', onBindClient, onOfferSent }: {
   requestId: number; companyId: string; refreshKey?: string;
   /** Привязать клиента к заявке: без клиента КП создать нельзя. */
   onBindClient?: () => void;
+  onOfferSent?: () => void;
 }) {
+  const [revision, setRevision] = useState(0);
+  const [sentOffer, setSentOffer] = useState<number>();
   const result = useRequestData<RequestOffers>(
-    `/api/requests/${requestId}/offers?v=${encodeURIComponent(refreshKey)}`, 0, { keepPrevious: true },
+    `/api/requests/${requestId}/offers?v=${encodeURIComponent(refreshKey)}`, revision, { keepPrevious: true },
   );
   const data = result?.data;
   return <section aria-label="КП заявки" className={`${panel} grid min-w-0 gap-3 p-3`}>
@@ -61,6 +66,16 @@ export function RequestOffersPanel({ requestId, companyId, refreshKey = '', onBi
           {formatRubles(offer.total_amount)} · позиций: {offer.line_count} · <time>{supplyDate(offer.created_at)}</time>
           {offer.created_by_name && ` · ${offer.created_by_name}`}
         </p>
+        {offer.mail_reply && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+          {offer.mail_reply.can_launch && !result?.stale
+            ? <RequestOfferReply companyId={companyId} requestId={requestId} offerId={offer.id} onSent={() => {
+              setSentOffer(offer.id);
+              setRevision((value) => value + 1);
+              onOfferSent?.();
+            }} />
+            : <p className="text-sm text-[var(--text-secondary)]">{offer.mail_reply.detail}</p>}
+          {sentOffer === offer.id && <output className="text-sm">КП отправлено клиенту.</output>}
+        </div>}
       </li>)}
     </ul>}
   </section>;

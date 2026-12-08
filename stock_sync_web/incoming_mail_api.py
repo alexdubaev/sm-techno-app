@@ -9,7 +9,7 @@ import sqlite3
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -100,6 +100,8 @@ class PilotInput(BaseModel):
 MailboxId = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 DraftKey = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 ClientId = Annotated[int, Field(gt=0, lt=2**63)]
+AdminTargetUser = Annotated[int, Path(gt=0, lt=2**63)]
+AdminTargetCompany = Annotated[str, Query(alias="targetCompanyId", pattern=r"^[a-f0-9]{32}$")]
 
 
 class ConfigurePilot(PilotInput):
@@ -194,6 +196,23 @@ def create_incoming_mail_router(company_dependency, store, worker, queue_notific
     @router.put("/settings")
     def configure(payload: ConfigurePilot, context: CompanyContext = Depends(company_dependency)):
         return worker.configure(context, enabled=payload.enabled, mailbox_ids=payload.mailboxIds)
+
+    @router.get("/admin/users/{user_id}/settings")
+    def admin_settings(
+        user_id: AdminTargetUser, target_company: AdminTargetCompany,
+        context: CompanyContext = Depends(company_dependency),
+    ):
+        return store.admin_settings(context, user_id, target_company)
+
+    @router.put("/admin/users/{user_id}/settings")
+    def configure_user(
+        user_id: AdminTargetUser, target_company: AdminTargetCompany, payload: ConfigurePilot,
+        context: CompanyContext = Depends(company_dependency),
+    ):
+        return worker.configure(
+            context, enabled=payload.enabled, mailbox_ids=payload.mailboxIds,
+            owner_id=user_id, company_id=target_company,
+        )
 
     @router.get("/drafts")
     def drafts(context: CompanyContext = Depends(company_dependency)):

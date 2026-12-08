@@ -56,9 +56,8 @@ test('both companies keep CRM actions reachable at the available width', async (
   await page.route(/\/api\/crm\/tabs(?:\?|$)/, route => route.fulfill({ json: {
     items: [{ id: 211, name: longName, systemKind: 'custom', sortOrder: 1 }],
   } }));
-  await page.route('**/api/incoming-mail/settings', route => route.fulfill({ json: { enabled: true, mailboxes: [] } }));
   await page.route('**/api/incoming-mail/drafts', route => route.fulfill({ json: {
-    drafts: [], stats: { pending: 123, acceptedUnchanged: 0, acceptedEdited: 0, rejected: 0 },
+    available: true, drafts: [], stats: { pending: 123, acceptedUnchanged: 0, acceptedEdited: 0, rejected: 0 },
   } }));
   const main = page.getByRole('main');
   const nav = page.getByRole('navigation', { name: 'Разделы CRM' });

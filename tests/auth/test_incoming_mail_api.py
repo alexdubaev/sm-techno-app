@@ -19,7 +19,6 @@ def pilot(auth_api, monkeypatch):
     context = registry.resolve(owner, LEGACY_COMPANY_ID)
     insert_mailbox(context, "selected-mailbox")
     mail = MailFixture()
-    monkeypatch.setenv("SM_TECHNO_INCOMING_MAIL_PILOT_USER_ID", str(owner["id"]))
     owner_headers = auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
 
     def patch_worker():
@@ -31,7 +30,7 @@ def pilot(auth_api, monkeypatch):
     return context, owner_headers, mail, patch_worker
 
 
-def test_pilot_routes_are_off_and_private_until_exact_owner_selects_mailbox(auth_api, pilot, monkeypatch):
+def test_incoming_mail_routes_are_off_by_default_and_drafts_remain_private(auth_api, pilot, monkeypatch):
     context, headers, mail, patch_worker = pilot
     client = auth_api.client
     settings = client.get(PILOT_PATH + "/settings", headers=headers)
@@ -39,6 +38,7 @@ def test_pilot_routes_are_off_and_private_until_exact_owner_selects_mailbox(auth
     worker = patch_worker()
     assert settings.json() == {
         "enabled": False,
+        "available": True,
         "mailboxes": [{
             "id": "selected-mailbox", "companyId": LEGACY_COMPANY_ID,
             "companyName": context.company_name, "address": "pilot@company.example",
@@ -61,9 +61,9 @@ def test_pilot_routes_are_off_and_private_until_exact_owner_selects_mailbox(auth
         full_name="Другой администратор",
     )
     different_headers = auth_api.bearer(auth_api.login("different-admin", "different-fixture-password"))
-    denied = client.get(PILOT_PATH + "/settings", headers=different_headers)
-    assert denied.status_code == 403
-    assert denied.headers["cache-control"] == "no-store"
+    unconnected = client.get(PILOT_PATH + "/settings", headers=different_headers)
+    assert unconnected.status_code == 200 and unconnected.json()["available"] is False
+    assert unconnected.headers["cache-control"] == "no-store"
 
     root = message("Запрос запчастей", need_parts())
     root.add_attachment(b"part details", maintype="text", subtype="plain", filename="Детали.txt")
@@ -96,11 +96,11 @@ def test_pilot_routes_are_off_and_private_until_exact_owner_selects_mailbox(auth
     for path in (draft_path, attachment_path):
         wrong_company = client.get(path, headers=tenant_headers)
         wrong_owner = client.get(path, headers=different_headers)
-        assert wrong_company.status_code == 404 and wrong_owner.status_code == 403
+        assert wrong_company.status_code == 404 and wrong_owner.status_code == 404
         assert wrong_company.headers["cache-control"] == wrong_owner.headers["cache-control"] == "no-store"
     assert client.put(
         PILOT_PATH + "/settings", headers=tenant_headers,
-        json={"enabled": True, "mailboxIds": ["selected-mailbox", "unselected-mailbox"]},
+        json={"enabled": True, "mailboxIds": ["unselected-mailbox"]},
     ).status_code == 200
     worker.poll_once()
     assert mail.reads == [("selected-mailbox", 10), ("selected-mailbox", 11), ("unselected-mailbox", 10)]
@@ -110,12 +110,10 @@ def test_pilot_routes_are_off_and_private_until_exact_owner_selects_mailbox(auth
         PILOT_PATH + "/settings", headers=headers, json={"enabled": False, "mailboxIds": []},
     )
     assert disabled.status_code == 200 and not disabled.json()["enabled"]
-    assert len(disabled.json()["mailboxes"]) == 2
+    assert len(disabled.json()["mailboxes"]) == 1
     assert client.get(draft_path, headers=headers).status_code == 200
-    monkeypatch.delenv("SM_TECHNO_INCOMING_MAIL_PILOT_USER_ID")
-    assert client.get(draft_path, headers=headers).status_code == 403
     worker.poll_once()
-    assert len(mail.reads) == 3
+    assert mail.reads[-1] == ("unselected-mailbox", 11)
 
 
 def test_handoff_requires_explicit_owner_choice_and_replays_committed_transfer(auth_api, pilot, monkeypatch):

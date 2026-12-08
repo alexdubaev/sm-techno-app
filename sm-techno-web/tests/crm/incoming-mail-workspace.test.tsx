@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IncomingMailDrafts } from '@/components/incoming-mail/incoming-mail-workspace';
 import { IncomingMailPilotLink } from '@/components/incoming-mail/incoming-mail-pilot-link';
-import { IncomingMailPilotSettings } from '@/components/incoming-mail/incoming-mail-settings';
 import { setActiveCompanyId } from '@/lib/company-context';
 import { server } from '../auth/server';
 
@@ -15,8 +14,6 @@ vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({ companyId: auth.companyId, company: { role: auth.role }, user: { id: 12 } }),
 }));
 
-const mailbox = { id: 'mailbox-1', companyId: 'company-one', companyName: 'Первая компания', address: 'office@example.test', selected: false, status: 'disabled' };
-const otherMailbox = { ...mailbox, id: 'mailbox-2', companyId: 'company-two', companyName: 'Вторая компания', address: 'other@example.test' };
 const stats = { acceptedUnchanged: 3, acceptedEdited: 2, rejected: 1, pending: 25 };
 const summary = { id: 'draft-1', version: 3, status: 'review', subject: 'Тестовый запрос', receivedAt: '2026-12-08T10:00:00Z', newClient: true };
 const details = {
@@ -44,44 +41,6 @@ describe('Почтовый пилот CRM', () => {
     auth.companyId = 'company-one';
     auth.role = 'admin';
     setActiveCompanyId(auth.companyId);
-  });
-
-  it('включает только выбранный ящик и позволяет отключить обработку одним действием', async () => {
-    const user = userEvent.setup();
-    const writes: unknown[] = [];
-    server.use(
-      http.get('/api/incoming-mail/settings', ({ request }) => {
-        assertCompany(request);
-        return HttpResponse.json({ enabled: false, mailboxes: [mailbox, otherMailbox] });
-      }),
-      http.put('/api/incoming-mail/settings', async ({ request }) => {
-        assertCompany(request);
-        const body = await request.json() as { enabled: boolean; mailboxIds: string[] };
-        writes.push(body);
-        return HttpResponse.json({
-          enabled: body.enabled,
-          mailboxes: [mailbox, otherMailbox].map((item) => ({ ...item, selected: body.mailboxIds.includes(item.id) })),
-        });
-      }),
-    );
-    render(<IncomingMailPilotSettings />);
-
-    const first = await screen.findByRole('checkbox', { name: /office@example.test/ });
-    const second = screen.getByRole('checkbox', { name: /other@example.test/ });
-    const processing = screen.getByRole('switch', { name: 'Обработка новых писем' });
-    expect(processing).toBeDisabled();
-    await user.click(first);
-    await user.click(processing);
-    await waitFor(() => expect(processing).toBeChecked());
-    expect(second).not.toBeChecked();
-    expect(writes).toEqual([{ enabled: true, mailboxIds: ['mailbox-1'] }]);
-    await user.click(processing);
-    await waitFor(() => expect(processing).not.toBeChecked());
-    expect(first).toBeChecked();
-    expect(writes).toEqual([
-      { enabled: true, mailboxIds: ['mailbox-1'] },
-      { enabled: false, mailboxIds: ['mailbox-1'] },
-    ]);
   });
 
   it('ищет замену клиента и отправляет черновик только после подтверждения передачи', async () => {
@@ -152,15 +111,15 @@ describe('Почтовый пилот CRM', () => {
     expect(screen.queryByText('Тестовый запрос')).not.toBeInTheDocument();
   });
 
-  it('показывает переход к пилоту только после успешной проверки доступа на сервере', async () => {
-    let response: number;
-    server.use(http.get('/api/incoming-mail/settings', ({ request }) => {
+  it('keeps the queue hidden without an owned mailbox or draft', async () => {
+    const requested = vi.fn();
+    server.use(http.get('/api/incoming-mail/drafts', ({ request }) => {
       assertCompany(request);
-      response = 404;
-      return HttpResponse.json({ detail: 'Настройки недоступны.' }, { status: 404 });
+      requested();
+      return HttpResponse.json({ available: false, drafts: [], stats: { ...stats, pending: 0 } });
     }));
-    render(<IncomingMailPilotLink target="settings" />);
-    await waitFor(() => expect(response).toBe(404));
+    render(<IncomingMailPilotLink />);
+    await waitFor(() => expect(requested).toHaveBeenCalledOnce());
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
@@ -172,10 +131,11 @@ describe('Почтовый пилот CRM', () => {
         response = 503;
         return HttpResponse.json({ detail: 'Повторите попытку.' }, { status: 503 });
       }
-      return HttpResponse.json({ drafts: [], stats: { ...stats, pending: 25 } });
+      return HttpResponse.json({ available: true, drafts: [], stats: { ...stats, pending: 25 } });
     }));
+    auth.role = 'manager';
     const timer = vi.spyOn(window, 'setInterval');
-    const view = render(<IncomingMailPilotLink target="drafts" />);
+    const view = render(<IncomingMailPilotLink />);
     try {
       await waitFor(() => expect(response).toBe(503));
       expect(screen.queryByRole('link')).not.toBeInTheDocument();

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, Plus, Users } from 'lucide-react';
 import { UserList } from './user-list';
 import { UserDetail } from './user-detail';
+import { IncomingMailUserSettings } from './incoming-mail-user-settings';
 import {
   buildUserDraft,
   CreateUserCredentials,
@@ -36,6 +37,10 @@ export type UsersSettingsProps = {
   revealOnecPassword: (id: number) => Promise<RevealedPassword>;
   currentUserId?: number;
   managedCompanies?: readonly Pick<Company, 'id' | 'name'>[];
+  incomingMailScope?: {
+    activeCompanyId: string;
+    companies: readonly Pick<Company, 'id' | 'name'>[];
+  };
   onBack?: () => void;
 };
 
@@ -57,6 +62,7 @@ export function UsersSettings({
   revealOnecPassword,
   currentUserId,
   managedCompanies,
+  incomingMailScope,
   onBack,
 }: UsersSettingsProps) {
   const mobile = useSyncExternalStore(
@@ -377,6 +383,14 @@ export function UsersSettings({
                 disabled={busy || !draft.isActive}
                 onChange={(value) => changeDraft({ managerCompanyAccess: value })} />
             ) : null}
+            {!readOnly && selected?.isActive && (selected.role === 'user' || selected.role === 'admin')
+              && incomingMailScope && incomingMailScope.companies.length > 0 && (
+                <div className={styles.section}>
+                  <IncomingMailUserSettings key={`${selected.id}:${revision}`}
+                    userId={selected.id} activeCompanyId={incomingMailScope.activeCompanyId}
+                    companies={incomingMailScope.companies} disabled={busy} />
+                </div>
+              )}
             <div className={styles.footer}>
               {changed ? (
                 <span className={styles.hint}>
