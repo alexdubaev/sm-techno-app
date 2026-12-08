@@ -196,7 +196,7 @@ def test_attachments_thread_updates_and_explicit_handoff(auth_api):
     worker.poll_once()
     closed = store.get_draft(ctx, draft_id)
     assert closed["status"] == "sent" and len(closed["sources"]) == 2
-    assert store.list_drafts(ctx)["stats"] == {"acceptedUnchanged": 1, "acceptedEdited": 0, "rejected": 0}
+    assert store.list_drafts(ctx)["stats"] == {"acceptedUnchanged": 1, "acceptedEdited": 0, "rejected": 0, "pending": 0}
 
 
 def test_parallel_polls_create_one_local_client_and_two_distinct_drafts(auth_api):

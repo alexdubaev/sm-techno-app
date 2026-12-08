@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sqlite3
 from typing import Annotated
 from urllib.parse import quote
@@ -14,6 +15,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from stock_sync_web.company_context import CompanyContext
+from stock_sync_web import incoming_mail_excel as draft_excel
 from stock_sync_web.incoming_mail_store import (
     MAX_ITEMS,
     MAX_MAILBOXES,
@@ -47,7 +49,9 @@ class IncomingMailRoute(APIRoute):
         async def private_handler(request: Request):
             try:
                 if request.method in {"POST", "PUT", "PATCH"}:
-                    request = await _bounded_request(request)
+                    is_workbook = request.url.path.endswith(("/excel/preview", "/excel/apply"))
+                    limit = draft_excel.MAX_BYTES if is_workbook or request.method == "PATCH" else _BODY_LIMIT
+                    request = await _bounded_request(request, limit=limit)
                 response = await handler(request)
             except RequestValidationError:
                 raise HTTPException(
@@ -70,15 +74,15 @@ class IncomingMailRoute(APIRoute):
         return private_handler
 
 
-async def _bounded_request(request: Request):
+async def _bounded_request(request: Request, *, limit: int):
     lengths = request.headers.getlist("content-length")
     if len(lengths) > 1 or (lengths and (not lengths[0].isascii() or not lengths[0].isdigit())):
         raise HTTPException(400, "Некорректный размер запроса.")
-    if lengths and (len(lengths[0]) > 8 or int(lengths[0]) > _BODY_LIMIT):
+    if lengths and (len(lengths[0]) > 8 or int(lengths[0]) > limit):
         raise HTTPException(413, "Слишком большой запрос.")
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > _BODY_LIMIT:
+        if len(data) + len(chunk) > limit:
             raise HTTPException(413, "Слишком большой запрос.")
         data.extend(chunk)
     body = bytes(data)
@@ -108,9 +112,12 @@ class DraftVersion(PilotInput):
 
 
 class DraftItem(PilotInput):
+    id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     article: str | None = Field(default=None, max_length=64)
     name: str | None = Field(default=None, max_length=160)
     quantity: str | None = Field(default=None, max_length=30)
+    unitPrice: str | None = Field(default=None, max_length=30)
+    comment: str | None = Field(default=None, max_length=draft_excel.COMMENT_LIMIT)
 
 
 class DraftRequisites(PilotInput):
@@ -214,10 +221,48 @@ def create_incoming_mail_router(company_dependency, store, worker, queue_notific
     @router.patch("/drafts/{draft_id}")
     def edit(draft_id: DraftKey, payload: EditDraft, context: CompanyContext = Depends(company_dependency)):
         return store.edit_draft(
-            context, draft_id, version=payload.version, items=[item.model_dump() for item in payload.items],
+            context, draft_id, version=payload.version, items=[item.model_dump(exclude_unset=True) for item in payload.items],
             requisites=payload.requisites.model_dump() if payload.requisites is not None else None,
             client_id=_picked_client(payload),
         )
+
+    @router.get("/drafts/{draft_id}/excel")
+    def download_excel(draft_id: DraftKey, context: CompanyContext = Depends(company_dependency)):
+        return Response(
+            content=store.export_draft_excel(context, draft_id),
+            media_type=draft_excel.CONTENT_TYPE,
+            headers={
+                "Content-Disposition": 'attachment; filename="draft-items.xlsx"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    async def workbook_content(request: Request):
+        if request.headers.get("content-type") not in {draft_excel.CONTENT_TYPE, "application/octet-stream"}:
+            raise HTTPException(422, "Выберите файл Excel (.xlsx).")
+        return await request.body()
+
+    @router.post("/drafts/{draft_id}/excel/preview")
+    def preview_excel(
+        draft_id: DraftKey, context: CompanyContext = Depends(company_dependency),
+        content: bytes = Depends(workbook_content),
+    ):
+        return store.preview_draft_excel(context, draft_id, content)
+
+    @router.post("/drafts/{draft_id}/excel/apply")
+    def apply_excel(
+        draft_id: DraftKey, request: Request, context: CompanyContext = Depends(company_dependency),
+        content: bytes = Depends(workbook_content),
+    ):
+        token = request.headers.get("x-draft-preview-token", "")
+        if not re.fullmatch(r"[a-f0-9]{48}", token):
+            raise IncomingMailInvalid("Подтвердите изменения после предпросмотра Excel.")
+        return store.apply_draft_excel(context, draft_id, content, token)
+
+    @router.post("/drafts/{draft_id}/delete")
+    def delete(draft_id: DraftKey, payload: DraftVersion, context: CompanyContext = Depends(company_dependency)):
+        store.delete_draft(context, draft_id, version=payload.version)
+        return {"deleted": True}
 
     @router.post("/drafts/{draft_id}/reject")
     def reject(draft_id: DraftKey, payload: DraftVersion, context: CompanyContext = Depends(company_dependency)):

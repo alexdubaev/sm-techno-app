@@ -225,7 +225,7 @@ def test_edits_and_rejection_are_company_local_and_version_checked(auth_api, pil
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "rejected" and rejected.json()["replySuggestion"]
     stats = client.get(PILOT_PATH + "/drafts", headers=headers).json()["stats"]
-    assert stats == {"acceptedUnchanged": 0, "acceptedEdited": 0, "rejected": 1}
+    assert stats == {"acceptedUnchanged": 0, "acceptedEdited": 0, "rejected": 1, "pending": 0}
     with context.service.db.transaction() as conn:
         assert conn.execute("SELECT COUNT(*) FROM customer_requests").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM request_supply").fetchone()[0] == 0
