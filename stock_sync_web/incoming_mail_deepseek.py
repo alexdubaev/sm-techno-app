@@ -266,6 +266,23 @@ def _copied_field(value, source_text: str, max_length: int) -> str | None:
     return match.group()
 
 
+def _copied_name(value, source_text: str) -> str | None:
+    try:
+        return _copied_field(value, source_text, 180)
+    except ValueError:
+        # DeepSeek sometimes returns the nominative of a Russian part name.
+        # Keep the actual word from the excerpt if only its ending differs.
+        if type(value) is not str or not re.fullmatch(r"[а-яё]{5,40}", value, re.IGNORECASE) or not _PART.fullmatch(value):
+            raise
+        ending = r"(?:ами|ями|ов|ев|ей|ам|ям|ах|ях|ом|ем|а|я|у|ю|ы|и|е)"
+        matches = tuple(dict.fromkeys(match.group() for match in re.finditer(
+            rf"(?<![\w-]){re.escape(value)}{ending}(?![\w-])", source_text, re.IGNORECASE,
+        )))
+        if len(matches) != 1:
+            raise
+        return matches[0]
+
+
 def _quantity(literal: str, source_text: str, article: str | None, name: str | None) -> str:
     value = _WORD_QUANTITY.get(literal.casefold(), literal.replace(",", "."))
     if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,5})?", value) or Decimal(value) <= 0:
@@ -305,7 +322,7 @@ def _grounded_items(decision: dict | None, snippets: tuple[_Snippet, ...]) -> tu
             return None
         snippet = snippets[source_id - 1]
         article = _copied_field(row["article"], snippet.text, 120)
-        name = _copied_field(row["name"], snippet.text, 180)
+        name = _copied_name(row["name"], snippet.text)
         quantity_literal = _copied_field(row["quantity"], snippet.text, 32)
         quantity = _quantity(quantity_literal, snippet.text, article, name) if quantity_literal else None
         if not article and (not name or _GENERIC_PART.fullmatch(name)):

@@ -181,6 +181,15 @@ def test_model_can_fill_only_the_missing_field_in_a_local_row(extraction, enable
     assert result.classification == "request"
 
 
+def test_model_nominative_name_is_grounded_in_the_printed_russian_inflection(extraction, enabled):
+    connection = FakeConnection(_response_body(_decision(items=[_line(name="подшипник")])))
+
+    result = enrich_mail_extraction(extraction, connection_factory=lambda _: connection)
+
+    assert result.items == (MailItem("SKF6205", "подшипника", "2", "body"),)
+    assert result.classification == "request"
+
+
 def test_positive_result_from_local_ignore_can_create_review_draft(extraction, enabled):
     undecided = replace(extraction, classification="ignore", checks=(), evidence=(("body", "Подскажите, когда сможете привезти SKF6205?"),))
     connection = FakeConnection(_response_body(_decision(items=[_line(name=None, quantity=None)])))
