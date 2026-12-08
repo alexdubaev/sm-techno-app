@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,9 @@ import { draftItemFields } from './incoming-mail-draft-review';
 type DraftWorkbookProps = {
   onDownload: () => void;
   onPreview: (file: File, show: (preview: PilotWorkbookPreview) => void) => void;
-  onApply: (file: File, token: string) => void;
+  onApply: (file: File, token: string) => Promise<'applied' | 'stale' | 'retry'>;
+  version: number;
+  applied: boolean;
   busy: boolean;
   editing: boolean;
   readOnly: boolean;
@@ -18,12 +20,21 @@ type DraftWorkbookProps = {
 
 const maxWorkbookBytes = 1024 * 1024;
 
-export function IncomingMailDraftWorkbook({ onDownload, onPreview, onApply, busy, editing, readOnly }: DraftWorkbookProps) {
+export function IncomingMailDraftWorkbook({
+  onDownload, onPreview, onApply, version, applied, busy, editing, readOnly,
+}: DraftWorkbookProps) {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState<{ file: File; result: PilotWorkbookPreview }>();
+  const statusRef = useRef<HTMLOutputElement>(null);
+  const [preview, setPreview] = useState<{ file: File; result: PilotWorkbookPreview; invalidated?: boolean }>();
   const [fileError, setFileError] = useState<string>();
   const canUpload = !busy && !editing && !readOnly;
+  const stale = preview && (preview.invalidated || preview.result.version !== version);
+  const showApplied = applied && !preview && !fileError;
+
+  useEffect(() => {
+    if (showApplied) statusRef.current?.focus();
+  }, [showApplied]);
 
   function selectFile(file: File) {
     setFileError(undefined);
@@ -33,6 +44,16 @@ export function IncomingMailDraftWorkbook({ onDownload, onPreview, onApply, busy
       return;
     }
     onPreview(file, (result) => setPreview({ file, result }));
+  }
+
+  async function applyPreview() {
+    if (!canUpload || stale || !preview?.result.token) return;
+    const outcome = await onApply(preview.file, preview.result.token);
+    if (outcome === 'applied') {
+      setPreview((current) => current === preview ? undefined : current);
+    } else if (outcome === 'stale') {
+      setPreview((current) => current === preview ? { ...preview, invalidated: true } : current);
+    }
   }
 
   return (
@@ -54,6 +75,11 @@ export function IncomingMailDraftWorkbook({ onDownload, onPreview, onApply, busy
         </> : null}
       </div>
       {fileError ? <p role="alert" className="text-sm text-destructive">{fileError}</p> : null}
+      {showApplied ? (
+        <output ref={statusRef} tabIndex={-1} className="w-fit rounded-sm text-sm focus-visible:outline-2 focus-visible:outline-ring">
+          Изменения из Excel применены.
+        </output>
+      ) : null}
       {preview ? (
         <section aria-labelledby={titleId} className="grid min-w-0 gap-3 rounded-lg border border-[var(--border-color)] bg-muted/30 p-3">
           <div className="grid gap-1">
@@ -62,10 +88,11 @@ export function IncomingMailDraftWorkbook({ onDownload, onPreview, onApply, busy
             <p className="text-sm text-muted-foreground">Сортируйте через заголовки таблицы Excel, чтобы сохранить связь с позициями.</p>
           </div>
           <WorkbookChanges result={preview.result} />
+          {stale ? <p className="text-sm text-muted-foreground">Загрузите Excel снова для нового предпросмотра.</p> : null}
           <div className="flex flex-wrap gap-2">
             {preview.result.token ? (
-              <Button type="button" className="min-h-11 md:min-h-9" disabled={!canUpload}
-                onClick={() => { if (preview.result.token) onApply(preview.file, preview.result.token); }}>
+              <Button type="button" className="min-h-11 md:min-h-9" disabled={!canUpload || stale}
+                onClick={() => { void applyPreview(); }}>
                 Применить изменения
               </Button>
             ) : null}

@@ -180,6 +180,7 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
   const { mutate, mutating } = usePilotMutation(companyId);
   const [error, setError] = useState<string>();
   const [accessDenied, setAccessDenied] = useState(false);
+  const [appliedWorkbookVersion, setAppliedWorkbookVersion] = useState<number>();
   const draft = resource.data;
 
   function showError(failure: unknown) {
@@ -232,8 +233,27 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
   }
 
   function previewExcel(file: File, show: (preview: PilotWorkbookPreview) => void) {
+    setAppliedWorkbookVersion(undefined);
     setError(undefined);
     void mutate((signal) => incomingMailApi.previewExcel(companyId, id, file, signal), show, showError);
+  }
+
+  async function applyExcel(file: File, token: string) {
+    setError(undefined);
+    let stale = false;
+    const applied = await mutate(
+      (signal) => incomingMailApi.applyExcel(companyId, id, file, token, signal),
+      (updated) => {
+        setAppliedWorkbookVersion(updated.version);
+        resource.setData(updated);
+        refreshList();
+      },
+      (failure) => {
+        stale = failure instanceof ApiRequestError && failure.status === 409;
+        showError(failure);
+      },
+    );
+    return applied ? 'applied' : stale ? 'stale' : 'retry';
   }
 
   return (
@@ -256,12 +276,14 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
         renderClientSearch={(choose) => <ClientPicker value={null} onChange={(client) => { if (client) choose(client); }} />}
         renderWorkbook={(editing) => (
           <IncomingMailDraftWorkbook
+            version={draft.version}
+            applied={appliedWorkbookVersion === draft.version}
             editing={editing}
             busy={mutating}
             readOnly={draft.status !== 'review'}
             onDownload={downloadExcel}
             onPreview={previewExcel}
-            onApply={(file, token) => { void run((signal) => incomingMailApi.applyExcel(companyId, id, file, token, signal)); }}
+            onApply={applyExcel}
           />
         )}
         onSaveChanges={save}

@@ -200,11 +200,13 @@ describe('Почтовый пилот CRM', () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith({ version: 3 });
   });
 
-  it('отправляет тот же Excel на применение только после проверки изменений', async () => {
+  it('после сбоя оставляет предпросмотр Excel, а после успешного применения закрывает его', async () => {
     const user = userEvent.setup();
     const apply = vi.fn();
     const token = 'preview-token';
     const updated = { ...details.items[0], unitPrice: '10.05', comment: 'Для клиента' };
+    let finishApply!: () => void;
+    const pendingApply = new Promise<void>((resolve) => { finishApply = resolve; });
     server.use(
       http.get('/api/incoming-mail/drafts', () => HttpResponse.json({ drafts: [summary], stats })),
       http.get('/api/incoming-mail/drafts/draft-1', () => HttpResponse.json(details)),
@@ -218,6 +220,10 @@ describe('Почтовый пилот CRM', () => {
         assertCompany(request);
         expect(request.headers.get('X-Draft-Preview-Token')).toBe(token);
         apply(await request.text());
+        if (apply.mock.calls.length === 1) {
+          return HttpResponse.json({ detail: 'Связь прервалась. Повторите попытку.' }, { status: 503 });
+        }
+        await pendingApply;
         return HttpResponse.json({ ...details, version: 4, items: [updated] });
       }),
     );
@@ -229,8 +235,48 @@ describe('Почтовый пилот CRM', () => {
     expect(await screen.findByRole('heading', { name: 'Изменения из Excel' })).toBeVisible();
     expect(screen.getByText('Для клиента')).toBeVisible();
     expect(apply).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Применить изменения' }));
-    await waitFor(() => expect(apply).toHaveBeenCalledExactlyOnceWith('same-file'));
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Изменения из Excel' })).not.toBeInTheDocument());
+    const confirm = screen.getByRole('button', { name: 'Применить изменения' });
+    await user.click(confirm);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Связь прервалась');
+    expect(confirm).toBeEnabled();
+    expect(screen.getByRole('heading', { name: 'Изменения из Excel' })).toBeVisible();
+    try {
+      await user.click(confirm);
+      await waitFor(() => expect(apply.mock.calls).toEqual([['same-file'], ['same-file']]));
+      expect(confirm).toBeDisabled();
+      expect(screen.getByRole('heading', { name: 'Изменения из Excel' })).toBeVisible();
+    } finally {
+      await act(async () => { finishApply(); });
+    }
+    const status = await screen.findByText('Изменения из Excel применены.');
+    expect(status).toHaveFocus();
+    expect(screen.queryByRole('heading', { name: 'Изменения из Excel' })).not.toBeInTheDocument();
+    expect(screen.getByText('Для клиента')).toBeVisible();
+  });
+
+  it('после конфликта сохраняет изменения для просмотра и отключает повторное применение старого Excel', async () => {
+    const user = userEvent.setup();
+    const updated = { ...details.items[0], unitPrice: '10.05' };
+    server.use(
+      http.get('/api/incoming-mail/drafts', () => HttpResponse.json({ drafts: [summary], stats })),
+      http.get('/api/incoming-mail/drafts/draft-1', () => HttpResponse.json(details)),
+      http.post('/api/incoming-mail/drafts/draft-1/excel/preview', () => HttpResponse.json({
+        version: 3, token: 'preview-token',
+        changes: [{ row: 2, before: details.items[0], after: updated }], errors: [], omitted: [],
+      })),
+      http.post('/api/incoming-mail/drafts/draft-1/excel/apply', () => HttpResponse.json({
+        detail: 'Файл Excel или предпросмотр изменился. Проверьте файл ещё раз.',
+      }, { status: 409 })),
+    );
+    render(<IncomingMailDrafts />);
+    await user.click(await screen.findByRole('button', { name: /^Тестовый запрос/ }));
+    await user.upload(await screen.findByLabelText('Файл Excel'), new File(['same-file'], 'draft.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }));
+    await user.click(await screen.findByRole('button', { name: 'Применить изменения' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('предпросмотр изменился');
+    expect(screen.getByRole('heading', { name: 'Изменения из Excel' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Применить изменения' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Загрузить Excel' })).toBeEnabled();
   });
 });
