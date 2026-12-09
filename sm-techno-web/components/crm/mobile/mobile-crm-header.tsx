@@ -4,6 +4,7 @@ import type { CrmExportScope } from '@/lib/types';
 import {
   ArrowLeft,
   Download,
+  FolderPlus,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -145,6 +146,21 @@ export function MobileCrmHeader({
           onTabChange={onTabChange}
           onOpen={closeActions}
         />
+        {canEditList && !reorderMode ? (
+          <button
+            data-app-action="secondary"
+            type="button"
+            onClick={() => {
+              closeActions();
+              onCreateTab();
+            }}
+            aria-label="+ Новая вкладка"
+            title="Новая вкладка"
+            className={toolbarIconClass}
+          >
+            <FolderPlus aria-hidden="true" className="size-5" />
+          </button>
+        ) : null}
         {!archiveMode ? (
           <button
             data-app-action="secondary"
@@ -322,20 +338,11 @@ export function MobileCrmHeader({
                   </div>
                 ) : null}
 
-                {canEditList ? (
+                {canEditList && tabs.some((tab) => tab.systemKind === 'custom') ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                        Личные вкладки
-                      </p>
-                      <button
-                        type="button"
-                        onClick={onCreateTab}
-                        className="min-h-11 rounded-[10px] px-2 text-[11px] font-bold text-[var(--brand-dark)] hover:bg-[#F6F8FB]"
-                      >
-                        + Новая
-                      </button>
-                    </div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+                      Личные вкладки
+                    </p>
                     <div className="mt-1 grid gap-1">
                       {tabs
                         .filter((tab) => tab.systemKind === 'custom')
@@ -365,11 +372,6 @@ export function MobileCrmHeader({
                             </button>
                           </div>
                         ))}
-                      {tabs.every((tab) => tab.systemKind !== 'custom') ? (
-                        <p className="py-2 text-[11px] text-[var(--text-secondary)]">
-                          Личных вкладок пока нет.
-                        </p>
-                      ) : null}
                     </div>
                   </div>
                 ) : null}

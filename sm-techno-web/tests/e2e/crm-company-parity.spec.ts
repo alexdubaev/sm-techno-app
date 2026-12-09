@@ -142,6 +142,7 @@ async function layoutEdges(workspace: Locator, clientName: string) {
   const firstRow = [
     toolbar.getByRole('link', { name: 'Требуют внимания' }),
     listSelector(toolbar),
+    toolbar.getByRole('button', { name: '+ Новая вкладка', exact: true }),
     toolbar.getByRole('button', { name: /Фильтры и сортировка/ }),
     toolbar.getByRole('button', { name: 'Добавить клиента', exact: true }),
     toolbar.getByLabel('Ещё действия CRM'),
@@ -307,4 +308,79 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await expect(list.getByRole('option', { name: 'Архив 0', exact: true })).toBeVisible();
   await list.getByRole('option', { name: /Общая база.*Активные 3/ }).click();
   await expect(workspace.getByRole('heading', { name: localClient, exact: true })).toBeVisible();
+});
+
+test('a manager creates a personal tab and moves their client in either company', async ({ request, page }, testInfo) => {
+  const adminLogin = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
+  const managerLogin = await request.post('/api/auth/login', { data: { username: 'operator', password: 'operator-e2e-password' } });
+  expect(adminLogin.ok()).toBe(true);
+  expect(managerLogin.ok()).toBe(true);
+  const admin = await adminLogin.json();
+  const manager = await managerLogin.json();
+  const companies = await request.get('/api/companies', { headers: { Authorization: `Bearer ${manager.token}` } });
+  expect(companies.ok()).toBe(true);
+  const sirnice = (await companies.json()).items.find((company: { name: string }) => company.name === 'SIRNICE');
+  expect(sirnice).toBeTruthy();
+  await page.addInitScript((auth) => localStorage.setItem('sm-techno-auth-session', JSON.stringify(auth)), manager);
+  const mobile = page.viewportSize()!.width < 768;
+  const selector = listSelector(page.locator('[data-mobile-crm-workspace]'));
+
+  for (const company of [
+    { id: sirnice.id as string, name: 'SIRNICE' },
+    { id: legacyId, name: 'СМ ТЕХНО' },
+  ]) {
+    const local = company.id !== legacyId;
+    const clientName = `Рабочие вкладки ${company.name} ${testInfo.project.name}`;
+    const tabName = `Поставки ${company.name} ${testInfo.project.name}`;
+    const headers = { Authorization: `Bearer ${local ? admin.token : manager.token}`, 'X-Company-Id': company.id };
+    const created = await request.post('/api/crm/clients', { headers, data: { documentName: clientName } });
+    expect(created.status()).toBe(201);
+    if (local) {
+      const { client } = await created.json();
+      const allocated = await request.put(`/api/crm/clients/${client.id}/allocation`, {
+        headers, data: { managerId: manager.user.id, expectedManagerId: null },
+      });
+      expect(allocated.ok()).toBe(true);
+    }
+
+    await page.goto(`/crm?view=clients&companyId=${company.id}`);
+    const tabs = page.getByRole('navigation', { name: 'Вкладки CRM' });
+    const newTab = page.getByRole('button', { name: '+ Новая вкладка', exact: true });
+    const choose = async (label: string) => {
+      if (mobile) {
+        await selector.click();
+        await page.getByRole('listbox').getByRole('option', { name: label, exact: true }).click();
+      } else {
+        await tabs.getByRole('button', { name: label, exact: true }).click();
+      }
+    };
+    if (!local) {
+      if (mobile) {
+        await selector.click();
+        await expect(page.getByRole('listbox').getByRole('option', { name: /Поставки SIRNICE/ })).toHaveCount(0);
+        await page.keyboard.press('Escape');
+      } else {
+        await expect(tabs.getByRole('button', { name: /Поставки SIRNICE/ })).toHaveCount(0);
+      }
+    }
+    await newTab.click();
+    const editor = page.getByRole('dialog', { name: 'Новая вкладка' });
+    await editor.getByLabel('Название').fill(tabName);
+    await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(editor).toBeHidden();
+    await choose('В работе');
+    const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: clientName, exact: true }) });
+    const row = page.getByRole('row').filter({ hasText: clientName });
+    if (mobile) {
+      await card.getByRole('button', { name: `Ещё действия: ${clientName}` }).click();
+      await page.getByRole('dialog', { name: 'Действия клиента' }).getByRole('button', { name: tabName, exact: true }).click();
+      await expect(card).toHaveCount(0);
+    } else {
+      await row.getByRole('combobox', { name: `Переместить ${clientName} во вкладку` }).selectOption({ label: tabName });
+      await expect(row).toHaveCount(0);
+    }
+    await page.reload();
+    await choose(tabName);
+    await expect(mobile ? card : row).toBeVisible();
+  }
 });
