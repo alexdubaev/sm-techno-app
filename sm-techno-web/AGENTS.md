@@ -6,4 +6,4 @@
 
 Lint: `npm run lint` показывает весь raw output (включая известные 29 react-compiler diagnostics, ожидаем exit 1); CI использует `npm run lint:ci` — строгий гейт к точному versioned baseline `lint-baseline/react-compiler.json` (новый/изменённый/пропавший diagnostic или любая другая lint-диагностика, включая warnings = FAIL).
 
-Деплой отдельно по утверждённому SHA; не публиковать Sites автоматически после merge. Исторические docs/superpowers не входят в текущие инструкции. См. [контуры](../docs/deployment-source-of-truth.md).
+Штатный деплой выполнять по проверенному SHA из `main` на подтверждённый VPS по [порядку выпуска](../docs/release-workflow.md). Sites исключён из [контуров публикации](../docs/deployment-source-of-truth.md). Исторические docs/superpowers не входят в текущие инструкции.

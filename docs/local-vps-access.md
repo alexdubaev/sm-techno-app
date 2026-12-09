@@ -16,7 +16,7 @@ ssh -F "$env:USERPROFILE\.ssh\sm-techno-app.conf" sm-techno-vps
 
 Известный текущий контур — `/srv/sm-techno-test`, Compose project `sm-techno-test`; checkout расположен в `/srv/sm-techno-test/app`. База SQLite находится в `/srv/sm-techno-test/data/stock_sync.db`, файлы — в `/srv/sm-techno-test/storage`, runtime credentials — в `/srv/sm-techno-test/app/.env`. Не раскрывать и не коммитить содержимое `.env` или ключей.
 
-Наличие доступа не разрешает менять SSH-аутентификацию, DNS, proxy/Caddy, другие проекты, контейнеры, сети, тома, рабочую базу или storage. Перед каждым выпуском заново проверять серверный SHA и health. Backup и deployment выполняются отдельно по согласованной процедуре; это описание доступа не подтверждает их выполнение.
+Наличие доступа не разрешает менять SSH-аутентификацию, DNS, proxy/Caddy, другие проекты, контейнеры, сети, тома, рабочую базу или storage. Перед каждым выпуском заново проверять серверный SHA и health. Резервное копирование и выкладку выполнять по [порядку выпуска](release-workflow.md).
 
 ## Проверка backup для отдельного `/storage`
 

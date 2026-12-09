@@ -95,7 +95,7 @@ npx tsc --noEmit --incremental false
 данные во временный каталог. Обязательный запуск этого сценария настроен в
 GitHub Actions на поддерживаемом Linux runner; рабочая база и 1С не используются.
 
-Production-конфигурация и публикация требуют отдельного согласования по SHA: [контуры deployment](docs/deployment-source-of-truth.md). Merge не является командой на деплой.
+Штатный выпуск выполняется по проверенному SHA из `main` на подтверждённый VPS. См. [порядок выпуска](docs/release-workflow.md) и [контуры публикации](docs/deployment-source-of-truth.md).
 
 ## Настройки frontend
 
@@ -140,4 +140,4 @@ restore_db.bat
 
 Тесты используют временные данные и свежий синтетический Fernet-ключ, не рабочие БД/1С. Для E2E нужен Python с requirements-dev.txt (при необходимости путь задаётся SM_TECHNO_TEST_PYTHON) и `npx playwright install chromium`. Не запускать приложение с production-настройками для smoke-тестов.
 
-Исторические планы и отчёты docs/superpowers, sm-techno-web/docs/superpowers и .superpowers не входят в маршрут текущих инструкций. Sites и Vercel исключены из контуров публикации. VPS runbook используется только при отдельно согласованном обслуживании; доступность и runtime SHA VPS требуют проверки.
+Исторические планы и отчёты docs/superpowers, sm-techno-web/docs/superpowers и .superpowers не входят в маршрут текущих инструкций. Sites и Vercel исключены из контуров публикации. Перед выпуском на VPS проверяются доступность и SHA работающего сервиса.
