@@ -110,6 +110,7 @@ describe('desktop CRM list controls', () => {
     expect(within(table).getByRole('link', { name: 'Написать: irina@example.test' })).toHaveAttribute('href', 'mailto:irina@example.test');
 
     await user.selectOptions(selector, 'contact:51');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     expect(within(table).getByText('Менеджер по закупкам')).toBeVisible();
     expect(within(table).getByRole('link', { name: 'Позвонить: +71111111111' })).toHaveAttribute('href', 'tel:+71111111111');

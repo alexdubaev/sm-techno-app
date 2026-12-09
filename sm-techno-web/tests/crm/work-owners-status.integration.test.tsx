@@ -159,7 +159,9 @@ test("renders the work-owner status in desktop primary rows only", async () => {
   expect(within(screen.getByRole("table")).getByText("Иван Петров")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "В работе" }));
   await waitFor(() => expect(screen.queryByRole("columnheader", { name: "В работе" })).not.toBeInTheDocument());
-  expect(screen.queryByText("Иван Петров")).not.toBeInTheDocument();
+  const personalRows = await screen.findByRole("table");
+  expect(within(personalRows).getByText("ООО Тест")).toBeVisible();
+  expect(within(personalRows).queryByText("Иван Петров")).not.toBeInTheDocument();
 });
 
 test("a successful move reloads primary owners and persists the fresh names in the workspace cache", async () => {

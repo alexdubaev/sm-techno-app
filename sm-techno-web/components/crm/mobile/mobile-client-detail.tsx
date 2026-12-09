@@ -470,7 +470,7 @@ function MobileClientDetailContent({
         <div
           role="tablist"
           aria-label="Разделы карточки клиента"
-          className="app-segmented flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border-color)] bg-white px-2"
+          className="app-segmented flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-color)] bg-white px-2"
         >
           {sections.map(([key, label], index) => (
             <button
@@ -502,7 +502,7 @@ function MobileClientDetailContent({
                     | undefined
                 )?.focus();
               }}
-              className={`app-crm-tab min-h-12 shrink-0 border-b-[3px] px-3 text-sm font-semibold outline-offset-[-4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)] ${section === key ? 'border-[var(--brand-yellow)] text-[var(--brand-dark)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+              className={`app-crm-tab min-h-11 min-w-0 grow border-b-[3px] px-2 text-sm font-semibold outline-offset-[-4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)] ${section === key ? 'border-[var(--brand-yellow)] text-[var(--brand-dark)]' : 'border-transparent text-[var(--text-secondary)]'}`}
             >
               {label}
             </button>

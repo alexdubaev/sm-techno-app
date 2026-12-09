@@ -107,9 +107,9 @@ describe("CRM manual dialogs focus contract", () => {
   test("client detail dialog traps focus and restores the row launcher after Escape", async () => {
     const user = userEvent.setup();
     await openWorkspace();
-    const launcher = within(screen.getByRole("row", { name: /ООО Документ/ })).getByRole("button", { name: "Открыть" });
+    const launcher = within(screen.getByRole("row", { name: /ООО Документ/ })).getByRole("button", { name: "ООО Документ" });
     launcher.focus();
-    await user.click(launcher);
+    await user.keyboard("{Enter}");
     const dialog = await screen.findByRole("dialog", { name: "ООО Документ" });
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     for (let index = 0; index < 12; index += 1) await user.tab();

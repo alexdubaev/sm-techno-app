@@ -171,11 +171,9 @@ function CompanyBoard({ companyId, headerSettings, draftsAction, ...slots }: Boa
   })();
   const boardPath = filterQuery ? `/requests?${filterQuery}` : '/requests';
   const requestHref = (id: number) => withCompanyContext(`/requests?request=${id}${filterQuery ? `&${filterQuery}` : ''}`, companyId);
-  // Карточку клиента по ?client= открывает только SIRNICE; у СМ ТЕХНО карточка открывается по ?documents=,
-  // а section=overview открывает её на вкладке с блоком «Заявки», а не на «Документах».
-  const clientPath = fromClient
-    ? company?.isLegacy === true ? `/crm?documents=${clientId}&section=overview` : `/crm?client=${clientId}`
-    : null;
+  // Оба варианта карточки открывают раздел, в котором видны заявки этого клиента.
+  const clientParam = company?.isLegacy === true ? 'documents' : 'client';
+  const clientPath = fromClient ? `/crm?${clientParam}=${clientId}&section=requests` : null;
   const backPath = clientPath ?? (fromCrm ? '/crm' : boardPath);
   const backLabel = clientPath ? 'К карточке клиента' : fromCrm ? 'К ближайшим событиям' : 'К доске заявок';
   const tab = mobileRequestTab(params.get('tab'));

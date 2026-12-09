@@ -127,31 +127,34 @@ for (const company of companies) {
       await expect(coverage).toContainText('восстановлена из прежней отметки');
 
       // Число = длина списка, для каждой метрики с источником.
-      const shownRows = async () => {
-        const list = funnel.getByRole('region', { name: /^Список: / });
+      const listFor = async (id: string) => {
+        const card = funnel.locator(`[data-metric="${id}"]`);
+        const title = await card.getByRole('heading').innerText();
+        const button = card.getByRole('button').first();
+        if (info.project.use.hasTouch) {
+          // The mobile dock overlays the bottom edge of the scrolling dashboard.
+          await button.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await button.tap();
+        } else {
+          await button.click();
+        }
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+        const list = funnel.getByRole('region', { name: `Список: ${title}`, exact: true });
         await expect(list).toBeVisible();
         await expect(list.getByText(/Загрузка/)).toHaveCount(0);
-        if (await list.getByText('Записей нет.').count()) return 0;
-        return Math.max(0, (await list.getByRole('row').count()) - 1);
+        return list;
       };
       const ids = ['supply_response', 'answer_to_send', 'sent_chains', 'no_next_step', 'loss_reasons', 'no_contact_share'];
       for (const id of ids) {
         const card = funnel.locator(`[data-metric="${id}"]`);
         const button = card.getByRole('button').first();
         const expected = digits(await button.textContent());
-        await button.click();
-        await expect.poll(async () => await shownRows(), { message: `метрика ${id}` }).toBe(expected);
-        await expect(funnel.getByRole('region', { name: /^Список: / }).getByText(/Загрузка/)).toHaveCount(0);
+        const list = await listFor(id);
+        if (expected === 0) await expect(list.getByText('Записей нет.', { exact: true })).toBeVisible();
+        await expect(list.locator('tbody').getByRole('row'), `метрика ${id}`).toHaveCount(expected);
       }
 
       // Содержимое известного набора.
-      const listFor = async (id: string) => {
-        await funnel.locator(`[data-metric="${id}"]`).getByRole('button').first().click();
-        const list = funnel.getByRole('region', { name: /^Список: / });
-        await expect(list).toBeVisible();
-        await expect(list.getByText(/Загрузка/)).toHaveCount(0);
-        return list;
-      };
       let list = await listFor('sent_chains');
       for (const offer of [idle, planned, lost, foreign]) await expect(list.getByRole('link', { name: new RegExp(`КП ${offer.number}$`) })).toBeVisible();
       await expect(list.getByRole('link', { name: new RegExp(`КП ${draft.number}$`) })).toHaveCount(0);

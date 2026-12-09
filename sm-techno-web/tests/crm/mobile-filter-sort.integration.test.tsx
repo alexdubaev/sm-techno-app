@@ -16,10 +16,13 @@ import type { CrmWorkspaceClient } from '@/lib/types';
 const auth = vi.hoisted(() => ({
   user: { id: 7, username: 'operator', role: 'user', fullName: 'Оператор' },
   isAdmin: false,
+  company: undefined as { id: string; isLegacy: boolean; capabilities: { onec: boolean } } | undefined,
 }));
 vi.mock('@/components/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
+  downloadCrmExportFile: vi.fn(),
+  requestJsonWithInit: vi.fn(),
   fetchCrmTabs: vi.fn(),
   fetchPrimaryCrmClients: vi.fn(),
   fetchPrimaryCrmArchive: vi.fn(),
@@ -90,6 +93,7 @@ function viewport(width: number) {
 }
 beforeEach(() => {
   auth.isAdmin = false;
+  auth.company = undefined;
   viewportListeners.clear();
   vi.stubGlobal(
     'matchMedia',
@@ -148,6 +152,52 @@ async function ready() {
 }
 
 describe('shared desktop and mobile CRM list controls', () => {
+  test.each([
+    { id: 'legacy', isLegacy: true },
+    { id: 'sirnice', isLegacy: false },
+  ])('manager filters available clients and exports the visible slice in $id', async ({ id, isLegacy }) => {
+    auth.company = { id, isLegacy, capabilities: { onec: isLegacy } };
+    const primary = isLegacy ? clients : clients.map((item) => ({ ...item, workOwners: [] }));
+    vi.mocked(api.fetchPrimaryCrmClients).mockResolvedValue({ items: primary, ownerId: 7, orderVersion: 0 });
+    vi.mocked(api.fetchCrmClients).mockResolvedValue([{
+      ...clients[0], workOwners: [], assignment: { id: 1, tabId: 3, tabName: 'В работе', archivedAt: null },
+    }]);
+    const user = userEvent.setup();
+    await ready();
+    const sheet = await openSheet(user);
+    await user.selectOptions(sheet.getByLabelText('Менеджер'), '7');
+    expect(sheet.queryByLabelText('Закрепление')).not.toBeInTheDocument();
+    await user.selectOptions(sheet.getByLabelText('Город или регион'), 'татарстан');
+    await user.click(sheet.getByRole('button', { name: 'Показать 1 клиента' }));
+    expect(cardNames()).toEqual(['Альфа']);
+
+    expect(mobile().getByRole('button', { name: 'Фильтры и сортировка: 2' })).toBeVisible();
+    viewport(1280);
+    expect(screen.queryByLabelText('Закрепление', { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Город или регион')).toHaveValue('татарстан');
+    const exportSummary = screen.getByText('Выгрузить Excel', { selector: 'summary' });
+    await user.click(exportSummary);
+    const exportView = within(exportSummary.closest('details')!).getByRole('button', { name: 'Текущий срез' });
+    await user.click(exportView);
+    expect(api.downloadCrmExportFile).toHaveBeenLastCalledWith({ scope: 'view', ownerId: 7, clientIds: [3] });
+
+    await user.selectOptions(screen.getByLabelText('Менеджер', { exact: true }), '');
+    await user.selectOptions(screen.getByLabelText('Город или регион'), '');
+    await user.click(exportView);
+    expect(api.downloadCrmExportFile).toHaveBeenLastCalledWith({ scope: 'view', ownerId: 7, clientIds: [8, 3, 5] });
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Вкладки CRM' })).getByRole('button', { name: 'В работе' }));
+    const manager = screen.getByLabelText('Менеджер', { exact: true });
+    await within(manager).findByRole('option', { name: 'Оператор' });
+    expect(screen.getByLabelText('Город или регион')).toHaveValue('');
+    await user.selectOptions(manager, '7');
+    await user.selectOptions(screen.getByLabelText('Город или регион'), 'казань');
+    await user.click(exportView);
+    expect(api.downloadCrmExportFile).toHaveBeenLastCalledWith({ scope: 'view', ownerId: 7, tabId: 3, clientIds: [8] });
+    expect(api.fetchUsers).not.toHaveBeenCalled();
+    expect(api.requestJsonWithInit).not.toHaveBeenCalledWith('/api/crm/queue', expect.anything(), expect.anything());
+  });
+
   test('SM Techno admin can combine the common ownership criteria with the existing contact filters', async () => {
     auth.isAdmin = true;
     const user = userEvent.setup();

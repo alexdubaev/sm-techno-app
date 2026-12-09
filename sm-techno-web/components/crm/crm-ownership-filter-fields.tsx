@@ -3,6 +3,7 @@
 import type { CrmOwnershipFilters } from '@/components/crm/crm-client-list-controls';
 
 export type CrmOwnershipFilterOptions = {
+  showAssignment: boolean;
   managers: ReadonlyMap<number, string>;
   locations: ReadonlyMap<string, string>;
 };
@@ -18,22 +19,24 @@ export function CrmOwnershipFilterFields({ values, options, onChange, disabled }
 }) {
   return (
     <>
-      <label className={labelClass}>
-        Закрепление
-        <select className={fieldClass} value={values.assignment} onChange={(event) => {
-          const assignment = event.target.value as CrmOwnershipFilters['assignment'];
-          onChange({ ...values, assignment, managerId: assignment === 'free' ? '' : values.managerId });
-        }}>
-          <option value="all">Все клиенты</option>
-          <option value="free">Свободные</option>
-          <option value="assigned">Закреплённые</option>
-        </select>
-      </label>
+      {options.showAssignment && (
+        <label className={labelClass}>
+          Закрепление
+          <select className={fieldClass} value={values.assignment} onChange={(event) => {
+            const assignment = event.target.value as CrmOwnershipFilters['assignment'];
+            onChange({ ...values, assignment, managerId: assignment === 'free' ? '' : values.managerId });
+          }}>
+            <option value="all">Все клиенты</option>
+            <option value="free">Свободные</option>
+            <option value="assigned">Закреплённые</option>
+          </select>
+        </label>
+      )}
       <label className={labelClass}>
         Менеджер
         <select className={fieldClass} value={values.managerId} disabled={disabled} onChange={(event) => {
           const managerId = event.target.value;
-          onChange({ ...values, managerId, assignment: managerId ? 'assigned' : values.assignment });
+          onChange({ ...values, managerId, assignment: options.showAssignment && managerId ? 'assigned' : values.assignment });
         }}>
           <option value="">Все менеджеры</option>
           {Array.from(options.managers, ([id, name]) => <option key={id} value={id}>{name}</option>)}

@@ -113,8 +113,8 @@ describe('создание из карточки клиента на доске 
   });
 
   it.each([
-    [false, '/crm?client=12&companyId=company'],
-    [true, '/crm?documents=12&section=overview&companyId=company'],
+    [false, '/crm?client=12&section=requests&companyId=company'],
+    [true, '/crm?documents=12&section=requests&companyId=company'],
   ])('возврат в карточку: СМ ТЕХНО=%s → %s', async (legacy, target) => {
     auth.legacy = legacy;
     const { user, submit } = await openFromClient('Создать заявку');

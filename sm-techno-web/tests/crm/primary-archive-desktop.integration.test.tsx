@@ -171,8 +171,9 @@ describe('desktop primary client archive', () => {
     render(<CrmWorkspace />);
 
     const row = await screen.findByRole('row', { name: /ООО «Агроснаб»/ });
-    await user.click(within(row).getByRole('button', { name: 'Открыть' }));
+    await user.click(row);
     const detail = screen.getByRole('dialog', { name: 'ООО «Агроснаб»' });
+    await user.click(within(detail).getByRole('button', { name: 'Ещё' }));
     await user.click(await within(detail).findByRole('button', { name: 'Архивировать' }));
     expect(
       within(detail).getByText(

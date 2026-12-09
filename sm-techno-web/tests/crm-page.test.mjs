@@ -669,7 +669,6 @@ test("CRM workspace exposes export and client-detail actions backed by the CRM A
   ]);
 
   assert.match(workspace, /Выгрузить Excel/);
-  assert.match(workspace, /Карточка клиента/);
   assert.match(workspace, /Контакты/);
   assert.match(workspace, /История/);
   assert.match(workspace, /Напоминания/);
