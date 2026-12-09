@@ -279,7 +279,7 @@ describe('возврат в карточку клиента', () => {
     const user = userEvent.setup();
     const view = render(<RequestBoard />);
     await user.click(await screen.findByRole('button', { name: 'Отмена' }));
-    expect(nav.replace).toHaveBeenLastCalledWith('/crm?client=12&companyId=company');
+    expect(nav.replace).toHaveBeenLastCalledWith('/crm?client=12&section=requests&companyId=company');
     view.unmount();
 
     nav.go('/requests?client=12&new=1&from=client');
@@ -288,7 +288,7 @@ describe('возврат в карточку клиента', () => {
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(created()).toMatchObject({ client_id: 12 }));
-    await waitFor(() => expect(nav.replace).toHaveBeenLastCalledWith('/crm?client=12&companyId=company'));
+    await waitFor(() => expect(nav.replace).toHaveBeenLastCalledWith('/crm?client=12&section=requests&companyId=company'));
   });
 
   it('прежние ?new=1&from=crm и ?client=ID работают как раньше', async () => {

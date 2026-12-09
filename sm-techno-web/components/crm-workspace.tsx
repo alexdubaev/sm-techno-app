@@ -144,12 +144,15 @@ function CrmWorkspaceEntry() {
   if (rawId !== null) {
     const clientId = Number(rawId);
     if (!/^[1-9][0-9]*$/.test(rawId) || !Number.isSafeInteger(clientId)) return <p role="alert">Некорректная карточка клиента.</p>;
-    return <DocumentClientEntry key={`${company?.id}:${user.id}:${clientId}`} clientId={clientId} showDocuments={search.has("documents") && search.get("section") !== "overview"} />;
+    const requestedSection = search.get("section");
+    const entrySection = requestedSection === "requests" ? "sales"
+      : search.has("documents") && requestedSection !== "overview" ? "documents" : "overview";
+    return <DocumentClientEntry key={`${company?.id}:${user.id}:${clientId}`} clientId={clientId} entrySection={entrySection} />;
   }
   return <CrmWorkspaceFull key={`${company?.id}:${user.id}`} usesAllocation={usesAllocation} />;
 }
 
-function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDocuments: boolean}) {
+function DocumentClientEntry({clientId,entrySection}: {clientId: number; entrySection: "sales" | "documents" | "overview"}) {
   const {user,isAdmin,isObserver,company,companyId}=useAuth();
   const router=useRouter();
   const isMobile=useIsMobile();
@@ -166,7 +169,7 @@ function DocumentClientEntry({clientId,showDocuments}: {clientId: number; showDo
   const client=resolved.client;
   const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined};
   const close=() => router.push(returnHref);
-  return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail {...options} initialSection={showDocuments ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog {...options} initialDocumentsOpen={showDocuments} onClose={close} onChanged={() => {}} />}</div>;
+  return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail key={entrySection} {...options} initialSection={entrySection === "documents" ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog key={entrySection} {...options} initialSection={entrySection} onClose={close} onChanged={() => {}} />}</div>;
 }
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
@@ -1436,10 +1439,9 @@ const detailSections = [
 ] as const;
 type DetailSectionId = (typeof detailSections)[number][0];
 
-type ClientDetailDialogProps = CrmClientDetailControllerOptions & { onClose: () => void; initialDocumentsOpen?: boolean; pipelineCompanyId?: string };
+type ClientDetailDialogProps = CrmClientDetailControllerOptions & { onClose: () => void; initialSection?: DetailSectionId; pipelineCompanyId?: string };
 
-function ClientDetailDialog({ onClose, initialDocumentsOpen=false, pipelineCompanyId, ...controllerOptions }: ClientDetailDialogProps) {
-  const initialSection = initialDocumentsOpen ? "documents" : "overview";
+function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompanyId, ...controllerOptions }: ClientDetailDialogProps) {
   const [section, setSection] = useState<DetailSectionId>(initialSection);
   const [visited, setVisited] = useState<DetailSectionId[]>([initialSection]);
   const bodyRef = useRef<HTMLDivElement>(null);
