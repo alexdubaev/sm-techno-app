@@ -315,6 +315,31 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await expect(workspace.getByRole('heading', { name: localClient, exact: true })).toBeVisible();
 });
 
+async function checkManagerFilters(page: Page, mobile: boolean, city: string, managerId: number) {
+  const filterButton = page.getByRole('button', { name: /Фильтры и сортировка/ });
+  if (mobile) await filterButton.click();
+  const scope = mobile ? page.getByRole('dialog', { name: 'Фильтры и сортировка' }) : page;
+  const location = scope.getByRole('combobox', { name: 'Город или регион' });
+  const assignment = scope.getByRole('combobox', { name: 'Закрепление', exact: true });
+  const manager = scope.getByRole('combobox', { name: 'Менеджер', exact: true });
+  await location.selectOption({ label: city });
+  await manager.selectOption(String(managerId));
+  await expect(assignment).toHaveValue('assigned');
+  if (mobile) await scope.getByRole('button', { name: 'Показать 1 клиента', exact: true }).click();
+  const displayed = page.locator('[data-mobile-crm-card-id], [data-crm-row-id]').filter({ visible: true });
+  await expect(displayed).toHaveCount(1);
+  await expect(displayed).toContainText(city);
+  if (mobile) {
+    await filterButton.click();
+    await scope.getByRole('button', { name: 'Сбросить фильтры' }).click();
+    await scope.getByRole('button', { name: /^Показать/ }).click();
+  } else {
+    await manager.selectOption('');
+    await assignment.selectOption('all');
+    await location.selectOption('');
+  }
+}
+
 test('a manager creates a personal tab and moves their client in either company', async ({ request, page }, testInfo) => {
   const adminLogin = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
   const managerLogin = await request.post('/api/auth/login', { data: { username: 'operator', password: 'operator-e2e-password' } });
@@ -338,7 +363,8 @@ test('a manager creates a personal tab and moves their client in either company'
     const clientName = `Рабочие вкладки ${company.name} ${testInfo.project.name}`;
     const tabName = `Поставки ${company.name} ${testInfo.project.name}`;
     const headers = { Authorization: `Bearer ${local ? admin.token : manager.token}`, 'X-Company-Id': company.id };
-    const created = await request.post('/api/crm/clients', { headers, data: { documentName: clientName } });
+    const city = `Синтетический город ${company.name} ${testInfo.project.name}`;
+    const created = await request.post('/api/crm/clients', { headers, data: { documentName: clientName, city } });
     expect(created.status()).toBe(201);
     if (local) {
       const { client } = await created.json();
@@ -375,8 +401,9 @@ test('a manager creates a personal tab and moves their client in either company'
     await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(editor).toBeHidden();
     await choose(local ? 'Мои клиенты' : 'В работе');
+    await checkManagerFilters(page, mobile, city, manager.user.id);
     const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: clientName, exact: true }) });
-    const row = page.getByRole('row').filter({ hasText: clientName });
+    const row = page.locator('[data-crm-row-id]').filter({ hasText: clientName, visible: true });
     if (mobile) {
       await card.getByRole('button', { name: `Ещё действия: ${clientName}` }).click();
       const actions = page.getByRole('dialog', { name: 'Действия клиента' });
@@ -393,5 +420,65 @@ test('a manager creates a personal tab and moves their client in either company'
     await page.reload();
     await choose(tabName);
     await expect(mobile ? card : row).toBeVisible();
+  }
+});
+
+async function expectNoHorizontalScroll(scope: Locator) {
+  const overflow = await scope.evaluate((root) => {
+    const scrollable = [root, ...root.querySelectorAll<HTMLElement>('*')].filter((element) => {
+      if (!(element instanceof HTMLElement) || !element.clientWidth || !element.getClientRects().length) return false;
+      const mode = getComputedStyle(element).overflowX;
+      return (mode === 'auto' || mode === 'scroll') && element.scrollWidth > element.clientWidth + 1;
+    });
+    return {
+      page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      panels: scrollable.map((element) => ({
+        name: element.getAttribute('aria-label') || element.getAttribute('class') || element.tagName,
+        extraWidth: element.scrollWidth - element.clientWidth,
+      })),
+    };
+  });
+  expect(overflow.page).toBeLessThanOrEqual(1);
+  expect(overflow.panels).toEqual([]);
+}
+
+test('clicking the client row opens its bounded card, while assignment stays in the list', async ({ request, page }, testInfo) => {
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin-e2e-password' } });
+  expect(login.ok()).toBe(true);
+  const session = await login.json();
+  await page.addInitScript((auth) => localStorage.setItem('sm-techno-auth-session', JSON.stringify(auth)), session);
+  await installCrmFixture(page, session.user);
+  await page.goto(`/crm?view=clients&companyId=${sirniceId}`);
+  const client = page.locator('[data-mobile-crm-card-id="1501"], [data-crm-row-id="1501"]').filter({ visible: true });
+  await expect(client).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: localClient, exact: true });
+  await expectNoHorizontalScroll(page.locator('body'));
+  await page.screenshot({ path: testInfo.outputPath('client-list.png'), style: 'nextjs-portal { display: none; }' });
+  const assignment = client.locator('summary').filter({ hasText: 'Закрепление' });
+  await assignment.click();
+  await expect(client.getByRole('combobox', { name: /Ответственный за/ })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await assignment.click();
+
+  // Open the card via passive text rather than its keyboard-accessible company button.
+  await client.getByText(page.viewportSize()!.width < 768 ? 'Свободен' : 'Локальный', { exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expectNoHorizontalScroll(dialog);
+  const viewport = page.viewportSize()!;
+  const bounds = await dialog.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(-1);
+  expect(bounds!.y).toBeGreaterThanOrEqual(-1);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height + 1);
+  await page.screenshot({ path: testInfo.outputPath('client-overview.png'), style: 'nextjs-portal { display: none; }' });
+  if (viewport.width >= 768) {
+    const sections = dialog.getByRole('navigation', { name: 'Разделы карточки клиента' });
+    await expect(sections.getByRole('button', { name: 'Обзор' })).toBeInViewport();
+    await expect(dialog.getByText('Ближайшее напоминание', { exact: true })).toBeInViewport();
+
+    for (const section of ['Реквизиты и контакты', 'Продажи и заявки', 'Документы']) {
+      await sections.getByRole('button', { name: section, exact: true }).click();
+      await expectNoHorizontalScroll(dialog);
+    }
   }
 });

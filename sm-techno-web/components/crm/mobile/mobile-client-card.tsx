@@ -118,7 +118,7 @@ export function MobileClientCard({
         ) : null}
         <div className="min-w-0 flex-1">
           <button
-            type="button"
+            type="button" data-open-client
             onClick={() => onOpen(client)}
             disabled={dragControls !== undefined}
             className="w-full min-w-0 rounded-[8px] text-left outline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:cursor-default"

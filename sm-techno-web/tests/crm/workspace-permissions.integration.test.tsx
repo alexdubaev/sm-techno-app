@@ -52,8 +52,9 @@ describe('desktop workspace and shared write permissions', () => {
   it('creates a call through the desktop controller and reloads the correct owner', async () => {
     render(<CrmWorkspace />);
     const row = await screen.findByRole('row', { name: /ООО Документ/ });
-    fireEvent.click(within(row).getByRole('button', { name: 'Открыть' }));
+    fireEvent.click(row);
     const detail = await screen.findByRole('dialog', { name: 'ООО Документ' });
+    fireEvent.click(within(detail).getByRole('button', { name: 'Звонки и напоминания' }));
     const save = await within(detail).findByRole('button', { name: 'Сохранить результат звонка' });
     fireEvent.click(save);
     expect(api.createCrmEvent).not.toHaveBeenCalled();
@@ -134,11 +135,13 @@ describe('desktop workspace and shared write permissions', () => {
       callbacks.onReorder(42, 2);
     });
     for (const fn of [api.createCrmClient, api.moveCrmClient, api.saveCrmPrimaryRowPreference, api.reorderPrimaryCrmClients]) expect(fn).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('row', { name: /ООО Документ/ })).getByRole('button', { name: 'Открыть' }));
+    fireEvent.click(within(screen.getByRole('row', { name: /ООО Документ/ })).getByRole('button', { name: 'ООО Документ' }));
     const detail = await screen.findByRole('dialog', { name: 'ООО Документ' });
+    fireEvent.click(within(detail).getByRole('button', { name: 'Звонки и напоминания' }));
     expect(await within(detail).findByText('История звонков доступна только для просмотра.')).toBeVisible();
     expect(api.fetchCrmEvents).toHaveBeenLastCalledWith(42, 8);
     expect(within(detail).queryByRole('button', { name: 'Сохранить результат звонка' })).not.toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Ещё' }));
     // Lifecycle management is an intentional admin exception even for a foreign workspace.
     expect(within(detail).getByRole('button', { name: 'Архивировать локального клиента' })).toBeVisible();
   });

@@ -18,6 +18,8 @@ async function openClientSales(page: Page, clientId: number) {
   if ((page.viewportSize()?.width ?? 1600) < 768) {
     await expect(overview).toBeVisible();
     await overview.click();
+  } else {
+    await page.getByRole('button', { name: 'Продажи и заявки' }).click();
   }
   const panel = page.getByRole('region', { name: 'Продажи и поступления клиента' });
   await expect(panel.getByRole('heading', { name: 'Менеджер по продажам' })).toBeVisible();

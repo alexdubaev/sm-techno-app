@@ -1,5 +1,7 @@
 'use client';
 
+import { openClientFromRow } from '@/components/crm/open-client-from-row';
+
 import type { CrmExportScope } from '@/lib/types';
 import {
   useState,
@@ -540,7 +542,7 @@ export function MobileCrmWorkspace({
           ) : clients.length > 0 ? (
             <MobileCrmCardStack>
               {clients.map((client, index) => (
-                <div key={client.id}>
+                <div key={client.id} role="presentation" onClick={openClientFromRow}>
                   {drag?.insertionIndex === index ? <InsertionMarker /> : null}
                   <MobileClientCard
                     activeActionsClientId={activeActionsClientId}
