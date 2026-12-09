@@ -17,7 +17,7 @@ type MobileClientActionsProps = {
   color: string | null;
   isOpen: boolean;
   tabs: CrmTab[];
-  onColor: (client: CrmWorkspaceClient, color: string | null) => void;
+  onColor?: (client: CrmWorkspaceClient, color: string | null) => void;
   onMove: (client: CrmWorkspaceClient, tabId: number) => void;
   onOpenChange: (isOpen: boolean) => void;
 };
@@ -78,39 +78,41 @@ export function MobileClientActions({
               </p>
             ) : null}
           </div>
-          <div className="mt-2 border-t border-[var(--border-color)] pt-2">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-              Цвет карточки
-            </p>
-            <div className="mt-2 grid grid-cols-4 gap-2">
-              {ROW_COLORS.map(([key, label, swatch]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    onColor(client, key);
-                    onOpenChange(false);
-                  }}
-                  aria-label={`Цвет карточки: ${label}`}
-                  aria-pressed={color === key}
-                  title={label}
-                  style={{ backgroundColor: swatch }}
-                  className="size-11 rounded-[9px] border border-black/10 outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
-                />
-              ))}
+          {onColor ? (
+            <div className="mt-2 border-t border-[var(--border-color)] pt-2">
+              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
+                Цвет карточки
+              </p>
+              <div className="mt-2 grid grid-cols-4 gap-2">
+                {ROW_COLORS.map(([key, label, swatch]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      onColor(client, key);
+                      onOpenChange(false);
+                    }}
+                    aria-label={`Цвет карточки: ${label}`}
+                    aria-pressed={color === key}
+                    title={label}
+                    style={{ backgroundColor: swatch }}
+                    className="size-11 rounded-[9px] border border-black/10 outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]"
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onColor(client, null);
+                  onOpenChange(false);
+                }}
+                aria-pressed={color === null}
+                className="mt-2 min-h-11 w-full rounded-[9px] bg-[#F6F8FB] px-2 text-[11px] font-semibold"
+              >
+                Сбросить цвет
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                onColor(client, null);
-                onOpenChange(false);
-              }}
-              aria-pressed={color === null}
-              className="mt-2 min-h-11 w-full rounded-[9px] bg-[#F6F8FB] px-2 text-[11px] font-semibold"
-            >
-              Сбросить цвет
-            </button>
-          </div>
+          ) : null}
         </DialogPopup>
       </DialogPortal>
     </Dialog>

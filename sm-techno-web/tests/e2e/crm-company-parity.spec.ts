@@ -265,6 +265,8 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await expect(selector).toHaveText('В работе');
   await expect(workspace.getByRole('heading', { name: newClient, exact: true })).toBeVisible();
   await selectList(workspace, page, 'Общая база');
+  await expect(workspace.getByRole('button', { name: `Ещё действия: ${newClient}`, exact: true })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: `Ещё действия: ${assignedClient}`, exact: true })).toHaveCount(0);
 
   const filter = workspace.getByRole('button', { name: /Фильтры и сортировка/ });
   await filter.click();
@@ -372,17 +374,22 @@ test('a manager creates a personal tab and moves their client in either company'
     await editor.getByLabel('Название').fill(tabName);
     await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(editor).toBeHidden();
-    await choose('В работе');
+    await choose(local ? 'Мои клиенты' : 'В работе');
     const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: clientName, exact: true }) });
     const row = page.getByRole('row').filter({ hasText: clientName });
     if (mobile) {
       await card.getByRole('button', { name: `Ещё действия: ${clientName}` }).click();
-      await page.getByRole('dialog', { name: 'Действия клиента' }).getByRole('button', { name: tabName, exact: true }).click();
-      await expect(card).toHaveCount(0);
+      const actions = page.getByRole('dialog', { name: 'Действия клиента' });
+      if (local) await expect(actions.getByText('Цвет карточки', { exact: true })).toHaveCount(0);
+      await actions.getByRole('button', { name: tabName, exact: true }).click();
     } else {
       await row.getByRole('combobox', { name: `Переместить ${clientName} во вкладку` }).selectOption({ label: tabName });
-      await expect(row).toHaveCount(0);
     }
+    if (local) {
+      await expect(page.getByText(`Клиент перемещён во вкладку «${tabName}».`, { exact: true }).filter({ visible: true })).toBeVisible();
+      await choose('В работе');
+    }
+    await expect(mobile ? card : row).toHaveCount(0);
     await page.reload();
     await choose(tabName);
     await expect(mobile ? card : row).toBeVisible();
