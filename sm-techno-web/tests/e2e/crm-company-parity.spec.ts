@@ -142,20 +142,21 @@ async function layoutEdges(workspace: Locator, clientName: string) {
   const firstRow = [
     toolbar.getByRole('link', { name: 'Требуют внимания' }),
     listSelector(toolbar),
-    toolbar.getByRole('button', { name: '+ Новая вкладка', exact: true }),
     toolbar.getByRole('button', { name: /Фильтры и сортировка/ }),
     toolbar.getByRole('button', { name: 'Добавить клиента', exact: true }),
     toolbar.getByLabel('Ещё действия CRM'),
   ];
   const search = toolbar.getByRole('searchbox', { name: 'Поиск клиента' });
+  const createTab = toolbar.getByRole('button', { name: '+ Новая вкладка', exact: true });
   const card = workspace.getByRole('article').filter({ hasText: clientName });
-  const [panel, ...boxes] = await Promise.all([toolbar, ...firstRow, search, card].map(async (region) => {
+  const [panel, ...boxes] = await Promise.all([toolbar, ...firstRow, search, createTab, card].map(async (region) => {
     await expect(region).toBeVisible();
     const bounds = await region.boundingBox();
     if (!bounds) throw new Error('Видимый элемент CRM не имеет границ');
     return bounds;
   }));
-  const searchBox = boxes.at(-2)!;
+  const searchBox = boxes.at(-3)!;
+  const createBox = boxes.at(-2)!;
   const cardBox = boxes.at(-1)!;
   for (const box of boxes.slice(0, firstRow.length)) {
     expect(Math.abs(box.y - boxes[0].y)).toBeLessThan(2);
@@ -167,7 +168,9 @@ async function layoutEdges(workspace: Locator, clientName: string) {
   expect(cardBox.y).toBeGreaterThanOrEqual(panel.y + panel.height);
   expect(Math.abs(searchBox.x - boxes[0].x)).toBeLessThan(2);
   const lastButton = boxes[firstRow.length - 1];
-  expect(Math.abs(searchBox.x + searchBox.width - lastButton.x - lastButton.width)).toBeLessThan(2);
+  expect(Math.abs(searchBox.y - createBox.y)).toBeLessThan(2);
+  expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(createBox.x);
+  expect(Math.abs(createBox.x + createBox.width - lastButton.x - lastButton.width)).toBeLessThan(2);
   return [panel, ...boxes].map(({ x, width }) => ({ x, width }));
 }
 
@@ -357,8 +360,9 @@ test('a manager creates a personal tab and moves their client in either company'
     if (!local) {
       if (mobile) {
         await selector.click();
-        await expect(page.getByRole('listbox').getByRole('option', { name: /Поставки SIRNICE/ })).toHaveCount(0);
-        await page.keyboard.press('Escape');
+        const lists = page.getByRole('listbox');
+        await expect(lists.getByRole('option', { name: /Поставки SIRNICE/ })).toHaveCount(0);
+        await lists.getByRole('option', { name: 'Клиенты 1С', exact: true }).click();
       } else {
         await expect(tabs.getByRole('button', { name: /Поставки SIRNICE/ })).toHaveCount(0);
       }

@@ -146,21 +146,6 @@ export function MobileCrmHeader({
           onTabChange={onTabChange}
           onOpen={closeActions}
         />
-        {canEditList && !reorderMode ? (
-          <button
-            data-app-action="secondary"
-            type="button"
-            onClick={() => {
-              closeActions();
-              onCreateTab();
-            }}
-            aria-label="+ Новая вкладка"
-            title="Новая вкладка"
-            className={toolbarIconClass}
-          >
-            <FolderPlus aria-hidden="true" className="size-5" />
-          </button>
-        ) : null}
         {!archiveMode ? (
           <button
             data-app-action="secondary"
@@ -379,7 +364,26 @@ export function MobileCrmHeader({
           </>
         )}
       </div>
-      {searchControl}
+      {!archiveMode ? (
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">{searchControl}</div>
+          {canEditList && !reorderMode ? (
+            <button
+              data-app-action="secondary"
+              type="button"
+              onClick={() => {
+                closeActions();
+                onCreateTab();
+              }}
+              aria-label="+ Новая вкладка"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-color)] bg-white px-2.5 text-xs font-semibold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
+            >
+              <FolderPlus aria-hidden="true" className="size-4" />
+              Новая вкладка
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </header>
   );
 }
