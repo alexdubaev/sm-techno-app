@@ -229,7 +229,7 @@ export function MobileClientCard({
               color={color}
               isOpen={activeActionsClientId === client.id}
               tabs={tabs}
-              onColor={onColor}
+              onColor={usesAllocation && activeTab === 'primary' ? undefined : onColor}
               onMove={onMove}
               onOpenChange={(isOpen) =>
                 onActionsOpenChange(isOpen ? client.id : null)

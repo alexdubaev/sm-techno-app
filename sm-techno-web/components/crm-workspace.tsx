@@ -181,8 +181,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const canEditWorkspace = !isObserver && ownerId === user.id;
   const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
   const [tabs, setTabs] = useState<CrmTab[]>(() => initialWorkspaceCache?.tabs ?? []);
-  const displayTabs = canViewAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
+  const displayTabs = usesAllocation ? tabs.map((tab) => tab.systemKind === "work" ? { ...tab, name: "В работе" } : tab) : tabs;
   const [activeTab, setActiveTab] = useState<ActiveTab>("primary");
+  const isAllocationPrimary = canViewAllocation && activeTab === "primary";
   const [primaryArchiveMode, setPrimaryArchiveMode] = useState<PrimaryArchiveMode>("active");
   const [primaryArchive, setPrimaryArchive] = useState<CrmPrimaryArchiveResponse | null>(null);
   const [isPrimaryArchiveLoading, setIsPrimaryArchiveLoading] = useState(false);
@@ -762,6 +763,10 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     }
   };
 
+  // The shared base also contains clients outside the current personal workspace.
+  const canOrganizeClient = (client: CrmWorkspaceClient) =>
+    canEditWorkspace && (!isAllocationPrimary || Boolean(client.assignment));
+
   const moveClient = async (client: CrmWorkspaceClient, targetTabId: number) => {
     if (!canEditWorkspace) return;
     const target = displayTabs.find((tab) => tab.id === targetTabId);
@@ -773,11 +778,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       if (!isCurrentWorkspaceView(requestTab, requestOwnerId)) return;
       setClients((current) => current.map((item) => item.id === client.id ? { ...item, assignment: savedAssignment } : item));
       setNotice(client.assignment ? `Клиент перемещён во вкладку «${target.name}».` : `Клиент добавлен во вкладку «${target.name}».`);
-      if (requestTab === "primary") {
-        await loadLocalWorkspace("primary", { silent: true });
-      } else {
-        await loadLocalWorkspace(requestTab, { silent: true });
-      }
+      await loadLocalWorkspace(requestTab, { silent: true });
     } catch (cause) {
       if (!isCurrentWorkspaceView(requestTab, requestOwnerId)) return;
       setError(errorMessage(cause, client.assignment ? "Не удалось переместить клиента. Изменение отменено." : "Не удалось добавить клиента во вкладку. Изменение отменено."));
@@ -799,7 +800,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   };
 
   const setRowColor = async (client: CrmWorkspaceClient, colorKey: string | null) => {
-    if (!canEditWorkspace) return;
+    if (!canEditWorkspace || (usesAllocation && activeTab === "primary")) return;
     if (activeTab === "primary") {
       const requestOwnerId = ownerId;
       const previous = client.primaryRowPreference ?? null;
@@ -1035,7 +1036,6 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const isPrimaryArchiveView = canViewAdminData && activeTab === "primary" && primaryArchiveMode === "archive";
   const primaryActiveCount = primaryArchive?.activeCount ?? clients.length;
   const primaryArchivedCount = primaryArchive?.archivedCount ?? 0;
-  const isAllocationPrimary = canViewAllocation && activeTab === "primary";
   const shownClients = isAllocationPrimary ? visibleClients.slice(0, primaryPageSize) : visibleClients;
   const showMore = isAllocationPrimary && visibleClients.length > primaryPageSize ? () => setPrimaryPageSize((size) => size + 50) : undefined;
   const allocationOwnership = ({ id }: CrmWorkspaceClient) => {
@@ -1184,25 +1184,27 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
 
       <div className="mt-4 min-w-0">
         <div className="flex min-w-0 items-center gap-3 border-b border-[var(--border-color)] pb-1">
-          <nav className="crm-tab-strip flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1" aria-label="Вкладки CRM">
-            <TabButton active={activeTab === "primary"} label={primaryLabel} onClick={() => chooseTab("primary")} />
-            {displayTabs.map((tab) => (
-              <div key={tab.id} className="flex shrink-0 items-center gap-1">
-                <TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />
-                {canEditWorkspace && tab.systemKind === "custom" ? (
-                  <>
-                    <button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="grid size-8 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--panel-muted)]">
-                      <Pencil size={14} aria-hidden="true" />
-                    </button>
-                    <button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-red-50">
-                      <X size={15} aria-hidden="true" />
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            ))}
-            {canEditWorkspace ? (
-              <button type="button" aria-label="+ Новая вкладка" onClick={() => openTabEditor("new")} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--panel-muted)]">
+          <nav className="flex min-w-0 flex-1 items-center gap-2" aria-label="Вкладки CRM">
+            <div className="crm-tab-strip flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+              <TabButton active={activeTab === "primary"} label={primaryLabel} onClick={() => chooseTab("primary")} />
+              {displayTabs.map((tab) => (
+                <div key={tab.id} className="flex shrink-0 items-center gap-1">
+                  <TabButton active={activeTab === tab.id} label={tab.name} onClick={() => chooseTab(tab.id)} />
+                  {canEditWorkspace && tab.systemKind === "custom" ? (
+                    <>
+                      <button type="button" aria-label={`Переименовать вкладку ${tab.name}`} onClick={() => openTabEditor(tab)} className="grid size-8 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--panel-muted)]">
+                        <Pencil size={14} aria-hidden="true" />
+                      </button>
+                      <button data-app-action="danger" type="button" aria-label={`Удалить вкладку ${tab.name}`} onClick={() => { setTabPendingDelete(tab); setReplacementTabId(tabs.find((item) => item.systemKind === "work")?.id ?? null); }} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-red-50">
+                        <X size={15} aria-hidden="true" />
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            {canEditWorkspace && !isPrimaryArchiveView ? (
+              <button type="button" aria-label="+ Новая вкладка" onClick={() => openTabEditor("new")} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-white px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--panel-muted)]">
                 <Plus size={15} aria-hidden="true" /> Новая вкладка
               </button>
             ) : null}
@@ -1240,7 +1242,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             {error ? <><Message tone="error">{error}</Message>{!isObserver && error === CRM_SYNC_FAILURE_MESSAGE ? <button data-app-action="danger" type="button" onClick={() => void syncAndReloadWorkspace(activeTab, { manual: true })} disabled={isRefreshing} className="mt-2 h-9 rounded-[9px] border border-[#F9D4D4] bg-white px-3 text-[11px] font-semibold text-[#B91C1C] disabled:opacity-60">Повторить</button> : null}</> : null}
             {notice ? <Message tone="success">{notice}</Message> : null}
             {isAllocationPrimary && allocationError ? <Message tone="error">{allocationError}</Message> : null}
-            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList readOnly={isObserver} usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canEditWorkspace={canEditWorkspace && !isAllocationPrimary} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
+            {isLoading ? <LoadingRows /> : clients.length > 0 && visibleClients.length === 0 ? <FilteredClientEmpty onReset={resetListControls} /> : <ClientList readOnly={isObserver} usesAllocation={usesAllocation} activeTab={activeTab} clients={shownClients} tabs={displayTabs} canOrganizeClient={canOrganizeClient} manualOrderEnabled={isManualOrderAvailable} onColor={setRowColor} onReorder={activeTab === "primary" ? reorderPrimaryClients : reorderPersonalClients} onMove={moveClient} onOpenAssignment={chooseTab} onOpenClient={openDesktopClient} renderAllocation={isAllocationPrimary ? renderAllocation : undefined} ownership={isAllocationPrimary ? allocationOwnership : undefined} />}
             {showMore ? <button type="button" className="mt-3 min-h-11 rounded-xl border border-[var(--border-color)] px-4 text-sm font-semibold" onClick={showMore}>Показать ещё</button> : null}
             </>}
           </div>
@@ -1296,7 +1298,7 @@ function TabButton({ active, label, onClick }: { active: boolean; label: string;
   </button>;
 }
 
-function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canEditWorkspace, manualOrderEnabled, onColor, onReorder, onMove, onOpenAssignment, onOpenClient, renderAllocation, ownership }: { readOnly: boolean; usesAllocation: boolean; activeTab: ActiveTab; clients: CrmWorkspaceClient[]; tabs: CrmTab[]; canEditWorkspace: boolean; manualOrderEnabled: boolean; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onReorder: (clientId: number, insertionIndex: number) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void; renderAllocation?: (client: CrmWorkspaceClient) => ReactNode; ownership?: (client: CrmWorkspaceClient) => string | undefined }) {
+function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canOrganizeClient, manualOrderEnabled, onColor, onReorder, onMove, onOpenAssignment, onOpenClient, renderAllocation, ownership }: { readOnly: boolean; usesAllocation: boolean; activeTab: ActiveTab; clients: CrmWorkspaceClient[]; tabs: CrmTab[]; canOrganizeClient: (client: CrmWorkspaceClient) => boolean; manualOrderEnabled: boolean; onColor: (client: CrmWorkspaceClient, color: string | null) => void; onReorder: (clientId: number, insertionIndex: number) => void; onMove: (client: CrmWorkspaceClient, tabId: number) => void; onOpenAssignment: (tab: ActiveTab) => void; onOpenClient: (client: CrmWorkspaceClient) => void; renderAllocation?: (client: CrmWorkspaceClient) => ReactNode; ownership?: (client: CrmWorkspaceClient) => string | undefined }) {
   const [drag, setDrag] = useState<{ clientId: number; insertionIndex: number } | null>(null);
   const startDrag = (clientId: number) => setDrag({ clientId, insertionIndex: clients.findIndex((client) => client.id === clientId) });
   const cancelDrag = () => setDrag(null);
@@ -1337,8 +1339,8 @@ function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canEdi
   if (!clients.length) return <div className="py-12 text-center"><p className="text-[14px] font-semibold">Клиентов пока нет</p><p className="mt-1 text-[12px] text-[var(--text-secondary)]">Добавьте локального клиента или выберите компанию из «Клиенты 1С».</p></div>;
   return <>
     {manualOrderEnabled ? <p id="crm-manual-order-help" className="sr-only" aria-live="polite">{drag ? "Перемещение активно. Стрелки меняют позицию, Enter сохраняет, Escape отменяет." : "Для перемещения используйте кнопку у строки."}</p> : null}
-    <div className="mt-2 hidden overflow-x-auto lg:block"><Table unstyled className="min-w-[1180px] table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[21%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[17%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
-    <div className="mt-2 grid gap-2 lg:hidden">{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionMarker /> : null}<ClientCard readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canEditWorkspace} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionMarker /> : null}</div>
+    <div className="mt-2 hidden overflow-x-auto lg:block"><Table unstyled className="min-w-[1180px] table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[21%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[17%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canOrganizeClient(client)} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
+    <div className="mt-2 grid gap-2 lg:hidden">{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionMarker /> : null}<ClientCard readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canOrganizeClient(client)} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionMarker /> : null}</div>
   </>;
 }
 
@@ -1400,7 +1402,7 @@ function Contact({ readOnly, contact, client }: { readOnly: boolean; contact: Cr
   return <div className="grid min-w-0 gap-1 text-[10px]">{contact.phone ? <a href={`tel:${contact.phone}`} aria-label={`Позвонить: ${contact.phone}`} className="truncate text-[#174EA6] underline underline-offset-2">{contact.phone}</a> : null}{mailtoHref ? <a href={mailtoHref} aria-label={`Написать: ${contact.email}`} className="truncate text-[#174EA6] underline underline-offset-2">{contact.email}</a> : null}</div>;
 }
 function Status({ status }: { status: CrmWorkspaceClient["syncStatus"] }) { const labels = { synced: "1С", local: "Локальный", pending: "Ожидает отправки", blocked_capability: "Отправка заблокирована", blocked_credentials: "Нужны учётные данные 1С", conflict: "Конфликт", sync_error: "Ошибка", archived: "В архиве" }; const tone = status === "synced" ? "bg-emerald-600 text-white" : status === "pending" ? "bg-amber-500 text-[#312000]" : status === "conflict" || status === "sync_error" || status === "blocked_capability" || status === "blocked_credentials" ? "bg-red-600 text-white" : "bg-slate-700 text-white"; return <span className={`inline-flex rounded-[6px] px-1.5 py-0.5 text-[9px] font-bold ${tone}`}>{labels[status]}</span>; }
-function Actions({ client, color, tabs, canEditWorkspace, onColor, onMove, onOpenClient, allocation }: RowProps) { const tabActionLabel = client.assignment ? "Переместить…" : "Добавить во вкладку…"; return <div className={allocation ? "grid min-w-0 justify-items-start gap-1" : "flex min-w-max items-center gap-1"}><button data-app-action="secondary" type="button" onClick={() => onOpenClient(client)} className="h-7 rounded-[6px] border border-[var(--border-color)] bg-white/80 px-2 text-[10px] font-semibold hover:bg-[#F6F8FB]">Открыть</button>{canEditWorkspace ? <><select aria-label={`${client.assignment ? "Переместить" : "Добавить"} ${client.documentName || client.name} во вкладку`} value="" onChange={(event) => { const target = Number(event.target.value); if (target) onMove(client, target); }} className="h-7 max-w-[126px] rounded-[6px] border border-[var(--border-color)] bg-white/80 px-1.5 text-[10px] font-semibold"><option value="">{tabActionLabel}</option>{tabs.filter((tab) => tab.id !== client.assignment?.tabId).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select><details className="relative"><summary className="flex h-7 cursor-pointer list-none items-center rounded-[6px] border border-[var(--border-color)] bg-white/80 px-2 text-[10px] font-semibold">Цвет</summary><div className="absolute right-0 z-10 mt-1 grid w-[184px] grid-cols-4 gap-1 rounded-[10px] border border-[var(--border-color)] bg-white p-2 shadow-[0_12px_28px_rgba(7,22,46,0.16)]"><button type="button" onClick={() => onColor(client, null)} className={`col-span-4 rounded-[6px] px-2 py-1 text-left text-[10px] ${color === null ? "bg-[#F1F5F9] font-bold" : "hover:bg-[#F8FAFC]"}`}>Сбросить цвет</button>{ROW_COLORS.map(([key, label, swatch]) => <button key={key} type="button" onClick={() => onColor(client, key)} aria-label={`Цвет строки: ${label}`} aria-pressed={color === key} title={label} style={{ backgroundColor: swatch }} className="h-7 rounded-[6px] border border-black/5 outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]" />)}</div></details></> : null}{allocation}</div>; }
+function Actions({ client, color, activeTab, usesAllocation, tabs, canEditWorkspace, onColor, onMove, onOpenClient, allocation }: RowProps) { const tabActionLabel = client.assignment ? "Переместить…" : "Добавить во вкладку…"; return <div className={allocation ? "grid min-w-0 justify-items-start gap-1" : "flex min-w-max items-center gap-1"}><button data-app-action="secondary" type="button" onClick={() => onOpenClient(client)} className="h-7 rounded-[6px] border border-[var(--border-color)] bg-white/80 px-2 text-[10px] font-semibold hover:bg-[#F6F8FB]">Открыть</button>{canEditWorkspace ? <><select aria-label={`${client.assignment ? "Переместить" : "Добавить"} ${client.documentName || client.name} во вкладку`} value="" onChange={(event) => { const target = Number(event.target.value); if (target) onMove(client, target); }} className="h-7 max-w-[126px] rounded-[6px] border border-[var(--border-color)] bg-white/80 px-1.5 text-[10px] font-semibold"><option value="">{tabActionLabel}</option>{tabs.filter((tab) => tab.id !== client.assignment?.tabId).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select>{usesAllocation && activeTab === "primary" ? null : <details className="relative"><summary className="flex h-7 cursor-pointer list-none items-center rounded-[6px] border border-[var(--border-color)] bg-white/80 px-2 text-[10px] font-semibold">Цвет</summary><div className="absolute right-0 z-10 mt-1 grid w-[184px] grid-cols-4 gap-1 rounded-[10px] border border-[var(--border-color)] bg-white p-2 shadow-[0_12px_28px_rgba(7,22,46,0.16)]"><button type="button" onClick={() => onColor(client, null)} className={`col-span-4 rounded-[6px] px-2 py-1 text-left text-[10px] ${color === null ? "bg-[#F1F5F9] font-bold" : "hover:bg-[#F8FAFC]"}`}>Сбросить цвет</button>{ROW_COLORS.map(([key, label, swatch]) => <button key={key} type="button" onClick={() => onColor(client, key)} aria-label={`Цвет строки: ${label}`} aria-pressed={color === key} title={label} style={{ backgroundColor: swatch }} className="h-7 rounded-[6px] border border-black/5 outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]" />)}</div></details>}</> : null}{allocation}</div>; }
 function LoadingRows() { return <div className="mt-4 space-y-2" aria-label="Загрузка клиентов">{[1, 2, 3, 4].map((row) => <div key={row} className="h-16 animate-pulse rounded-[12px] bg-[#F3F6FA]" />)}</div>; }
 function FilteredClientEmpty({ onReset }: { onReset: () => void }) { return <div className="py-12 text-center"><p className="text-[14px] font-semibold">Клиенты не найдены</p><p className="mt-1 text-[12px] text-[var(--text-secondary)]">Измените условия или сбросьте сортировку и фильтры.</p><button data-app-action="secondary" type="button" onClick={onReset} className="mt-3 rounded-[9px] border border-[var(--border-color)] bg-white px-3 py-2 text-[11px] font-semibold text-[var(--brand-dark)] hover:bg-[#F6F8FB]">Сбросить фильтры</button></div>; }
 function Message({ children, tone }: { children: string; tone: "error" | "success" }) { return <div role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"} className={`mt-3 rounded-[10px] border px-3 py-2 text-[11px] ${tone === "error" ? "border-[#F9D4D4] bg-[#FEF2F2] text-[#B91C1C]" : "border-[#BBE6CA] bg-[#F0FDF4] text-[#166534]"}`}>{children}</div>; }

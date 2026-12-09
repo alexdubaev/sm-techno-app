@@ -547,7 +547,7 @@ export function MobileCrmWorkspace({
                     activeTab={activeTab}
                     usesAllocation={usesAllocation}
                     readOnly={readOnly}
-                    canEditWorkspace={canEditWorkspace && !renderCardExtras}
+                    canEditWorkspace={canEditWorkspace && (!renderCardExtras || Boolean(client.assignment))}
                     client={client}
                     color={
                       activeTab === 'primary'
