@@ -166,18 +166,25 @@ describe('shared desktop and mobile CRM list controls', () => {
     await ready();
     const sheet = await openSheet(user);
     await user.selectOptions(sheet.getByLabelText('Менеджер'), '7');
-    expect(sheet.getByLabelText('Закрепление')).toHaveValue('assigned');
+    expect(sheet.queryByLabelText('Закрепление')).not.toBeInTheDocument();
     await user.selectOptions(sheet.getByLabelText('Город или регион'), 'татарстан');
     await user.click(sheet.getByRole('button', { name: 'Показать 1 клиента' }));
     expect(cardNames()).toEqual(['Альфа']);
 
+    expect(mobile().getByRole('button', { name: 'Фильтры и сортировка: 2' })).toBeVisible();
     viewport(1280);
+    expect(screen.queryByLabelText('Закрепление', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Город или регион')).toHaveValue('татарстан');
     const exportSummary = screen.getByText('Выгрузить Excel', { selector: 'summary' });
     await user.click(exportSummary);
     const exportView = within(exportSummary.closest('details')!).getByRole('button', { name: 'Текущий срез' });
     await user.click(exportView);
     expect(api.downloadCrmExportFile).toHaveBeenLastCalledWith({ scope: 'view', ownerId: 7, clientIds: [3] });
+
+    await user.selectOptions(screen.getByLabelText('Менеджер', { exact: true }), '');
+    await user.selectOptions(screen.getByLabelText('Город или регион'), '');
+    await user.click(exportView);
+    expect(api.downloadCrmExportFile).toHaveBeenLastCalledWith({ scope: 'view', ownerId: 7, clientIds: [8, 3, 5] });
 
     await user.click(within(screen.getByRole('navigation', { name: 'Вкладки CRM' })).getByRole('button', { name: 'В работе' }));
     const manager = screen.getByLabelText('Менеджер', { exact: true });

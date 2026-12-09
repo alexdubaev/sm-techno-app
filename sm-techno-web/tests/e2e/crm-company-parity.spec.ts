@@ -324,7 +324,7 @@ async function checkManagerFilters(page: Page, mobile: boolean, city: string, ma
   const manager = scope.getByRole('combobox', { name: 'Менеджер', exact: true });
   await location.selectOption({ label: city });
   await manager.selectOption(String(managerId));
-  await expect(assignment).toHaveValue('assigned');
+  await expect(assignment).toHaveCount(0);
   if (mobile) await scope.getByRole('button', { name: 'Показать 1 клиента', exact: true }).click();
   const displayed = page.locator('[data-mobile-crm-card-id], [data-crm-row-id]').filter({ visible: true });
   await expect(displayed).toHaveCount(1);
@@ -335,7 +335,6 @@ async function checkManagerFilters(page: Page, mobile: boolean, city: string, ma
     await scope.getByRole('button', { name: /^Показать/ }).click();
   } else {
     await manager.selectOption('');
-    await assignment.selectOption('all');
     await location.selectOption('');
   }
 }

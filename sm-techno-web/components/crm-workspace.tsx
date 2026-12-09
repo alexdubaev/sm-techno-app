@@ -206,7 +206,11 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const [sortMode, setSortMode] = useState<CrmSortMode>("manual");
   const [phoneFilter, setPhoneFilter] = useState<PresenceFilter>("all");
   const [emailFilter, setEmailFilter] = useState<PresenceFilter>("all");
-  const [ownershipFilters, setOwnershipFilters] = useState(defaultCrmOwnershipFilters);
+  const [storedOwnershipFilters, setOwnershipFilters] = useState(defaultCrmOwnershipFilters);
+  const ownershipFilters = useMemo(() =>
+    canViewAdminData || storedOwnershipFilters.assignment === "all" ? storedOwnershipFilters
+      : { ...storedOwnershipFilters, assignment: "all" as const },
+  [canViewAdminData, storedOwnershipFilters]);
   const [allocationQueue, setAllocationQueue] = useState<CrmAllocationQueue>();
   const [allocationError, setAllocationError] = useState<string | null>(null);
   const [allocationAction, setAllocationAction] = useState<CrmAllocationAction | null>(null);
@@ -595,15 +599,16 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const ownershipFilterOptions = useMemo(() => {
     if (!canFilterOwnership) return undefined;
     if (isAllocationPrimary && allocationQueue) {
-      return { managers: allocationManagers, locations: getCrmLocationOptions(allocationQueue.locations) };
+      return { showAssignment: canViewAdminData, managers: allocationManagers, locations: getCrmLocationOptions(allocationQueue.locations) };
     }
     return {
+      showAssignment: canViewAdminData,
       managers: new Map(clients.flatMap((client) => getVisibleWorkOwners(client).map((owner) =>
         [owner.userId, owner.fullName || `Сотрудник №${owner.userId}`] as const
       ))),
       locations: getCrmLocationOptions(clients.flatMap(({ city, region }) => [city, region])),
     };
-  }, [allocationManagers, allocationQueue, canFilterOwnership, clients, getVisibleWorkOwners, isAllocationPrimary]);
+  }, [allocationManagers, allocationQueue, canFilterOwnership, canViewAdminData, clients, getVisibleWorkOwners, isAllocationPrimary]);
   const visibleClients = useMemo(
     () => filterAndSortCrmClients(clients, { search, syncFilter, phoneFilter, emailFilter, sortMode, ownership: activeOwnershipFilters, getManagerIds }),
     [activeOwnershipFilters, clients, emailFilter, getManagerIds, phoneFilter, search, sortMode, syncFilter],
@@ -1248,7 +1253,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Почта</span><select value={emailFilter} onChange={(event) => setEmailFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
             </div>
             {ownershipFilterOptions ? (
-              <div className="mt-3 grid grid-cols-3 gap-3">
+              <div className={`mt-3 grid gap-3 ${ownershipFilterOptions.showAssignment ? "grid-cols-3" : "grid-cols-2"}`}>
                 <CrmOwnershipFilterFields values={ownershipFilters} options={ownershipFilterOptions} onChange={applyOwnershipFilters} disabled={isLoading} />
               </div>
             ) : null}
