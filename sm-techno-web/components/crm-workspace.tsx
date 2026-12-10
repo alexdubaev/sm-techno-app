@@ -34,6 +34,7 @@ import {
   type CrmSyncStatus,
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
+import { useDirectClientResponsible } from "@/components/crm/use-direct-client-responsible";
 import { ClientResponsibleLine, CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type ClientResponsible, type CrmAllocationAction, type CrmAllocationQueue } from "@/components/crm/crm-allocation-actions";
 import { REMINDER_PRESETS, reminderPresetDueAt } from "@/components/crm/reminder-presets";
 import { formatLastContact } from "@/components/crm/mobile/mobile-call-context";
@@ -156,9 +157,7 @@ function CrmWorkspaceEntry() {
 }
 
 function DocumentClientEntry({clientId,entrySection}: {clientId: number; entrySection: "sales" | "documents" | "overview"}) {
-  const {user,isAdmin,isObserver,company,companyId}=useAuth();
-  const router=useRouter();
-  const isMobile=useIsMobile();
+  const {user,isAdmin,company,companyId}=useAuth();
   const returnHref = withCompanyContext("/crm?view=clients", companyId);
   const [resolved,setResolved]=useState<{client:CrmWorkspaceClient | null} | null>(null);
   useEffect(() => {
@@ -169,8 +168,15 @@ function DocumentClientEntry({clientId,entrySection}: {clientId: number; entrySe
   if(!resolved) return <p>Проверяем доступ к карточке клиента…</p>;
   if(!resolved.client && company?.isLegacy === false) return <div className="grid gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><p role="alert">Карточка недоступна.</p></div>;
   if(!resolved.client) return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><ClientDocumentsPanel clientId={clientId} isAdmin={isAdmin} /></div>;
-  const client=resolved.client;
-  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined};
+  return <DirectClientCard client={resolved.client} entrySection={entrySection} returnHref={returnHref} />;
+}
+
+function DirectClientCard({client,entrySection,returnHref}: {client: CrmWorkspaceClient; entrySection: "sales" | "documents" | "overview"; returnHref: string}) {
+  const {user,isAdmin,isObserver,canViewAdminData=isAdmin||isObserver,company}=useAuth();
+  const router=useRouter();
+  const isMobile=useIsMobile();
+  const responsible=useDirectClientResponsible({client,userId:user.id,userName:user.fullName || user.username,usesAllocation:company?.isLegacy === false,canViewAdminData,isAdmin});
+  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined,responsible};
   const close=() => router.push(returnHref);
   return <CallCompanyProvider companyId={company?.id}><div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail key={entrySection} {...options} initialSection={entrySection === "documents" ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog key={entrySection} {...options} initialSection={entrySection} onClose={close} onChanged={() => {}} />}</div></CallCompanyProvider>;
 }
@@ -778,11 +784,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
       if (!allocationQueue || !item) return undefined;
       return {
         name: item.managerId === null ? (item.released ? "Откреплён" : "Не назначен") : allocationManagers.get(item.managerId) ?? `Сотрудник №${item.managerId}`,
+        reminderOwnerId: item.managerId ?? undefined,
         transfer: isAllocationAdmin ? { managerId: item.managerId, managers: allocationQueue.managers, onChanged: refreshAfterAllocation } : undefined,
       };
     }
     const owners = getVisibleWorkOwners(client);
-    if (owners.length) return { name: owners.map((owner) => owner.fullName || `Сотрудник №${owner.userId}`).join(", ") };
+    if (owners.length) return { name: owners.map((owner) => owner.fullName || `Сотрудник №${owner.userId}`).join(", "), reminderOwnerId: canViewAdminData ? owners[0].userId : undefined };
     return { name: activeTab !== "primary" && client.assignment ? ownerName : "Не назначен" };
   };
 
@@ -1597,7 +1604,7 @@ function ClientDetailDialog({ onClose: closeDialog, initialSection="overview", p
     removeAssignment,
     confirmExistingLink,
     resolveSyncConflict,
-  } = useCrmClientDetailController({ ...controllerOptions, localCompany: Boolean(pipelineCompanyId) });
+  } = useCrmClientDetailController({ ...controllerOptions, localCompany: Boolean(pipelineCompanyId), reminderOwnerId: responsible?.reminderOwnerId });
   const canRecordCall = canEditWorkspace && !controllerOptions.readOnly && !controllerOptions.primaryArchiveMode;
   // Форма итога живёт в разделе звонков: открываем его и ставим фокус в первое поле.
   const showCallResult = () => {

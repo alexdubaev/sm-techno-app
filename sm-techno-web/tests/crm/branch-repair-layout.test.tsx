@@ -25,5 +25,6 @@ it('request and allocation fields keep 16px text on narrow screens', () => {
 it('mobile client tabs stay on one scrollable row', () => {
   const detail = source('components/crm/mobile/mobile-client-detail.tsx');
   expect(detail).toMatch(/role="tablist"[\s\S]{0,200}flex-nowrap[^"]*overflow-x-auto/);
-  expect(detail).toMatch(/app-crm-tab[^`]*\bshrink-0\b[^`]*whitespace-nowrap/);
+  // Шесть вкладок помещаются в 390 px без полосы прокрутки страницы; на уже экранах полоса прокручивается внутри себя.
+  expect(detail).toMatch(/app-crm-tab[^`]*\bgrow\b[^`]*whitespace-nowrap[^`]*\bpx-1\.5\b[^`]*\btext-xs\b/);
 });

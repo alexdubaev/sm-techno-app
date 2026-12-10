@@ -258,6 +258,8 @@ export function QueueClient({ client, managers, onChanged, readOnly = false }: {
 /** Ответственный за клиента в шапке карточки; «Передать» есть только там, где его даёт распределение. */
 export type ClientResponsible = {
   name: string;
+  /** Пользователь, чьи напоминания нужно показать в карточке админа или наблюдателя. */
+  reminderOwnerId?: number;
   transfer?: {
     managerId: number | null;
     managers: Manager[];

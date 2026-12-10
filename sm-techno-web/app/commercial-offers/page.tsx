@@ -243,7 +243,8 @@ export default function CommercialOffersPage() {
                             </div>
                           ) : null}
                         </td>
-                        <td className="px-3 py-1.5">
+                        {/* Длинная подпись «Закрыто: Выиграно / счёт выставлен» переносится, а не обрезается многоточием. */}
+                        <td className="px-3 py-1.5 [&>span]:rounded-xl [&>span]:py-1 [&_.truncate]:overflow-visible [&_.truncate]:whitespace-normal [&_.truncate]:text-clip [&_.truncate]:break-words">
                           <OfferStageBadge offer={offer} />
                         </td>
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{offerNextStep(offer)}</td>

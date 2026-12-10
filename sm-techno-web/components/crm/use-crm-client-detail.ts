@@ -51,6 +51,8 @@ export type CrmClientDetailControllerOptions = {
   onChanged: (ownerId: number, activeTab: ActiveTab) => void;
   primaryArchiveMode?: boolean;
   localCompany?: boolean;
+  /** Админ и наблюдатель смотрят напоминания ответственного менеджера, а не свои. */
+  reminderOwnerId?: number;
   onPrimaryArchiveChanged?: () => void | Promise<void>;
 };
 
@@ -161,8 +163,10 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     onChanged,
     primaryArchiveMode = false,
     localCompany = false,
+    reminderOwnerId,
     onPrimaryArchiveChanged,
   } = options;
+  const remindersOwnerId = reminderOwnerId ?? ownerId;
   const canEditWorkspace = requestedCanEditWorkspace && !primaryArchiveMode;
   const canManageReminders = requestedCanManageReminders && !primaryArchiveMode;
   const canResolveSyncConflicts = requestedCanResolveSyncConflicts && !primaryArchiveMode && !localCompany;
@@ -217,9 +221,9 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
   }, [currentClient.id, ownerId]);
 
   const refreshReminders = useCallback(async () => {
-    const items = await fetchCrmReminders(ownerId);
+    const items = await fetchCrmReminders(remindersOwnerId);
     setReminders(items.filter((reminder) => reminder.clientId === currentClient.id && reminder.status === "active"));
-  }, [currentClient.id, ownerId]);
+  }, [currentClient.id, remindersOwnerId]);
 
   const refreshCallHistory = () => {
     void Promise.all([fetchCrmEvents(currentClient.id, ownerId), refreshReminders()]).then(
@@ -243,7 +247,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
       fetchCrmContacts(currentClient.id, ownerId),
       fetchCrmEvents(currentClient.id, ownerId),
       fetchCrmClientNote(currentClient.id, ownerId),
-      fetchCrmReminders(ownerId),
+      fetchCrmReminders(remindersOwnerId),
       fetchCrmAudit(currentClient.id, ownerId),
       !readOnly && !localCompany && currentClient.linkedCounterpartyId === null
         ? fetchCrmLinkCandidates(currentClient.id, ownerId)
@@ -269,7 +273,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     return () => {
       active = false;
     };
-  }, [currentClient.id, currentClient.linkedCounterpartyId, localCompany, ownerId, primaryArchiveMode, readOnly]);
+  }, [currentClient.id, currentClient.linkedCounterpartyId, localCompany, ownerId, primaryArchiveMode, readOnly, remindersOwnerId]);
 
   const saveContact = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -428,7 +432,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     setIsSaving("reminder");
     setError(null);
     try {
-      const saved = await createCrmReminder(currentClient.id, { dueAt: moscowInputToUtc(reminderDueAt) }, ownerId);
+      const saved = await createCrmReminder(currentClient.id, { dueAt: moscowInputToUtc(reminderDueAt) }, remindersOwnerId);
       setReminders((current) => current.map((item) => item.id === temporary.id ? saved : item));
       setReminderDueAt("");
       notifyChanged();
@@ -449,8 +453,8 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     setError(null);
     let transitionSucceeded = false;
     try {
-      if (action === "complete") await completeCrmReminder(reminder.id, reminder.updatedAt, ownerId);
-      else await cancelCrmReminder(reminder.id, reminder.updatedAt, ownerId);
+      if (action === "complete") await completeCrmReminder(reminder.id, reminder.updatedAt, remindersOwnerId);
+      else await cancelCrmReminder(reminder.id, reminder.updatedAt, remindersOwnerId);
       transitionSucceeded = true;
       notifyChanged();
       await Promise.all([refreshReminders(), refreshAudit()]);
@@ -472,7 +476,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
     setIsSaving("reminder");
     setError(null);
     try {
-      const saved = await rescheduleCrmReminder(currentClient.id, reminder.id, { dueAt: moscowInputToUtc(dueAtLocal), expectedUpdatedAt: reminder.updatedAt }, ownerId);
+      const saved = await rescheduleCrmReminder(currentClient.id, reminder.id, { dueAt: moscowInputToUtc(dueAtLocal), expectedUpdatedAt: reminder.updatedAt }, remindersOwnerId);
       setReminders((current) =>
         current.map((item) => (item.id === saved.id ? saved : item)),
       );
