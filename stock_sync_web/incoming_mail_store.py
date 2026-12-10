@@ -551,8 +551,10 @@ class IncomingMailStore:
                 return 0
             saved = 0
             for skipped in batch.skipped:
-                if skipped.reason == "message_too_large":
-                    extraction = unreadable_mail(skipped.uid, "Письмо слишком велико для полного разбора. Проверьте оригинал во входящих.")
+                if skipped.reason in {"message_too_large", "invalid_message_response"}:
+                    reason = ("Размер исходного письма с почтовым кодированием превышает 48 МиБ."
+                              if skipped.reason == "message_too_large" else "Почтовый сервер не вернул письмо полностью.")
+                    extraction = unreadable_mail(skipped.uid, reason + " Проверьте оригинал во входящих.")
                     draft_id = self._create_draft(conn, target, extraction)
                     received_at = skipped.internal_date.astimezone(timezone.utc).isoformat() if skipped.internal_date else None
                     self._record_message(conn, target, skipped.uid, received_at, extraction, draft_id, True, skipped.reason)
@@ -610,18 +612,28 @@ class IncomingMailStore:
         thread_id = self._thread_draft_id(conn, target, extraction) or self._deleted_original_id(conn, target, extraction)
         if thread_id:
             draft = conn.execute(
-                "SELECT status,review_fields,deleted_at FROM incoming_mail_drafts WHERE id=?", (thread_id,),
+                "SELECT status,review_fields,deleted_at,client_id FROM incoming_mail_drafts WHERE id=?", (thread_id,),
             ).fetchone()
             if draft["status"] != "review" or draft["deleted_at"]:
                 self._record_message(conn, target, uid, received_at, extraction, thread_id, False, "closed_thread")
                 return 0
             self._record_message(conn, target, uid, received_at, extraction, thread_id, True, "clarification")
-            fields = list(dict.fromkeys([
-                *json.loads(draft["review_fields"]), "В переписке появилось уточнение. Проверьте новый источник.",
-            ]))
+            fields = [*json.loads(draft["review_fields"]), "В переписке появилось уточнение. Проверьте новый источник.",
+                      *extraction.checks]
+            if extraction.requisites.inn or extraction.requisites.kpp:
+                match = self._match(conn, target, extraction, asdict(extraction.requisites))
+                if match.mode == "existing_tax_id":
+                    client = conn.execute("SELECT document_name,full_name,name FROM crm_clients WHERE id=?",
+                                          (match.client_id,)).fetchone()
+                    name = client["document_name"] or client["full_name"] or client["name"]
+                    fields.append(f"Реквизиты из уточнения совпали с карточкой «{name}».")
+                    if draft["client_id"] and draft["client_id"] != match.client_id:
+                        fields.append("В черновике выбран другой клиент. Сверьте карточку перед передачей.")
+                else:
+                    fields.append("Реквизиты из уточнения требуют проверки: однозначного совпадения в CRM нет.")
             conn.execute(
                 """UPDATE incoming_mail_drafts SET version=version+1,updated_at=?,review_fields=?
-                   WHERE id=?""", (_utcnow(), _json(fields), thread_id)
+                   WHERE id=?""", (_utcnow(), _json(list(dict.fromkeys(fields))), thread_id)
             )
             return 0
         if extraction.classification not in ("request", "review"):
@@ -680,6 +692,8 @@ class IncomingMailStore:
                 if inn and normalize_inn(row["inn"]) == inn
             ]
             result = resolve_incoming_client("", requisites, rows)
+            if result.create_local and not extraction.allow_client_creation:
+                return ClientMatch("review")
             if result.create_local and any(
                 normalize_inn(row[0]) == inn for row in conn.execute(
                     "SELECT inn FROM crm_clients WHERE inn IS NOT NULL AND (is_inactive<>0 OR crm_archived_at IS NOT NULL)"

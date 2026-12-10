@@ -8,13 +8,16 @@ import ssl
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from typing import Iterator
 
+from stock_sync_web.incoming_mail_extraction import MAX_MESSAGE_BYTES
 from stock_sync_web.mail_accounts import PROVIDERS, TIMEOUT, MailAccount, account_password
 
 
-DEFAULT_MAX_MESSAGE_BYTES = 5 * 1024 * 1024
-DEFAULT_MAX_BATCH_BYTES = 10 * 1024 * 1024
+DEFAULT_MAX_MESSAGE_BYTES = MAX_MESSAGE_BYTES
+DEFAULT_MAX_BATCH_BYTES = MAX_MESSAGE_BYTES
+_FETCH_CHUNK_BYTES = 1024 * 1024
 MAX_UIDS_PER_BATCH = 100
 _MAX_UID = 2**32 - 1
 _UIDVALIDITY_PATTERN = re.compile(rb"^[0-9]{1,10}$")
@@ -163,12 +166,14 @@ def _fetch_metadata(connection, uid: int) -> tuple[datetime, int]:
     returned_uids = _FETCH_UID_PATTERN.findall(header)
     raw_date = _INTERNALDATE_PATTERN.search(header)
     raw_size = _SIZE_PATTERN.search(header)
-    if len(returned_uids) != 1 or int(returned_uids[0]) != uid or raw_date is None or raw_size is None:
+    if len(returned_uids) != 1 or int(returned_uids[0]) != uid:
         raise MailReadError("invalid_response")
+    if raw_date is None or raw_size is None:
+        raise MailReadError("invalid_message_response")
     try:
         internal_date = _parse_internal_date(raw_date[1])
-    except (UnicodeError, ValueError, OverflowError):
-        raise MailReadError("invalid_response") from None
+    except (KeyError, UnicodeError, ValueError, OverflowError, MailReadError):
+        raise MailReadError("invalid_message_response") from None
     size = int(raw_size[1])
     return internal_date, size
 
@@ -196,9 +201,8 @@ def _parse_internal_date(value: bytes) -> datetime:
     )
 
 
-def _fetch_message(connection, uid: int, declared_size: int, max_message_bytes: int) -> bytes:
-    partial_limit = max_message_bytes + 1
-    query = f"(UID BODY.PEEK[]<0.{partial_limit}>)"
+def _fetch_part(connection, uid: int, offset: int, count: int) -> bytes:
+    query = f"(UID BODY.PEEK[]<{offset}.{count}>)"
     status, response = connection.uid("FETCH", str(uid), query)
     if status != "OK":
         raise MailReadError("temporary_failure")
@@ -216,19 +220,30 @@ def _fetch_message(connection, uid: int, declared_size: int, max_message_bytes: 
     metadata = b" ".join([header, *trailing])
     returned_uids = _FETCH_UID_PATTERN.findall(metadata)
     literal = _BODY_LITERAL_PATTERN.search(header)
-    if (
-        len(returned_uids) != 1
-        or int(returned_uids[0]) != uid
-        or literal is None
-        or (literal[1] and int(literal[1]) != 0)
-        or int(literal[2]) != len(raw)
-    ):
+    if len(returned_uids) != 1 or int(returned_uids[0]) != uid:
         raise MailReadError("invalid_response")
-    if len(raw) > max_message_bytes:
-        raise MailReadError("message_too_large")
-    if len(raw) != declared_size:
-        raise MailReadError("invalid_response")
+    if literal is None or int(literal[1] or 0) != offset or int(literal[2]) != len(raw):
+        raise MailReadError("invalid_message_response")
     return raw
+
+
+def _fetch_message(connection, uid: int, declared_size: int, max_message_bytes: int) -> bytes:
+    buffer = BytesIO()
+    while True:
+        offset = buffer.tell()
+        remaining = declared_size - offset
+        # The final extra byte detects providers that understated RFC822.SIZE.
+        count = remaining + 1 if remaining <= _FETCH_CHUNK_BYTES else _FETCH_CHUNK_BYTES
+        part = _fetch_part(connection, uid, offset, count)
+        if offset + len(part) > max_message_bytes:
+            raise MailReadError("message_too_large")
+        if len(part) != min(remaining, _FETCH_CHUNK_BYTES):
+            raise MailReadError("invalid_message_response")
+        if offset == 0 and len(part) == remaining:
+            return part
+        buffer.write(part)
+        if len(part) == remaining:
+            return buffer.getvalue()
 
 
 def read_new_messages(
@@ -268,26 +283,24 @@ def read_new_messages(
             total_bytes = 0
             next_uid = end_uid + 1
             for uid in _search_uids(connection, start_uid, end_uid):
-                internal_date, declared_size = _fetch_metadata(connection, uid)
-                if internal_date <= enabled_at:
-                    skipped.append(SkippedMessage(uid, "delivered_before_enable"))
-                    continue
-                if declared_size > max_message_bytes:
-                    skipped.append(SkippedMessage(uid, "message_too_large", internal_date))
-                    continue
-                if total_bytes + declared_size > max_batch_bytes:
-                    next_uid = uid
-                    break
+                internal_date = None
                 try:
+                    internal_date, declared_size = _fetch_metadata(connection, uid)
+                    if internal_date <= enabled_at:
+                        skipped.append(SkippedMessage(uid, "delivered_before_enable"))
+                        continue
+                    if declared_size > max_message_bytes:
+                        skipped.append(SkippedMessage(uid, "message_too_large", internal_date))
+                        continue
+                    if total_bytes + declared_size > max_batch_bytes:
+                        next_uid = uid
+                        break
                     raw = _fetch_message(connection, uid, declared_size, max_message_bytes)
                 except MailReadError as exc:
-                    if exc.code != "message_too_large":
+                    if exc.code not in {"invalid_message_response", "message_too_large"}:
                         raise
                     skipped.append(SkippedMessage(uid, exc.code, internal_date))
                     continue
-                if total_bytes + len(raw) > max_batch_bytes:
-                    next_uid = uid
-                    break
                 messages.append(ReceivedMessage(uid, internal_date, raw))
                 total_bytes += len(raw)
 

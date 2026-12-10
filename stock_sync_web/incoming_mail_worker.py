@@ -21,12 +21,13 @@ _PARSE_BUDGET_SECONDS = 18.0
 class IncomingMailWorker:
     def __init__(
         self, store, *, read_batch=read_new_messages, read_boundary=establish_boundary,
-        extract=extract_incoming_mail,
+        extract=extract_incoming_mail, enrich=None,
     ):
         self.store = store
         self.read_batch = read_batch
         self.read_boundary = read_boundary
         self.extract = extract
+        self.enrich = enrich
 
     def configure(self, context, *, enabled, mailbox_ids, owner_id=None, company_id=None):
         snapshot = self.store.configuration_snapshot(context, owner_id=owner_id, company_id=company_id)
@@ -86,6 +87,12 @@ class IncomingMailWorker:
                 return 0
             try:
                 extraction = self.extract(received.raw)
+                if self.enrich is not None:
+                    def still_current():
+                        return self.store.poll_is_current(target)
+                    if not still_current():
+                        return 0
+                    extraction = self.enrich(extraction, activation.company_id, still_current)
             except IncomingMailLimitError:
                 extraction = unreadable_mail(received.uid, "Письмо удалось прочитать лишь частично. Проверьте оригинал во входящих.", received.raw)
             except (MemoryError, OSError, sqlite3.Error):

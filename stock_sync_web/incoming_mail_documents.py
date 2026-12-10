@@ -16,10 +16,11 @@ from document_runtime.broker import BrokerConverter
 from document_runtime.errors import ExtractionError
 from stock_sync_web.assistant_extraction import DocumentSourceReader, FORMATS
 from stock_sync_web.assistant_storage import UploadLimits
+from stock_sync_web.incoming_mail_extraction import MAX_MESSAGE_BYTES
 
 
 _LIMITS = UploadLimits(
-    max_bytes=5 * 1024 * 1024,
+    max_bytes=MAX_MESSAGE_BYTES,
     max_expanded_bytes=24 * 1024 * 1024,
     max_pages=12,
     max_pixels=24_000_000,

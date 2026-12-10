@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import re
 import time
+import mimetypes
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from email import policy
+from email.feedparser import BytesFeedParser
 from email.header import decode_header, make_header
+from email.message import EmailMessage
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import PurePath
 
 
-MAX_MESSAGE_BYTES = 15 * 1024 * 1024
-MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
-MAX_ATTACHMENT_COUNT = 10
+# Budget for the entire MIME representation including transfer encoding. A 32 MiB
+# binary document fits even with base64 line wrapping and normal mail headers.
+MAX_MESSAGE_BYTES = 48 * 1024 * 1024
+_MIME_OBJECT_BUDGET = 8192
 MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 MAX_SHEETS = 10
 MAX_ROWS = 5000
@@ -116,6 +120,7 @@ class MailExtraction:
     evidence: tuple[tuple[str, str], ...] = ()
     model_eligible: bool = False
     reply_address: str | None = None
+    allow_client_creation: bool = True
 
 
 class IncomingMailLimitError(ValueError):
@@ -621,7 +626,7 @@ def _read_attachment(filename, payload, media_type, deadline, checks):
         return ()
 
 
-def unreadable_mail(uid: int, reason: str, raw: bytes = b"") -> MailExtraction:
+def unreadable_mail(uid: int | None, reason: str, raw: bytes = b"") -> MailExtraction:
     subject = ""
     sender = None
     try:
@@ -631,7 +636,7 @@ def unreadable_mail(uid: int, reason: str, raw: bytes = b"") -> MailExtraction:
     except (ValueError, TypeError, IndexError, AttributeError, LookupError, RecursionError):
         pass
     return MailExtraction(
-        classification="review", subject=subject or f"Входящее письмо № {uid}", sender=sender,
+        classification="review", subject=subject or (f"Входящее письмо № {uid}" if uid is not None else "Входящее письмо"), sender=sender,
         message_id=None, in_reply_to=None, references=(), body="", items=(), attachments=(),
         requisites=MailRequisites(), checks=(reason,),
     )
@@ -643,8 +648,22 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
         raise IncomingMailLimitError("message_size_limit")
 
     checks: list[str] = []
+    part_count = 0
+
+    def message_part(*, policy):
+        nonlocal part_count
+        part_count += 1
+        if part_count > _MIME_OBJECT_BUDGET:
+            raise IncomingMailLimitError("mime_complexity")
+        return EmailMessage(policy=policy)
+
     try:
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        parser = BytesFeedParser(policy=policy.default.clone(message_factory=message_part))
+        for offset in range(0, len(raw), 65536):
+            parser.feed(raw[offset:offset + 65536])
+        message = parser.close()
+    except IncomingMailLimitError:
+        return unreadable_mail(None, "Структура письма слишком сложна для разбора. Проверьте оригинал во входящих.", raw)
     except Exception:
         message = None
         checks.append("Письмо не удалось полностью разобрать.")
@@ -676,8 +695,9 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
             media_type = part.get_content_type().casefold()
             is_nested_message = media_type == "message/rfc822"
             is_attachment = bool(is_nested_message or filename or part.get_content_disposition() == "attachment")
-            if not is_attachment and media_type.startswith("image/"):
-                filename = 'image.' + media_type.partition('/')[2]
+            if not is_attachment and media_type not in {"text/plain", "text/html"}:
+                # Inline scans and documents often have neither a disposition nor a name.
+                filename = "attachment" + (mimetypes.guess_extension(media_type) or "")
                 is_attachment = True
             if is_attachment:
                 if is_nested_message:
@@ -686,10 +706,6 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
                     filename = filename or "attached-message.eml"
                 else:
                     payload = part.get_payload(decode=True) or b""
-                if len(attachments) >= MAX_ATTACHMENT_COUNT:
-                    raise IncomingMailLimitError("attachment_count_limit")
-                if len(payload) > MAX_ATTACHMENT_BYTES:
-                    raise IncomingMailLimitError("attachment_size_limit")
                 texts = ()
                 if document_size < MAX_BODY_CHARS and time.monotonic() < deadline:
                     try:

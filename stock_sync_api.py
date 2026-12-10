@@ -49,8 +49,7 @@ from stock_sync_web.settings import DEFAULT_SETTINGS
 from stock_sync_web.crm_export import build_crm_export_xlsx
 from stock_sync_web.company_api import create_company_router
 from stock_sync_web.incoming_mail_api import create_incoming_mail_router, run_incoming_mail_poller
-from stock_sync_web.incoming_mail_deepseek import enrich_mail_extraction
-from stock_sync_web.incoming_mail_extraction import extract_incoming_mail
+from stock_sync_web.incoming_mail_triage import enrich_for_company
 from stock_sync_web.incoming_mail_store import IncomingMailStore
 from stock_sync_web.incoming_mail_worker import IncomingMailWorker
 from stock_sync_web.mail_api import MailRoute, create_mail_router
@@ -858,12 +857,8 @@ app.include_router(create_request_supply_router(get_requests_context, _queue_req
 app.include_router(create_request_telegram_router(get_requests_context, get_company_registry))
 
 
-def _extract_for_incoming_mail_pilot(raw):
-    return enrich_mail_extraction(extract_incoming_mail(raw))
-
-
 INCOMING_MAIL_STORE = IncomingMailStore(get_company_registry())
-INCOMING_MAIL_WORKER = IncomingMailWorker(INCOMING_MAIL_STORE, extract=_extract_for_incoming_mail_pilot)
+INCOMING_MAIL_WORKER = IncomingMailWorker(INCOMING_MAIL_STORE, enrich=enrich_for_company)
 app.include_router(create_incoming_mail_router(
     _get_company_context, INCOMING_MAIL_STORE, INCOMING_MAIL_WORKER, _queue_request_telegram,
 ))

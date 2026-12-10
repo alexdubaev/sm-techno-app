@@ -2,6 +2,8 @@
 
 This procedure covers the personal mailbox overlay only. Push notifications are a separate release. A mailbox belongs to one CRM user in one company; acceptance must not imply shared or company mailboxes.
 
+The backend variable `SM_TECHNO_INCOMING_MAIL_FILE_COMPANIES` lists the comma-separated company IDs whose owner has authorized sending original inbound attachments to DeepSeek. The approved production companies are СМ ТЕХНО and SIRNICE. The mailbox must also have processing enabled. Images go directly in the vision request. Documents uploaded through the Files API are deleted after classification and have a one-hour expiry as a fallback. Other companies retain their existing excerpt-processing policy.
+
 ## Isolated acceptance
 
 From the repository root, use the project's Python environment to validate and start the synthetic stack:

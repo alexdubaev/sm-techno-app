@@ -138,6 +138,35 @@ def test_malformed_mime_returns_review_instead_of_raising():
     assert result.checks
 
 
+def test_streaming_mime_preserves_binary_attachment_and_reports_excessive_structure(monkeypatch):
+    from stock_sync_web import incoming_mail_extraction as mail
+
+    original = b"\x00\r\n\xff\r\n"
+    msg = EmailMessage(policy=policy.SMTP)
+    msg["Subject"] = "Example"
+    msg.set_content("Test")
+    msg.add_attachment(original, maintype="application", subtype="octet-stream", filename="stream.bin", cte="binary")
+    raw = msg.as_bytes()
+    assert extract_incoming_mail(raw).attachments[0].content == original
+    monkeypatch.setattr(mail, "_MIME_OBJECT_BUDGET", 2)
+    review = extract_incoming_mail(raw)
+    assert review.classification == "review" and review.subject == "Example"
+    assert "Проверьте оригинал" in review.checks[0]
+
+
+def test_unnamed_inline_and_singlepart_binary_content_reaches_review():
+    msg = EmailMessage()
+    msg.set_content("Добрый день")
+    msg.add_attachment(b"%PDF-1.7 synthetic", maintype="application", subtype="pdf", disposition="inline")
+    inline = extract_incoming_mail(msg.as_bytes())
+    assert inline.attachments[0].content == b"%PDF-1.7 synthetic"
+    assert inline.attachments[0].filename == "attachment.pdf"
+    raw = b"Content-Type: application/octet-stream\r\n\r\n\x01\x02"
+    single = extract_incoming_mail(raw)
+    assert single.attachments[0].content == b"\x01\x02"
+    assert single.classification == "review"
+
+
 def test_sender_is_single_mailbox_address_and_multiple_senders_require_review():
     raw = message_bytes("Просим поставить запасные части:\nАртикул: BX-1, Наименование: Втулка, Количество: 3",
                         sender="Снабжение <buyer@example.test>")

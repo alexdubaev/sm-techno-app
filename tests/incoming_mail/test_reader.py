@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import re
 
 import pytest
 
@@ -99,8 +100,38 @@ def test_batch_reads_explicit_new_uid_range_without_marking_seen(account, monkey
     assert imap.fetches == [
         (b"101", "(UID INTERNALDATE RFC822.SIZE)"),
         (b"103", "(UID INTERNALDATE RFC822.SIZE)"),
-        (b"103", "(UID BODY.PEEK[]<0.5242881>)"),
+        (b"103", "(UID BODY.PEEK[]<0.5>)"),
     ]
+
+
+def test_large_message_is_fetched_in_ordered_byte_ranges(account, monkeypatch):
+    from stock_sync_web import incoming_mail_reader as reader
+
+    # Bytes at each chunk boundary differ so repeated or missing chunks are visible.
+    original = b"".join(bytes([n]) * (1024 * 1024) for n in range(11))
+    messages = {"103": original, "104": b"next"}
+
+    class Mailbox(FakeIMAP):
+        def uid(self, command, *args):
+            if command != "FETCH":
+                return super().uid(command, *args)
+            uid, query = args
+            raw = messages[uid]
+            if query == "(UID INTERNALDATE RFC822.SIZE)":
+                header = f'1 (UID {uid} INTERNALDATE "08-Dec-2026 09:00:00 +0300" RFC822.SIZE {len(raw)})'
+                return "OK", [header.encode()]
+            match = re.fullmatch(r"\(UID BODY\.PEEK\[\]<([0-9]+)\.([0-9]+)>\)", query)
+            offset, length = map(int, match.groups())
+            assert length <= 1024 * 1024 + 1
+            part = raw[offset:offset + length]
+            header = f"1 (UID {uid} BODY[]<{offset}> {{{len(part)}}}"
+            return "OK", [(header.encode(), part), b")"]
+
+    imap = Mailbox(search=b"103 104")
+    monkeypatch.setattr(reader, "_open_imap", lambda account: imap)
+    batch = read_new_messages(account, 42, 103, datetime(2026, 12, 8, 5, tzinfo=timezone.utc))
+    assert [(row.uid, row.raw) for row in batch.messages] == [(103, original), (104, b"next")]
+    assert batch.next_uid == 105 and batch.skipped == ()
 
 
 def test_metadata_size_limit_skips_body_but_advances_window(account, monkeypatch):
@@ -220,17 +251,20 @@ def test_batch_byte_limit_returns_cursor_at_first_unread_uid(account, monkeypatc
     assert not any(uid == b"104" and query.startswith("(UID BODY.PEEK[]") for uid, query in imap.fetches)
 
 
-def test_rejects_truncated_partial_body_instead_of_returning_it(account, monkeypatch):
+@pytest.mark.parametrize("bad_metadata", [False, True])
+def test_invalid_single_uid_fetch_skips_only_that_message(account, monkeypatch, bad_metadata):
     from stock_sync_web import incoming_mail_reader as reader
 
     class Truncated(FakeIMAP):
         def uid(self, command, *args):
             if command == "SEARCH":
                 self.search_args = args
-                return "OK", [b"103"]
-            if command == "FETCH" and args[1] == "(UID INTERNALDATE RFC822.SIZE)":
+                return "OK", [b"103 104"]
+            if command == "FETCH" and args[0] == "103" and args[1] == "(UID INTERNALDATE RFC822.SIZE)":
+                if bad_metadata:
+                    return "OK", [b'1 (UID 103 INTERNALDATE "08-Xyz-2026 09:00:00 +0300" RFC822.SIZE 4)']
                 return "OK", [b'1 (UID 103 INTERNALDATE "08-Dec-2026 09:00:00 +0300" RFC822.SIZE 4)']
-            if command == "FETCH":
+            if command == "FETCH" and args[0] == "103":
                 return "OK", [(b"1 (UID 103 BODY[]<0> {3}", b"mai")]
             return super().uid(command, *args)
 
@@ -238,7 +272,24 @@ def test_rejects_truncated_partial_body_instead_of_returning_it(account, monkeyp
     monkeypatch.setattr(reader, "account_password", lambda _account: "inbox@example.test")
     monkeypatch.setattr(reader, "_open_imap", lambda _account: imap)
 
-    with pytest.raises(MailReadError) as error:
-        read_new_messages(account, 42, 103, datetime(2026, 12, 8, 5, tzinfo=timezone.utc), max_message_bytes=100)
+    batch = read_new_messages(account, 42, 103, datetime(2026, 12, 8, 5, tzinfo=timezone.utc), max_message_bytes=100)
+    assert [(row.uid, row.raw) for row in batch.messages] == [(104, b"mail")]
+    assert [(row.uid, row.reason) for row in batch.skipped] == [(103, "invalid_message_response")]
+    assert (batch.skipped[0].internal_date is None) == bad_metadata
+    assert batch.next_uid == 105
 
+
+def test_wrong_uid_cannot_advance_cursor(account, monkeypatch):
+    from stock_sync_web import incoming_mail_reader as reader
+
+    class WrongMessage(FakeIMAP):
+        def uid(self, command, *args):
+            if command == "FETCH" and args[1].startswith("(UID BODY.PEEK"):
+                return "OK", [(b"1 (UID 107 BODY[]<0> {4}", b"mail")]
+            return super().uid(command, *args)
+
+    imap = WrongMessage(search=b"103")
+    monkeypatch.setattr(reader, "_open_imap", lambda account: imap)
+    with pytest.raises(MailReadError) as error:
+        read_new_messages(account, 42, 103, datetime(2026, 12, 8, 5, tzinfo=timezone.utc))
     assert error.value.code == "invalid_response"

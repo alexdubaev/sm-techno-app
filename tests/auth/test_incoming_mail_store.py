@@ -201,11 +201,13 @@ def test_attachments_thread_updates_and_explicit_handoff(auth_api):
     details = store.get_draft(ctx, draft_id)
     attachment = store.get_attachment(ctx, draft_id, details["attachments"][0]["id"])
     assert attachment["content"] == b"sample"
-    fixture.mail["one"][11] = message("Re: Запрос", "Уточнение", message_id="<next@customer.example>",
+    ctx.service.db.create_crm_client_card({"document_name": "ООО Сверка", "inn": "7707083893", "kpp": "773601001"})
+    fixture.mail["one"][11] = message("Re: Запрос", "Уточнение\nИНН: 7707083893\nКПП: 773601001", message_id="<next@customer.example>",
                                        in_reply_to="<root@customer.example>")
     worker.poll_once()
     details = store.get_draft(ctx, draft_id)
     assert len(details["sources"]) == 2 and details["version"] == 2
+    assert any("совпали с карточкой «ООО Сверка»" in field for field in details["reviewFields"])
     assert len(store.list_drafts(ctx)["drafts"]) == 1
     with pytest.raises(IncomingMailInvalid):
         store.reserve_handoff(ctx, draft_id, version=2)
