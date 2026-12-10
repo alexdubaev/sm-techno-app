@@ -281,7 +281,7 @@ function MailWorkspace({ companyId, mode, isAdmin, visible }: { companyId: strin
       </>}
     </section>
     {isAdmin && <details className="app-surface rounded-2xl border border-[var(--border-color)] bg-[var(--panel-bg)] p-4 sm:p-5">
-      <summary className="cursor-pointer font-semibold">Профили доменов почты</summary>
+      <summary className="min-h-11 cursor-pointer py-2 font-semibold">Профили доменов почты</summary>
       <p className="mt-3 text-sm text-[var(--text-secondary)]">Укажите провайдера здесь, если CRM не смогла определить его по адресу ящика.</p>
       <form onSubmit={saveDomainProfile} className="mt-3 flex max-w-xl flex-wrap items-end gap-3">
         <label className="min-w-0 basis-48 grow space-y-1 text-sm"><span>Домен</span><input required pattern={String.raw`[A-Za-z0-9.\-]+`} value={domain} onChange={(event) => setDomain(event.target.value)} placeholder="example.ru" className={fieldClass} /></label>

@@ -385,7 +385,7 @@ export function AppShell({ children }: ShellProps) {
   );
 }
 
-const baseDocumentTitle = 'СМ ТЕХНО — локальный прайс и заказы';
+const baseDocumentTitle = 'локальный прайс и заказы';
 
 // Название компании в заголовке вкладки. Next сбрасывает заголовок при переходах, поэтому его возвращают.
 function useCompanyDocumentTitle(companyName: string | undefined, pathname: string) {

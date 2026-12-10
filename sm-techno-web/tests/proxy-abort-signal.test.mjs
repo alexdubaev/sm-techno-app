@@ -42,6 +42,7 @@ test('a cancelled browser request closes the upstream connection', { timeout: 50
 
 test('ordinary reads have a proxy timeout while long routes do not', async () => {
   const source = await readFile(new URL('../app/api/[...path]/route.ts', import.meta.url), 'utf8');
-  assert.match(source, /AbortSignal\.timeout\(/);
+  assert.match(source, /setTimeout\(\(\) => timeout\.abort\(\), READ_TIMEOUT_MS\)/);
+  assert.match(source, /clearTimeout\(timer\)/);
   assert.match(source, /signal,/);
 });

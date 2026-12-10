@@ -148,15 +148,23 @@ async function proxyRequest(request: Request, context: RouteContext) {
       ? undefined
       : await request.arrayBuffer();
     const isRead = ["GET", "HEAD", "OPTIONS"].includes(request.method);
-    const signal = isRead ? AbortSignal.any([request.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]) : request.signal;
-    const backendResponse = await fetch(targetUrl, {
-      method: request.method,
-      headers,
-      body,
-      cache: "no-store",
-      redirect: "manual",
-      signal,
-    });
+    // Тайм-аут ждёт только заголовки ответа: после них тело (выгрузки, файлы) не обрывается.
+    const timeout = new AbortController();
+    const timer = isRead ? setTimeout(() => timeout.abort(), READ_TIMEOUT_MS) : undefined;
+    const signal = isRead ? AbortSignal.any([request.signal, timeout.signal]) : request.signal;
+    let backendResponse: Response;
+    try {
+      backendResponse = await fetch(targetUrl, {
+        method: request.method,
+        headers,
+        body,
+        cache: "no-store",
+        redirect: "manual",
+        signal,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
 
     const responseHeaders = new Headers();
     for (const [name, value] of backendResponse.headers) {

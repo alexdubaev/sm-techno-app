@@ -45,7 +45,7 @@ export default function CommercialOffersPage() {
   const [query, setQuery] = useState("");
   const isMobile = useMobileRequestViewport() === true;
   const { containerRef, getWidth, onResizeStart, tableWidth } = useResizableColumns(
-    "sm-techno-commercial-offers-table-widths-v4",
+    "sm-techno-commercial-offers-table-widths-v5",
     OFFERS_TABLE_COLUMNS,
   );
 

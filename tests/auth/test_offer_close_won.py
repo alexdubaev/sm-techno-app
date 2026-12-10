@@ -223,3 +223,6 @@ def test_request_offer_block_reports_stage_and_closure_reason(auth_api, monkeypa
     # Наблюдатель видит ту же стадию (чтение).
     observed = ctx.api.get(f"/api/requests/{request['id']}/offers", headers=ctx.observer).json()["offers"][0]
     assert (observed["stage"], observed["closure_reason"]) == ("closed", "won")
+    # Причина закрытия чужого КП (can_open=false) не раскрывается, стадия остаётся видимой.
+    foreign = ctx.api.get(f"/api/requests/{request['id']}/offers", headers=ctx.colleague).json()["offers"][0]
+    assert (foreign["can_open"], foreign["stage"], foreign["closure_reason"]) == (False, "closed", None)

@@ -83,7 +83,7 @@ export function CatalogOfferLines({ companyId, lines, onChange }: Props) {
         <h2 className="text-sm font-semibold">Позиции КП</h2>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={secondaryAction} onClick={addManual}>Добавить строку вручную</button>
-          <Link href={withCompanyNavigation("/stock", companyId)} className="text-sm underline underline-offset-2">Открыть каталог</Link>
+          <Link href={withCompanyNavigation("/stock", companyId)} className="text-sm underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">Открыть каталог</Link>
         </div>
       </div>
       <label className={fieldLabel}>Поиск позиции

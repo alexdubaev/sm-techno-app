@@ -58,14 +58,14 @@ export function MobileSheet({
         keepMounted={keepMounted}
         finalFocus={finalFocus}
         className={cn(
-          'gap-0 overflow-y-auto overscroll-contain bg-[#F7F9FC] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] text-[var(--text-primary)]',
+          'gap-0 overflow-y-auto overscroll-contain bg-[#F7F9FC] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-0 text-[var(--text-primary)]',
           fullScreen
             ? 'data-[side=bottom]:h-[100dvh] max-h-[100dvh] rounded-none'
             : 'max-h-[92dvh] rounded-t-3xl',
           className,
         )}
       >
-        <div className="app-crm-sheet-header sticky top-0 z-10 -mx-4 flex items-start justify-between gap-3 bg-[#F7F9FC] px-4 pb-3">
+        <div className="app-crm-sheet-header sticky top-0 z-10 -mx-4 flex items-start justify-between gap-3 bg-[#F7F9FC] px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))]">
           <div className="min-w-0">
             <SheetTitle className="text-lg font-bold text-[var(--text-primary)]">
               {title}

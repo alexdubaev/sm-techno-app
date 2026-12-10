@@ -269,6 +269,9 @@ def create_request_offers_router(get_requests_context, bridge, bearer_token):
                     offer["mail_reply"] = reply
             except (PermissionError, ValueError, HTTPException):
                 offer["can_open"] = False
+            if not offer["can_open"]:
+                # Причина закрытия чужого КП не раскрывается: стадия остаётся видимой всем.
+                offer["closure_reason"] = None
             offer["sent_at"] = offer["sent_at"] or None
             offer["total_amount"] = float(offer["total_amount"] or 0)
             offer["line_count"] = int(offer["line_count"] or 0)

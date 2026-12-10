@@ -31,6 +31,7 @@ function countGets() {
       return HttpResponse.json({ items: [] });
     }),
     http.post("/api/crm/clients/5/reminders", () => HttpResponse.json({ reminder: { id: 1 } })),
+    http.post("/api/commercial-offers/9/callback", () => HttpResponse.json({ ok: true })),
     http.post("/api/commercial-offers/9/close", () => HttpResponse.json({ ok: true })),
   );
   return counts;
@@ -89,6 +90,18 @@ describe("targeted GET cache invalidation", () => {
     await fetchCommercialOffers();
     await fetchOrders();
     expect(counts.offers).toBe(2);
+    expect(counts.orders).toBe(1);
+  });
+
+  test("a write in /api/commercial-offers also drops the CRM family (reminders, action queue)", async () => {
+    setActiveCompanyId(SIRNICE_ID);
+    const counts = countGets();
+    await fetchCrmEvents(5);
+    await fetchOrders();
+    await requestJsonWithInit("/api/commercial-offers/9/callback", { method: "POST" }, "x");
+    await fetchCrmEvents(5);
+    await fetchOrders();
+    expect(counts.events).toBe(2);
     expect(counts.orders).toBe(1);
   });
 

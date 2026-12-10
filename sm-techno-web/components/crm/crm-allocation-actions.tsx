@@ -19,7 +19,7 @@ type AllocationPreview = {
 type AllocationResult = AllocationPreview & { allocations: { managerId: number; clientIds: number[] }[] };
 type History = { managerId: number | null; actorId: number; assignedAt: string; endedAt: string | null };
 
-const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm";
+const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-base md:text-sm";
 const button = "app-action-button min-h-11 rounded-xl px-4 text-sm disabled:opacity-50";
 const secondary = "min-h-11 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm font-semibold disabled:opacity-50";
 

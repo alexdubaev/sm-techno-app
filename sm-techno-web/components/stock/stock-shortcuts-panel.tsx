@@ -37,7 +37,7 @@ export function StockShortcutsPanel() {
   }
   function close() { panelGeneration.current += 1; clearCopyStatus(); setError(''); setCode(''); setSetup(''); setOpen(false); }
   return <section className="mb-3 rounded-2xl bg-white p-3 shadow-sm" aria-label="Команды iPhone">
-    {!open ? <button type="button" className="font-semibold underline" onClick={() => { setOpen(true); void run(refresh); }}>Команды iPhone</button> : <div className="space-y-3">
+    {!open ? <button type="button" className="min-h-11 font-semibold underline" onClick={() => { setOpen(true); void run(refresh); }}>Команды iPhone</button> : <div className="space-y-3">
       <div className="flex justify-between gap-3"><h2 className="font-semibold">Команды iPhone</h2><button type="button" onClick={close}>Закрыть</button></div>
       <p className="text-sm">1. Создайте подключение и скопируйте настройку. 2. Скачайте команду и откройте файл на iPhone в приложении «Команды». 3. Добавьте команду и вставьте настройку при установке. 4. Выберите файл, нажмите «Поделиться» и выберите команду; проверьте список и выберите Excel.</p>
       <label className="block text-sm">Название устройства<input className="mt-1 block w-full rounded border p-2" value={label} maxLength={100} onChange={e => setLabel(e.target.value)} /></label>

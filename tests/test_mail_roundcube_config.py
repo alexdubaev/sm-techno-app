@@ -10,6 +10,7 @@ def test_only_static_assets_are_cacheable_and_everything_else_stays_no_store():
     assert headers == ["no-store", "public, max-age=604800"]
     block = re.search(r'<LocationMatch "([^"]+)">(.*?)</LocationMatch>', conf.split('"no-store"', 1)[1], re.S)
     assert block and "max-age=604800" in block.group(2)
+    assert 'Cache-Control "public, max-age=604800" "expr=%{REQUEST_STATUS} == 200"' in block.group(2)
     pattern = block.group(1)
     assert re.search(pattern, "/webmail/static.php/plugins/crm_mail/bridge.js")
     assert re.search(pattern, "/webmail/" + "a" * 24 + "/static.php/skins/elastic/styles/styles.min.css")

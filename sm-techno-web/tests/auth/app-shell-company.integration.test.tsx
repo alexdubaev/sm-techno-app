@@ -77,7 +77,7 @@ describe('AppShell company awareness', () => {
   it('puts the company name into the tab title', () => {
     state.onec = false;
     render(<AppShell><p>страница</p></AppShell>);
-    expect(document.title).toContain('SIRNICE');
+    expect(document.title).toBe('SIRNICE — локальный прайс и заказы');
   });
 
   it('hides 1C-only sections in a company without 1C and keeps the rest', () => {

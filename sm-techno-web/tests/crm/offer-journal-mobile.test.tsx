@@ -265,14 +265,15 @@ it('counts closed offers that were once sent in «Отправлено», counte
   expect(screen.queryByText('ООО Ландыш')).not.toBeInTheDocument();
 });
 
-it('desktop table: widths key v4 and a layout that fits 1280 with «Создано» and «Действия» visible; tap targets >= 40px', async () => {
+it('desktop table: widths key v5 and a layout that fits 1280 with «Создано» and «Действия» visible; tap targets >= 40px', async () => {
   viewport(false);
   render(<CommercialOffersPage />);
   await screen.findByText('ООО Ромашка');
   const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent);
   expect(headers).toEqual(expect.arrayContaining(['Статус', 'Создано', 'Действия']));
   const { OFFERS_TABLE_COLUMNS } = await import('@/app/commercial-offers/columns');
-  expect(OFFERS_TABLE_COLUMNS.reduce((sum, column) => sum + column.width, 0)).toBeLessThanOrEqual(1240);
+  expect(OFFERS_TABLE_COLUMNS.reduce((sum, column) => sum + column.width, 0)).toBeLessThanOrEqual(966);
+  expect(OFFERS_TABLE_COLUMNS.reduce((sum, column) => sum + (column.minWidth ?? 0), 0)).toBeLessThanOrEqual(966);
   expect(OFFERS_TABLE_COLUMNS.find((column) => column.key === 'status')!.minWidth).toBeGreaterThanOrEqual(150);
   expect(screen.getAllByRole('link', { name: 'Открыть' })[0].className).toMatch(/min-h-10/);
 });

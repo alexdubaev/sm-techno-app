@@ -448,7 +448,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return (
       <main className="mx-auto max-w-lg space-y-4 p-6 text-[var(--text-primary)]">
         <h1 className="text-xl font-semibold">Доска снабжения недоступна</h1>
-        <a className="app-action-button app-action-button--secondary" href={withCompanyContext('/requests', company.id)}>
+        <a className="app-action-button app-action-button--secondary min-h-11" href={withCompanyContext('/requests', company.id)}>
           К заявкам
         </a>
       </main>

@@ -185,9 +185,10 @@ export function subscribeApiCacheInvalidation(listener: ApiCacheInvalidationList
 }
 
 // Семейства путей для точечного сброса: запись в одном семействе не трогает кэш остальных.
-const CACHE_FAMILIES = [
+// extra: запись в семействе меняет и чужие данные (КП меняют очередь действий CRM и блок КП в заявке).
+const CACHE_FAMILIES: { prefixes: string[]; extra?: string[] }[] = [
   { prefixes: ['/api/crm', '/api/clients'] },
-  { prefixes: ['/api/commercial-offers'] },
+  { prefixes: ['/api/commercial-offers'], extra: ['/api/crm', '/api/clients', '/api/requests'] },
   { prefixes: ['/api/requests'] },
   { prefixes: ['/api/supply'] },
 ];
@@ -215,7 +216,8 @@ export function invalidateApiCache(reason: 'data' | 'session' = 'session', path?
     getCache.clear();
     inflightGetRequests.clear();
   } else {
-    const inFamily = (key: string) => family.prefixes.some((prefix) => matchesPrefix(cacheKeyPathname(key), prefix));
+    const dropped = [...family.prefixes, ...(family.extra ?? [])];
+    const inFamily = (key: string) => dropped.some((prefix) => matchesPrefix(cacheKeyPathname(key), prefix));
     for (const key of getCache.keys()) if (inFamily(key)) getCache.delete(key);
     for (const key of inflightGetRequests.keys()) if (inFamily(key)) inflightGetRequests.delete(key);
   }
