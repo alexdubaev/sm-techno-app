@@ -120,6 +120,17 @@ def test_ambiguous_request_requires_review_and_unknown_values_stay_empty():
     assert result.requisites.inn is None
 
 
+def test_unknown_filename_with_text_is_read_and_unclear_contents_are_reported():
+    msg = EmailMessage()
+    msg["From"] = "customer@example.test"
+    msg.set_content("Добрый день")
+    msg.add_attachment(b"zzz qqq ???", maintype="application", subtype="octet-stream", filename="export.data")
+    result = extract_incoming_mail(msg.as_bytes())
+    assert result.attachments[0].parse_status == "parsed"
+    assert result.classification == "review"
+    assert any("назначение вложения" in check for check in result.checks)
+
+
 def test_malformed_mime_returns_review_instead_of_raising():
     result = extract_incoming_mail(b"From: \xff\nContent-Type: multipart/garbage\n\n\xff")
 

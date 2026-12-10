@@ -470,7 +470,7 @@ def _model_procurement_hint(text: str) -> bool:
     )
 
 
-def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, checks):
+def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, document_requisites, checks):
     body_request = bool(_CURRENT_REQUEST.search(body))
     document_request = any(_CURRENT_REQUEST.search(text) for text in document_texts)
     fresh_request = body_request or document_request
@@ -487,8 +487,14 @@ def _classification(subject, body, document_texts, items, *, quoted, is_bulk, pa
     parts = bool(_PART.search(subject) or _PART.search(body)) or any(_PART.search(text) for text in document_texts)
     if (fresh_request or subject_request) and (parts or items):
         return "request", True
+    if document_requisites and not items:
+        checks.append("Во вложении реквизиты. Сверьте данные клиента.")
+        return "review", False
     if document_needs_review or items or parts or subject_request or (fresh_request and _PART_CODE.search(body)):
         checks.append(_CLASSIFICATION_REVIEW)
+        return "review", True
+    if document_texts and not _ROUTINE_REPLY.search(body):
+        checks.append("Не удалось определить назначение вложения. Проверьте его в исходном письме.")
         return "review", True
     return "ignore", _model_procurement_hint(body) or any(_model_procurement_hint(text) for text in document_texts)
 
@@ -583,13 +589,26 @@ def _read_attachment(filename, payload, media_type, deadline, checks):
         filename = "attachment.png"
     elif payload.startswith(b"\xff\xd8\xff"):
         filename = "attachment.jpg"
+    elif payload.startswith((b"II*\x00", b"MM\x00*")):
+        filename = "attachment.tiff"
+    elif payload.startswith(b"RIFF") and payload[8:12] == b"WEBP":
+        filename = "attachment.webp"
     if filename.casefold().endswith(".xlsx"):
         text, formulas_seen = _xlsx_text(payload)
         if formulas_seen:
             checks.append("Формулы Excel не исполнялись и не использовались для разбора.")
         return (text,) if text.strip() else ()
-    if media_type == "text/plain" and not PurePath(filename).suffix:
-        filename += ".txt"
+    from stock_sync_web.assistant_extraction import FORMATS
+    if PurePath(filename).suffix.casefold() not in FORMATS and not payload.startswith(b"PK"):
+        # A plain-text export does not require a recognised filename.
+        try:
+            text = payload.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = ""
+        if text.strip() and all(char.isprintable() or char in "\n\r\t" for char in text):
+            filename = "attachment.txt"
+        elif media_type == "text/plain" and not PurePath(filename).suffix:
+            filename = "attachment.txt"
     from document_runtime.errors import ExtractionError
     from stock_sync_web.incoming_mail_documents import PartialAttachmentError, read_attachment_text
 
@@ -710,15 +729,12 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
     else:
         items.extend(_extract_items(classification_body, "body"))
         current_items = tuple(items)
+        source_requisites = [_requisites(text) for text in requisite_texts]
         classification, model_eligible = _classification(
             subject, classification_body, document_texts, current_items, quoted=quoted, is_bulk=_bulk_mail(message),
+            document_requisites=any(part.inn or part.kpp for part in source_requisites[1:]),
             parse_problem=any(a.parse_status != "parsed" and a.media_type != "message/rfc822" for a in attachments), checks=checks,
         )
-        source_requisites = [_requisites(text) for text in requisite_texts]
-        if classification == "ignore" and not _bulk_mail(message) and not _INVOICE.search(subject.strip()) and not _NEWSLETTER.search(classification_body):
-            if any(part.inn or part.kpp for part in source_requisites[1:]):
-                classification = "review"
-                checks.append("Во вложении реквизиты. Сверьте данные клиента.")
         source_inn = [value for part in source_requisites for value in (part.inn if isinstance(part.inn, tuple) else (part.inn,) if part.inn else ())]
         source_kpp = [value for part in source_requisites for value in (part.kpp if isinstance(part.kpp, tuple) else (part.kpp,) if part.kpp else ())]
         if len({re.sub(r"\s+", "", value).casefold() for value in source_inn}) > 1 or len({re.sub(r"\s+", "", value).casefold() for value in source_kpp}) > 1:
