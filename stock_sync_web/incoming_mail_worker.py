@@ -9,7 +9,7 @@ from datetime import datetime
 from time import monotonic
 from uuid import uuid4
 
-from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail
+from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail, unreadable_mail
 from stock_sync_web.incoming_mail_reader import MailReadError, establish_boundary, read_new_messages
 from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, _utcnow
 
@@ -55,8 +55,10 @@ class IncomingMailWorker:
                 target = self.store.begin_poll(owner_id, activation)
                 if target is not None:
                     saved += self._poll(target)
-            except (OSError, sqlite3.Error):
-                LOGGER.warning("Incoming mail pilot temporarily could not poll a configured mailbox")
+            except MemoryError:
+                raise
+            except Exception as error:
+                LOGGER.warning("Incoming mail mailbox polling failed (%s)", type(error).__name__)
         return saved
 
     def _poll(self, target):
@@ -83,7 +85,13 @@ class IncomingMailWorker:
             if self.extract is not extract_incoming_mail and not self.store.poll_is_current(target):
                 return 0
             try:
-                parsed.append((received, self.extract(received.raw)))
+                extraction = self.extract(received.raw)
             except IncomingMailLimitError:
-                parsed.append((received, None))
+                extraction = unreadable_mail(received.uid, "Письмо удалось прочитать лишь частично. Проверьте оригинал во входящих.", received.raw)
+            except (MemoryError, OSError, sqlite3.Error):
+                raise
+            except Exception as error:
+                LOGGER.warning("Incoming mail extraction failed at UID %d (%s)", received.uid, type(error).__name__)
+                extraction = unreadable_mail(received.uid, "Не удалось распознать письмо. Проверьте оригинал во входящих.", received.raw)
+            parsed.append((received, extraction))
         return self.store.accept_batch(target, batch, parsed)

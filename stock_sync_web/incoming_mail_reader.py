@@ -58,6 +58,7 @@ class ReceivedMessage:
 class SkippedMessage:
     uid: int
     reason: str
+    internal_date: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -272,7 +273,7 @@ def read_new_messages(
                     skipped.append(SkippedMessage(uid, "delivered_before_enable"))
                     continue
                 if declared_size > max_message_bytes:
-                    skipped.append(SkippedMessage(uid, "message_too_large"))
+                    skipped.append(SkippedMessage(uid, "message_too_large", internal_date))
                     continue
                 if total_bytes + declared_size > max_batch_bytes:
                     next_uid = uid
@@ -282,7 +283,7 @@ def read_new_messages(
                 except MailReadError as exc:
                     if exc.code != "message_too_large":
                         raise
-                    skipped.append(SkippedMessage(uid, exc.code))
+                    skipped.append(SkippedMessage(uid, exc.code, internal_date))
                     continue
                 if total_bytes + len(raw) > max_batch_bytes:
                     next_uid = uid

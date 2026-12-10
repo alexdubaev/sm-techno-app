@@ -86,6 +86,30 @@ def test_ordinary_reply_invoice_newsletter_and_quoted_request_are_not_new_reques
     assert [extract_incoming_mail(raw).classification for raw in cases] == ["ignore"] * len(cases)
 
 
+def test_export_without_sheet_dimensions_or_extension_is_classified_by_content():
+    for rows in (
+        [["Артикул", "Наименование", "Количество"], ["AB-123", "Муфта", 4]],
+        [["ИНН", "7707083893"], ["КПП", "773601001"]],
+    ):
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet()
+        for row in rows:
+            sheet.append(row)
+        data = BytesIO()
+        book.save(data)
+        message = EmailMessage()
+        message["From"] = "customer@example.test"
+        message.set_content("Добрый день")
+        message.add_attachment(data.getvalue(), maintype="application", subtype="octet-stream", filename="export")
+        result = extract_incoming_mail(message.as_bytes())
+        assert result.attachments[0].parse_status == "parsed"
+        assert result.classification in {"request", "review"}
+        if rows[0][0] == "ИНН":
+            assert result.requisites.inn == "7707083893" and not result.items
+        else:
+            assert [(item.article, item.quantity) for item in result.items] == [("AB-123", "4")]
+
+
 def test_ambiguous_request_requires_review_and_unknown_values_stay_empty():
     raw = message_bytes("Здравствуйте, можете помочь с деталью для станка?")
 

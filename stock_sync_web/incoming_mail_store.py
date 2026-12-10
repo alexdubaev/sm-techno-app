@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from stock_sync_web.bank_parser import normalize_inn
 from stock_sync_web.company_context import CompanyAccessDenied, CompanyRegistry
 from stock_sync_web import incoming_mail_excel as draft_excel
+from stock_sync_web.incoming_mail_extraction import unreadable_mail
 from stock_sync_web.incoming_mail_matching import ClientMatch, resolve_incoming_client
 from stock_sync_web.mail_accounts import MailAccount, get_owned_account
 from stock_sync_web.request_board import RequestBoard
@@ -550,7 +551,14 @@ class IncomingMailStore:
                 return 0
             saved = 0
             for skipped in batch.skipped:
-                self._record_message(conn, target, skipped.uid, None, None, None, False, skipped.reason)
+                if skipped.reason == "message_too_large":
+                    extraction = unreadable_mail(skipped.uid, "Письмо слишком велико для полного разбора. Проверьте оригинал во входящих.")
+                    draft_id = self._create_draft(conn, target, extraction)
+                    received_at = skipped.internal_date.astimezone(timezone.utc).isoformat() if skipped.internal_date else None
+                    self._record_message(conn, target, skipped.uid, received_at, extraction, draft_id, True, skipped.reason)
+                    saved += 1
+                else:
+                    self._record_message(conn, target, skipped.uid, None, None, None, False, skipped.reason)
             for received, extraction in sorted(parsed, key=lambda row: row[0].uid):
                 saved += self._process_message(conn, target, received, extraction)
             self._write_cursor(conn, target, batch.next_uid, "active")

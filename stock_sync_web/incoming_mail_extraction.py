@@ -43,7 +43,6 @@ _CURRENT_REQUEST = re.compile(
 _SUBJECT_REQUEST = re.compile(r"^(?:запрос|заказ|потребность|наличие|подбор)\b", re.IGNORECASE)
 _INVOICE = re.compile(r"^(?:(?:re|fw|fwd):\s*)?(?:сч[её]т\b|invoice\b)", re.IGNORECASE)
 _NEWSLETTER = re.compile(r"\b(?:list-unsubscribe|unsubscribe|новости компании)\b|отписаться\s+от\s+рассылки", re.IGNORECASE)
-_DOCUMENT_INTENT = re.compile(r"\b(?:во вложении|в приложении|см\.\s*вложение|прикрепляю|заявк\w*)\b", re.IGNORECASE)
 _PART_CODE = re.compile(r"(?<!\w)(?=[A-Za-z0-9/-]{4,24}\b)(?=[A-Za-z0-9/-]*[A-Za-z])(?=[A-Za-z0-9/-]*\d)[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*(?!\w)")
 _WORD_QUANTITY = {
     word: str(count)
@@ -433,12 +432,14 @@ def _xlsx_text(content: bytes) -> tuple[str, bool]:
         if len(book.worksheets) > MAX_SHEETS:
             raise IncomingMailLimitError("xlsx_sheet_limit")
         for sheet in book.worksheets:
-            if sheet.max_row > MAX_ROWS or sheet.max_column > MAX_COLUMNS:
-                raise IncomingMailLimitError("xlsx_sheet_dimensions")
+            # The optional dimension tag can be missing or stale in exported workbooks.
+            sheet.reset_dimensions()
             rows.append(f"Лист: {sheet.title}")
             for row in sheet.iter_rows():
                 if len(rows) >= MAX_ROWS + 1:
                     raise IncomingMailLimitError("xlsx_row_limit")
+                if len(row) > MAX_COLUMNS:
+                    raise IncomingMailLimitError("xlsx_column_limit")
                 values = []
                 for cell in row:
                     if cell.data_type == "f":
@@ -480,7 +481,7 @@ def _classification(subject, body, document_texts, items, *, quoted, is_bulk, pa
     if _ROUTINE_REPLY.search(body) and not (fresh_request or _PROCUREMENT_HINT.search(body) or items or document_texts or parse_problem):
         return "ignore", False
     subject_request = bool(_SUBJECT_REQUEST.search(subject.strip())) and not quoted
-    document_needs_review = parse_problem and (not body or bool(_DOCUMENT_INTENT.search(body)))
+    document_needs_review = parse_problem
     if acknowledgement and not fresh_request and not items and not document_needs_review and not subject_request and not document_texts:
         return "ignore", False
     parts = bool(_PART.search(subject) or _PART.search(body)) or any(_PART.search(text) for text in document_texts)
@@ -566,6 +567,22 @@ def _reply_address(message) -> str | None:
 def _read_attachment(filename, payload, media_type, deadline, checks):
     if media_type == "message/rfc822":
         return ()
+    # Mail clients can omit the extension or label a document as octet-stream.
+    if payload.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(BytesIO(payload)) as archive:
+                if "xl/workbook.xml" in archive.namelist():
+                    filename = "attachment.xlsx"
+                elif "word/document.xml" in archive.namelist():
+                    filename = "attachment.docx"
+        except zipfile.BadZipFile:
+            pass
+    elif payload.startswith(b"%PDF-"):
+        filename = "attachment.pdf"
+    elif payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        filename = "attachment.png"
+    elif payload.startswith(b"\xff\xd8\xff"):
+        filename = "attachment.jpg"
     if filename.casefold().endswith(".xlsx"):
         text, formulas_seen = _xlsx_text(payload)
         if formulas_seen:
@@ -583,6 +600,22 @@ def _read_attachment(filename, payload, media_type, deadline, checks):
         return error.texts
     except (ExtractionError, OSError, ValueError):
         return ()
+
+
+def unreadable_mail(uid: int, reason: str, raw: bytes = b"") -> MailExtraction:
+    subject = ""
+    sender = None
+    try:
+        message = BytesParser(policy=policy.default).parsebytes(raw[:65536], headersonly=True)
+        sender = _sender_address(message)
+        subject = _decode_header(message.get("Subject"))
+    except (ValueError, TypeError, IndexError, AttributeError, LookupError, RecursionError):
+        pass
+    return MailExtraction(
+        classification="review", subject=subject or f"Входящее письмо № {uid}", sender=sender,
+        message_id=None, in_reply_to=None, references=(), body="", items=(), attachments=(),
+        requisites=MailRequisites(), checks=(reason,),
+    )
 
 
 def extract_incoming_mail(raw: bytes) -> MailExtraction:
@@ -624,12 +657,9 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
             media_type = part.get_content_type().casefold()
             is_nested_message = media_type == "message/rfc822"
             is_attachment = bool(is_nested_message or filename or part.get_content_disposition() == "attachment")
-            if not is_attachment and media_type in {"image/png", "image/jpeg", "image/webp", "image/tiff"}:
-                # Inline photos often have no filename. Leave tiny signature graphics alone.
-                content = part.get_payload(decode=True) or b""
-                if len(content) >= 3000:
-                    filename = 'image.' + media_type.partition('/')[2]
-                    is_attachment = True
+            if not is_attachment and media_type.startswith("image/"):
+                filename = 'image.' + media_type.partition('/')[2]
+                is_attachment = True
             if is_attachment:
                 if is_nested_message:
                     nested = part.get_payload()
@@ -641,7 +671,15 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
                     raise IncomingMailLimitError("attachment_count_limit")
                 if len(payload) > MAX_ATTACHMENT_BYTES:
                     raise IncomingMailLimitError("attachment_size_limit")
-                texts = _read_attachment(filename, payload, media_type, deadline, checks) if document_size < MAX_BODY_CHARS and time.monotonic() < deadline else ()
+                texts = ()
+                if document_size < MAX_BODY_CHARS and time.monotonic() < deadline:
+                    try:
+                        texts = _read_attachment(filename, payload, media_type, deadline, checks)
+                    except MemoryError:
+                        raise
+                    except Exception:
+                        # A single broken decoder must not discard the other attachments.
+                        pass
                 status = "parsed" if texts else "unsupported"
                 if not texts:
                     checks.append(f"Не удалось безопасно разобрать вложение {filename or 'без имени'}.")
@@ -677,6 +715,10 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
             parse_problem=any(a.parse_status != "parsed" and a.media_type != "message/rfc822" for a in attachments), checks=checks,
         )
         source_requisites = [_requisites(text) for text in requisite_texts]
+        if classification == "ignore" and not _bulk_mail(message) and not _INVOICE.search(subject.strip()) and not _NEWSLETTER.search(classification_body):
+            if any(part.inn or part.kpp for part in source_requisites[1:]):
+                classification = "review"
+                checks.append("Во вложении реквизиты. Сверьте данные клиента.")
         source_inn = [value for part in source_requisites for value in (part.inn if isinstance(part.inn, tuple) else (part.inn,) if part.inn else ())]
         source_kpp = [value for part in source_requisites for value in (part.kpp if isinstance(part.kpp, tuple) else (part.kpp,) if part.kpp else ())]
         if len({re.sub(r"\s+", "", value).casefold() for value in source_inn}) > 1 or len({re.sub(r"\s+", "", value).casefold() for value in source_kpp}) > 1:

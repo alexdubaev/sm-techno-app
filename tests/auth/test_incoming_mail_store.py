@@ -119,6 +119,26 @@ def test_ambiguous_request_in_free_form_creates_review_draft(auth_api):
     assert detail["reviewFields"]
 
 
+def test_broken_decoder_surfaces_one_review_and_continues(auth_api):
+    ctx, store, worker, fixture = setup(auth_api)
+    original = worker.extract
+    def decode(raw):
+        if b"broken@example.test" in raw:
+            raise TypeError("decoder failed")
+        return original(raw)
+    worker.extract = decode
+    fixture.mail["one"] = {
+        10: message("Неясное письмо", "Файл", message_id="<broken@example.test>"),
+        11: message("Заказ", need_parts()),
+    }
+    worker.configure(ctx, enabled=True, mailbox_ids=["one"])
+    assert worker.poll_once() == 2
+    assert worker.poll_once() == 0
+    drafts = {item["subject"]: store.get_draft(ctx, item["id"]) for item in store.list_drafts(ctx)["drafts"]}
+    assert drafts["Заказ"]["items"][0]["article"] == "BRG-201"
+    assert "Проверьте оригинал" in " ".join(drafts["Неясное письмо"]["reviewFields"])
+
+
 def test_plain_part_list_with_word_requisites_links_existing_client(auth_api):
     from io import BytesIO
 
