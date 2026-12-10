@@ -221,6 +221,9 @@ export type CrmWorkspaceClient = {
   contacts?: CrmContact[];
   rowPreference?: CrmRowPreference | null;
   primaryRowPreference?: CrmPrimaryRowPreference | null;
+  /** Время последнего звонка (UTC) и его исход; исход есть только у компаний со структурным итогом. */
+  lastContactAt?: string | null;
+  lastContactOutcome?: string | null;
 };
 
 export type CrmSyncConflict = {
@@ -319,6 +322,8 @@ export type CrmEvent = {
   kind: string;
   body: string;
   authorUserId: number | null;
+  /** Имя автора звонка; у записей, только что созданных на клиенте, пока нет. */
+  authorName?: string | null;
   createdAt: string;
   updatedAt: string;
 };

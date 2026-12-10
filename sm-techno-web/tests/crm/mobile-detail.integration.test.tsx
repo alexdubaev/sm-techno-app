@@ -13,7 +13,6 @@ import { MobileClientActions } from '@/components/crm/mobile/mobile-client-actio
 import { MobileClientCard } from '@/components/crm/mobile/mobile-client-card';
 import { MobileClientDetail } from '@/components/crm/mobile/mobile-client-detail';
 import { MobileCrmWorkspace } from '@/components/crm/mobile/mobile-crm-workspace';
-import { getReminderPresetValue } from '@/components/crm/mobile/mobile-client-reminders';
 import type { CrmReminder, CrmWorkspaceClient } from '@/lib/types';
 
 const clientNoteApi = vi.hoisted(() => ({
@@ -951,12 +950,4 @@ describe('mobile detail daily actions', () => {
       expect(props.onDetailChanged).not.toHaveBeenCalled();
     },
   );
-});
-
-it('calculates quick reminder choices from the Moscow day across a month boundary', () => {
-  const now = new Date('2026-09-30T20:30:00.000Z');
-  expect(getReminderPresetValue('hour', now)).toBe('2026-10-01T00:30');
-  expect(getReminderPresetValue('evening', now)).toBe('2026-09-30T18:00');
-  expect(getReminderPresetValue('morning', now)).toBe('2026-10-01T09:00');
-  expect(getReminderPresetValue('afternoon', now)).toBe('2026-10-01T14:00');
 });

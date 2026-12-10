@@ -72,7 +72,8 @@ describe('MobileClientCard contact selector', () => {
 
     expect(screen.getByText('Контакты компании')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Ромашка.*Татарстан/ })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Позвонить' })).toBeVisible();
+    // Один номер звонит сразу, без выбора номера.
+    expect(screen.getByRole('link', { name: 'Позвонить' })).toHaveAttribute('href', 'tel:+70000000000');
     expect(screen.getByRole('link', { name: 'Написать' })).toHaveAttribute('href', 'mailto:onec@example.test');
   });
 

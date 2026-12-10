@@ -18,6 +18,8 @@ import { CrmClientPhoneActions } from '@/components/crm/crm-client-phone-actions
 import { getCrmClientEmail, getCrmClientPhones } from '@/components/crm/crm-client-phones';
 import type { ReactNode } from 'react';
 import { WorkOwnersStatus } from '@/components/crm/work-owners-status';
+import { useMarkCallStarted } from '@/components/crm/use-call-return';
+import { formatLastContact } from '@/components/crm/mobile/mobile-call-context';
 import type { CrmReminder, CrmTab, CrmWorkspaceClient } from '@/lib/types';
 
 const reminderDate = new Intl.DateTimeFormat('ru-RU', {
@@ -73,6 +75,8 @@ export function MobileClientCard({
   onOpen,
 }: MobileClientCardProps) {
   const companyName = client.documentName || client.fullName || client.name;
+  const markCall = useMarkCallStarted();
+  const lastContact = formatLastContact(client);
   const location = usesAllocation
     ? getCrmClientLocation(client) || 'Местоположение не указано'
     : client.city || 'Город не указан';
@@ -171,6 +175,11 @@ export function MobileClientCard({
             {selectedEmail ? <p className="mt-1 break-all text-[12px] text-[var(--text-primary)]">{selectedEmail}</p> : null}
             {!selectedPhone && !selectedEmail ? <p className="mt-1 text-[11px] text-[var(--text-secondary)]">Телефон и почта не указаны</p> : null}
           </div>
+          {lastContact ? (
+            <p className="mt-2 break-words text-[11px] leading-4 text-[var(--text-secondary)]">
+              Последний контакт: <span className="font-semibold text-[var(--text-primary)]">{lastContact}</span>
+            </p>
+          ) : null}
           {nearestReminder ? (
             <button
               type="button"
@@ -201,7 +210,10 @@ export function MobileClientCard({
               href={`tel:${selectedPhone}`}
               aria-label="Позвонить"
               title={selectedPhone}
-              onClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                markCall(client.id);
+              }}
               style={{ color: '#FFFFFF', backgroundColor: '#16A34A' }}
               className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-[var(--app-control-radius)] px-3 text-[12px] font-bold text-white outline-offset-2 hover:bg-[#15803D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)]"
             >

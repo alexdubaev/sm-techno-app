@@ -229,3 +229,50 @@ describe('filterAndSortCrmClients', () => {
     expect(ids(clients)).toEqual([8, 3]);
   });
 });
+
+describe('поиск по номеру и сортировка по последнему контакту', () => {
+  const phones = [
+    client(1, { phone: '+7 (900) 123-45-67' }),
+    client(2, { phone: '8 495 000-11-22' }),
+    client(3, { contactPerson: 'Мария', contacts: [{ id: 5, name: 'Мария', position: '', phone: '+7 921 555-00-77', email: '', isPrimary: true, createdAt: '', updatedAt: '' }] }),
+    client(4, { phone: '', documentName: 'ООО Без телефона' }),
+  ];
+  const found = (search: string) => ids(filterAndSortCrmClients(phones, { search }));
+
+  test.each([
+    ['89001234567', [1]],
+    ['+7 900 123', [1]],
+    ['8 (900) 123', [1]],
+    ['900123', [1]],
+    ['4950001122', [2]],
+    ['7 495 000', [2]],
+    ['921-555', [3]],
+  ])('находит номер «%s» независимо от формата записи', (search, expected) => {
+    expect(found(search)).toEqual(expected);
+  });
+
+  test('короче четырёх цифр ищет как обычный текст', () => {
+    // «550» есть только в цифрах номера «+7 921 555-00-77», но не в его записи.
+    expect(found('550')).toEqual([]);
+    expect(found('5550')).toEqual([3]);
+    expect(found('ООО')).toEqual([4]);
+  });
+
+  test('восьмёрка в запросе не скрывает номер, где она не в начале', () => {
+    const middle = [client(1, { phone: '+7 495 812-30-00' })];
+    expect(ids(filterAndSortCrmClients(middle, { search: '8123' }))).toEqual([1]);
+  });
+
+  test.each<[CrmSortMode, number[]]>([
+    ['contact_oldest', [4, 2, 3, 1]],
+    ['contact_newest', [1, 3, 2, 4]],
+  ])('сортирует по последнему контакту: %s', (sortMode, expected) => {
+    const clients = [
+      client(1, { lastContactAt: '2026-12-09T10:00:00Z' }),
+      client(2, { lastContactAt: '2026-11-01T10:00:00Z' }),
+      client(3, { lastContactAt: '2026-12-01T10:00:00Z' }),
+      client(4, { lastContactAt: null }),
+    ];
+    expect(ids(filterAndSortCrmClients(clients, { sortMode }))).toEqual(expected);
+  });
+});

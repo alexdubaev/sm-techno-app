@@ -1,6 +1,6 @@
 'use client';
 
-import type { SubmitEvent } from 'react';
+import { useCallback, useRef, type SubmitEvent } from 'react';
 import type { DetailController } from '@/components/crm/use-crm-client-detail';
 import { CallResultForm } from '@/components/crm/call-result-form';
 import {
@@ -64,6 +64,7 @@ export function MobileClientHistory({
                 {Number.isFinite(Date.parse(event.createdAt))
                   ? `${dateFormat.format(new Date(event.createdAt))} · МСК`
                   : 'Дата не указана'}
+                {event.authorName ? ` · ${event.authorName}` : ''}
               </time>
               <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">
                 {event.body}
@@ -80,18 +81,37 @@ export function MobileClientHistory({
   );
 }
 
+export type CallResultNext = { label: string; onNext: () => void };
+
+export const unsavedCallMessage = 'Итог звонка не сохранён. Закрыть форму? Черновик останется на этом устройстве.';
+
 export function MobileEventSheet({
   controller,
   onClose,
   companyId,
+  next,
 }: {
   controller: DetailController;
   onClose: () => void;
   companyId?: string;
+  next?: CallResultNext;
 }) {
   const { eventForm, setEventForm, isSaving, error, saveEvent } = controller;
+  const dirty = useRef(false);
+  const goNext = useRef(false);
+  // Курсор в поле сразу при открытии листа: ссылка с постоянным адресом срабатывает один раз.
+  const focusOnMount = useCallback((node: HTMLTextAreaElement | null) => node?.focus(), []);
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
-    if (await saveEvent(event)) onClose();
+    const wantsNext = goNext.current;
+    goNext.current = false;
+    if (await saveEvent(event)) {
+      onClose();
+      if (wantsNext) next?.onNext();
+    }
+  };
+  const guardedClose = () => {
+    if (dirty.current && !window.confirm(unsavedCallMessage)) return;
+    onClose();
   };
   return (
     <MobileSheet
@@ -99,21 +119,27 @@ export function MobileEventSheet({
       description="Зафиксируйте итог звонка."
       error={error}
       busy={isSaving !== null}
-      onClose={onClose}
+      onClose={guardedClose}
     >
-      {companyId ? <CallResultForm companyId={companyId} clientId={controller.currentClient.id} onSaved={() => {
-        controller.refreshCallHistory();
-        onClose();
-      }} /> : <form onSubmit={submit} className="grid gap-4">
+      {companyId ? <CallResultForm companyId={companyId} clientId={controller.currentClient.id} next={next}
+        onDirtyChange={(value) => { dirty.current = value; }}
+        onSaved={() => {
+          controller.refreshCallHistory();
+          onClose();
+        }} /> : <form onSubmit={submit} className="grid gap-4">
         <label className="grid gap-1.5 text-sm font-medium">
           <span>Описание</span>
           <textarea
             required
             rows={5}
+            ref={focusOnMount}
+            placeholder="Что обсудили и о чём договорились?"
+            data-call-focus=""
             value={eventForm.body}
-            onChange={(event) =>
-              setEventForm((form) => ({ ...form, body: event.target.value }))
-            }
+            onChange={(event) => {
+              dirty.current = event.target.value.trim().length > 0;
+              setEventForm((form) => ({ ...form, body: event.target.value }));
+            }}
             className={mobileInput}
           />
         </label>
@@ -123,6 +149,10 @@ export function MobileEventSheet({
         >
           Сохранить результат
         </MobileSubmit>
+        {next ? <button data-app-action="secondary" type="submit" onClick={() => { goNext.current = true; }}
+          disabled={isSaving !== null || !eventForm.body.trim()} className={`${mobileButton} w-full`}>
+          {next.label}
+        </button> : null}
       </form>}
     </MobileSheet>
   );

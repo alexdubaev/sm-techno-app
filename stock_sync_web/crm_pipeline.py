@@ -86,6 +86,13 @@ def _text(payload, key, limit, required=False):
     return value.strip()
 
 
+def _end_of_moscow_day() -> str:
+    """Last second of the current Moscow day in the CRM UTC instant form."""
+    moscow = datetime.now(ZoneInfo("Europe/Moscow"))
+    end = datetime.combine(moscow.date(), time(23, 59, 59), tzinfo=moscow.tzinfo)
+    return end.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 class CrmPipelineRepository:
     def __init__(self, db):
         self.db = db
@@ -113,7 +120,15 @@ class CrmPipelineRepository:
                 VALUES(?,?,?,'call',?,?,?)""", (manager_id, client_id, actor_id, body, now, now))
             conn.execute("INSERT INTO crm_call_results VALUES(?,?,?,?,?,?)",
                          (event.lastrowid, outcome, reason, comment, follow_up, promised))
+            # A saved result answers this manager's plain reminders for the client: those due by
+            # the end of today are done; a new callback replaces the later ones. Offer callbacks
+            # have their own completion and are never touched here.
+            plain = "owner_user_id=? AND crm_client_id=? AND offer_id IS NULL AND status='active'"
+            conn.execute(f"UPDATE crm_reminders SET status='completed',completed_at=?,updated_at=? WHERE {plain} AND due_at<=?",
+                         (now, now, manager_id, client_id, _end_of_moscow_day()))
             if follow_up:
+                conn.execute(f"UPDATE crm_reminders SET status='cancelled',cancelled_at=?,updated_at=? WHERE {plain}",
+                             (now, now, manager_id, client_id))
                 conn.execute("""INSERT INTO crm_reminders(owner_user_id,crm_client_id,due_at,created_at,updated_at)
                     VALUES(?,?,?,?,?)""", (manager_id, client_id, follow_up, now, now))
         return {"id": event.lastrowid}

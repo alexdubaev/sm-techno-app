@@ -49,7 +49,16 @@ def install_document_browser_fixture(api):
     seed_document_demo(api.SERVICE, owner_id)
     seed_related_navigation(api.SERVICE, owner_id)
     assistant = DocumentAssistantService(api.SERVICE, extractor=FixedArticleExtractor())
-    api._document_assistant = lambda: assistant
+    original = api._document_assistant
+
+    def company_assistant():
+        # The fixed model double belongs to the legacy company only: other
+        # companies keep their own service, database and document storage.
+        if api._company_service() is api.SERVICE:
+            return assistant
+        return original()
+
+    api._document_assistant = company_assistant
     from stock_sync_web import stock_valuation
     stock_valuation.create_document_extractor = lambda **kwargs: FixedArticleExtractor()
 

@@ -119,7 +119,7 @@ test("mobile detail exposes daily workflows and routes changes through the share
   // Call-result entry point remains wired to the shared controller (rendered contract in mobile-detail).
   assert.match(mobileHistory, /\+ Результат звонка/);
   assert.match(mobileHistory, /onClick=\{onAddEvent\}/);
-  assert.match(mobileReminders, /Завтра утром/);
+  assert.match(mobileReminders, /REMINDER_PRESETS/);
   assert.doesNotMatch(mobileReminders, /window\.prompt/);
   assert.match(mobileWorkspace, /<MobileClientDetail/);
   assert.match(mobileWorkspace, /onDetailChanged=\{onDetailChanged\}/);
@@ -673,7 +673,7 @@ test("CRM workspace exposes export and client-detail actions backed by the CRM A
   assert.match(workspace, /История/);
   assert.match(workspace, /Напоминания/);
   assert.match(workspace, /rowPreference\?\.colorKey/);
-  assert.match(workspace, /ClientDetailDialog client=\{selectedClient\} ownerId=\{ownerId\}/);
+  assert.match(workspace, /ClientDetailDialog[\s\S]*?client=\{selectedClient\} ownerId=\{ownerId\}/);
   assert.match(api, /\/api\/crm\/export/);
   assert.match(api, /\/contacts/);
   assert.match(api, /\/events/);

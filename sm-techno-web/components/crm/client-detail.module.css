@@ -34,6 +34,10 @@
 .close:hover, .navigation button:hover { background: var(--panel-muted); }
 .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .actions:empty { display: none; }
+.siblings { display: flex; gap: 4px; margin-left: auto; }
+.siblings button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-color); border-radius: 8px; }
+.siblings button:hover:not(:disabled) { background: var(--panel-muted); }
+.siblings button:disabled { opacity: 0.4; }
 .navigation {
   display: flex; flex-wrap: wrap; align-items: stretch; gap: 2px 6px;
   padding: 0 16px; border-bottom: 1px solid var(--border-color);
