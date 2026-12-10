@@ -86,6 +86,30 @@ def test_ordinary_reply_invoice_newsletter_and_quoted_request_are_not_new_reques
     assert [extract_incoming_mail(raw).classification for raw in cases] == ["ignore"] * len(cases)
 
 
+def test_export_without_sheet_dimensions_or_extension_is_classified_by_content():
+    for rows in (
+        [["Артикул", "Наименование", "Количество"], ["AB-123", "Муфта", 4]],
+        [["ИНН", "7707083893"], ["КПП", "773601001"]],
+    ):
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet()
+        for row in rows:
+            sheet.append(row)
+        data = BytesIO()
+        book.save(data)
+        message = EmailMessage()
+        message["From"] = "customer@example.test"
+        message.set_content("Добрый день")
+        message.add_attachment(data.getvalue(), maintype="application", subtype="octet-stream", filename="export")
+        result = extract_incoming_mail(message.as_bytes())
+        assert result.attachments[0].parse_status == "parsed"
+        assert result.classification in {"request", "review"}
+        if rows[0][0] == "ИНН":
+            assert result.requisites.inn == "7707083893" and not result.items
+        else:
+            assert [(item.article, item.quantity) for item in result.items] == [("AB-123", "4")]
+
+
 def test_ambiguous_request_requires_review_and_unknown_values_stay_empty():
     raw = message_bytes("Здравствуйте, можете помочь с деталью для станка?")
 
@@ -96,11 +120,51 @@ def test_ambiguous_request_requires_review_and_unknown_values_stay_empty():
     assert result.requisites.inn is None
 
 
+def test_unknown_filename_with_text_is_read_and_unclear_contents_are_reported():
+    msg = EmailMessage()
+    msg["From"] = "customer@example.test"
+    msg.set_content("Добрый день")
+    msg.add_attachment(b"zzz qqq ???", maintype="application", subtype="octet-stream", filename="export.data")
+    result = extract_incoming_mail(msg.as_bytes())
+    assert result.attachments[0].parse_status == "parsed"
+    assert result.classification == "review"
+    assert any("назначение вложения" in check for check in result.checks)
+
+
 def test_malformed_mime_returns_review_instead_of_raising():
     result = extract_incoming_mail(b"From: \xff\nContent-Type: multipart/garbage\n\n\xff")
 
     assert result.classification == "review"
     assert result.checks
+
+
+def test_streaming_mime_preserves_binary_attachment_and_reports_excessive_structure(monkeypatch):
+    from stock_sync_web import incoming_mail_extraction as mail
+
+    original = b"\x00\r\n\xff\r\n"
+    msg = EmailMessage(policy=policy.SMTP)
+    msg["Subject"] = "Example"
+    msg.set_content("Test")
+    msg.add_attachment(original, maintype="application", subtype="octet-stream", filename="stream.bin", cte="binary")
+    raw = msg.as_bytes()
+    assert extract_incoming_mail(raw).attachments[0].content == original
+    monkeypatch.setattr(mail, "_MIME_OBJECT_BUDGET", 2)
+    review = extract_incoming_mail(raw)
+    assert review.classification == "review" and review.subject == "Example"
+    assert "Проверьте оригинал" in review.checks[0]
+
+
+def test_unnamed_inline_and_singlepart_binary_content_reaches_review():
+    msg = EmailMessage()
+    msg.set_content("Добрый день")
+    msg.add_attachment(b"%PDF-1.7 synthetic", maintype="application", subtype="pdf", disposition="inline")
+    inline = extract_incoming_mail(msg.as_bytes())
+    assert inline.attachments[0].content == b"%PDF-1.7 synthetic"
+    assert inline.attachments[0].filename == "attachment.pdf"
+    raw = b"Content-Type: application/octet-stream\r\n\r\n\x01\x02"
+    single = extract_incoming_mail(raw)
+    assert single.attachments[0].content == b"\x01\x02"
+    assert single.classification == "review"
 
 
 def test_sender_is_single_mailbox_address_and_multiple_senders_require_review():

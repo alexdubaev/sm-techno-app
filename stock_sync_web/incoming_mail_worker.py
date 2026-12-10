@@ -9,7 +9,7 @@ from datetime import datetime
 from time import monotonic
 from uuid import uuid4
 
-from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail
+from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail, unreadable_mail
 from stock_sync_web.incoming_mail_reader import MailReadError, establish_boundary, read_new_messages
 from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, _utcnow
 
@@ -21,12 +21,13 @@ _PARSE_BUDGET_SECONDS = 18.0
 class IncomingMailWorker:
     def __init__(
         self, store, *, read_batch=read_new_messages, read_boundary=establish_boundary,
-        extract=extract_incoming_mail,
+        extract=extract_incoming_mail, enrich=None,
     ):
         self.store = store
         self.read_batch = read_batch
         self.read_boundary = read_boundary
         self.extract = extract
+        self.enrich = enrich
 
     def configure(self, context, *, enabled, mailbox_ids, owner_id=None, company_id=None):
         snapshot = self.store.configuration_snapshot(context, owner_id=owner_id, company_id=company_id)
@@ -55,8 +56,10 @@ class IncomingMailWorker:
                 target = self.store.begin_poll(owner_id, activation)
                 if target is not None:
                     saved += self._poll(target)
-            except (OSError, sqlite3.Error):
-                LOGGER.warning("Incoming mail pilot temporarily could not poll a configured mailbox")
+            except MemoryError:
+                raise
+            except Exception as error:
+                LOGGER.warning("Incoming mail mailbox polling failed (%s)", type(error).__name__)
         return saved
 
     def _poll(self, target):
@@ -83,7 +86,19 @@ class IncomingMailWorker:
             if self.extract is not extract_incoming_mail and not self.store.poll_is_current(target):
                 return 0
             try:
-                parsed.append((received, self.extract(received.raw)))
+                extraction = self.extract(received.raw)
+                if self.enrich is not None:
+                    def still_current():
+                        return self.store.poll_is_current(target)
+                    if not still_current():
+                        return 0
+                    extraction = self.enrich(extraction, activation.company_id, still_current)
             except IncomingMailLimitError:
-                parsed.append((received, None))
+                extraction = unreadable_mail(received.uid, "Письмо удалось прочитать лишь частично. Проверьте оригинал во входящих.", received.raw)
+            except (MemoryError, OSError, sqlite3.Error):
+                raise
+            except Exception as error:
+                LOGGER.warning("Incoming mail extraction failed at UID %d (%s)", received.uid, type(error).__name__)
+                extraction = unreadable_mail(received.uid, "Не удалось распознать письмо. Проверьте оригинал во входящих.", received.raw)
+            parsed.append((received, extraction))
         return self.store.accept_batch(target, batch, parsed)

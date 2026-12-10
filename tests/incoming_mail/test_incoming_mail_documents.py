@@ -45,7 +45,7 @@ def test_legacy_excel_retains_literal_article():
     assert '00123\t2' in read_attachment_text(source.name, source.read_bytes())[0]
 
 
-def test_native_pdf_extracts_text_without_ocr():
+def _native_pdf(attachment_size=0):
     document = PdfWriter()
     page = document.add_blank_page(350, 200)
     font = DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'),
@@ -54,9 +54,34 @@ def test_native_pdf_extracts_text_without_ocr():
     stream = DecodedStreamObject()
     stream.set_data(b'BT /F1 14 Tf 10 80 Td (Company tax registration 7701234567) Tj ET')
     page[NameObject('/Contents')] = stream
+    if attachment_size:
+        document.add_attachment("catalog.dat", b"X" * attachment_size)
     output = BytesIO()
     document.write(output)
-    assert 'Company tax registration 7701234567' in read_attachment_text('company.pdf', output.getvalue())[0]
+    return output.getvalue()
+
+
+def test_native_pdf_extracts_text_without_ocr():
+    assert 'Company tax registration 7701234567' in read_attachment_text('company.pdf', _native_pdf())[0]
+
+
+def test_large_pdf_and_following_attachments_remain_available_to_classification():
+    pdf = _native_pdf(attachment_size=15 * 1024 * 1024)
+    msg = EmailMessage()
+    msg["From"] = "buyer@example.test"
+    msg.set_content("Прошу проверить позиции.")
+    msg.add_attachment(pdf, maintype="application", subtype="pdf", filename="catalog.pdf")
+    msg.add_attachment(b"\x00\x01", maintype="application", subtype="octet-stream", filename="unknown.data")
+    for number in range(10):
+        msg.add_attachment("ИНН: 7701234567", filename=f"company-{number}.txt")
+
+    extracted = extract_incoming_mail(msg.as_bytes())
+
+    assert len(extracted.attachments) == 12
+    assert extracted.attachments[0].content == pdf and extracted.attachments[0].parse_status == "parsed"
+    assert extracted.attachments[1].parse_status == "unsupported"
+    assert extracted.attachments[-1].filename == "company-9.txt"
+    assert extracted.requisites.inn == "7701234567"
 
 
 def test_corrupt_file_and_expired_budget_fail_explicitly():

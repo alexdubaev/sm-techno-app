@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import re
 import time
+import mimetypes
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from email import policy
+from email.feedparser import BytesFeedParser
 from email.header import decode_header, make_header
+from email.message import EmailMessage
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import PurePath
 
 
-MAX_MESSAGE_BYTES = 15 * 1024 * 1024
-MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
-MAX_ATTACHMENT_COUNT = 10
+# Budget for the entire MIME representation including transfer encoding. A 32 MiB
+# binary document fits even with base64 line wrapping and normal mail headers.
+MAX_MESSAGE_BYTES = 48 * 1024 * 1024
+_MIME_OBJECT_BUDGET = 8192
 MAX_XLSX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 MAX_SHEETS = 10
 MAX_ROWS = 5000
@@ -43,7 +47,6 @@ _CURRENT_REQUEST = re.compile(
 _SUBJECT_REQUEST = re.compile(r"^(?:запрос|заказ|потребность|наличие|подбор)\b", re.IGNORECASE)
 _INVOICE = re.compile(r"^(?:(?:re|fw|fwd):\s*)?(?:сч[её]т\b|invoice\b)", re.IGNORECASE)
 _NEWSLETTER = re.compile(r"\b(?:list-unsubscribe|unsubscribe|новости компании)\b|отписаться\s+от\s+рассылки", re.IGNORECASE)
-_DOCUMENT_INTENT = re.compile(r"\b(?:во вложении|в приложении|см\.\s*вложение|прикрепляю|заявк\w*)\b", re.IGNORECASE)
 _PART_CODE = re.compile(r"(?<!\w)(?=[A-Za-z0-9/-]{4,24}\b)(?=[A-Za-z0-9/-]*[A-Za-z])(?=[A-Za-z0-9/-]*\d)[A-Za-z0-9]+(?:[/-][A-Za-z0-9]+)*(?!\w)")
 _WORD_QUANTITY = {
     word: str(count)
@@ -117,6 +120,7 @@ class MailExtraction:
     evidence: tuple[tuple[str, str], ...] = ()
     model_eligible: bool = False
     reply_address: str | None = None
+    allow_client_creation: bool = True
 
 
 class IncomingMailLimitError(ValueError):
@@ -433,12 +437,14 @@ def _xlsx_text(content: bytes) -> tuple[str, bool]:
         if len(book.worksheets) > MAX_SHEETS:
             raise IncomingMailLimitError("xlsx_sheet_limit")
         for sheet in book.worksheets:
-            if sheet.max_row > MAX_ROWS or sheet.max_column > MAX_COLUMNS:
-                raise IncomingMailLimitError("xlsx_sheet_dimensions")
+            # The optional dimension tag can be missing or stale in exported workbooks.
+            sheet.reset_dimensions()
             rows.append(f"Лист: {sheet.title}")
             for row in sheet.iter_rows():
                 if len(rows) >= MAX_ROWS + 1:
                     raise IncomingMailLimitError("xlsx_row_limit")
+                if len(row) > MAX_COLUMNS:
+                    raise IncomingMailLimitError("xlsx_column_limit")
                 values = []
                 for cell in row:
                     if cell.data_type == "f":
@@ -469,7 +475,7 @@ def _model_procurement_hint(text: str) -> bool:
     )
 
 
-def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, checks):
+def _classification(subject, body, document_texts, items, *, quoted, is_bulk, parse_problem, document_requisites, checks):
     body_request = bool(_CURRENT_REQUEST.search(body))
     document_request = any(_CURRENT_REQUEST.search(text) for text in document_texts)
     fresh_request = body_request or document_request
@@ -480,14 +486,20 @@ def _classification(subject, body, document_texts, items, *, quoted, is_bulk, pa
     if _ROUTINE_REPLY.search(body) and not (fresh_request or _PROCUREMENT_HINT.search(body) or items or document_texts or parse_problem):
         return "ignore", False
     subject_request = bool(_SUBJECT_REQUEST.search(subject.strip())) and not quoted
-    document_needs_review = parse_problem and (not body or bool(_DOCUMENT_INTENT.search(body)))
+    document_needs_review = parse_problem
     if acknowledgement and not fresh_request and not items and not document_needs_review and not subject_request and not document_texts:
         return "ignore", False
     parts = bool(_PART.search(subject) or _PART.search(body)) or any(_PART.search(text) for text in document_texts)
     if (fresh_request or subject_request) and (parts or items):
         return "request", True
+    if document_requisites and not items:
+        checks.append("Во вложении реквизиты. Сверьте данные клиента.")
+        return "review", False
     if document_needs_review or items or parts or subject_request or (fresh_request and _PART_CODE.search(body)):
         checks.append(_CLASSIFICATION_REVIEW)
+        return "review", True
+    if document_texts and not _ROUTINE_REPLY.search(body):
+        checks.append("Не удалось определить назначение вложения. Проверьте его в исходном письме.")
         return "review", True
     return "ignore", _model_procurement_hint(body) or any(_model_procurement_hint(text) for text in document_texts)
 
@@ -566,13 +578,42 @@ def _reply_address(message) -> str | None:
 def _read_attachment(filename, payload, media_type, deadline, checks):
     if media_type == "message/rfc822":
         return ()
+    # Mail clients can omit the extension or label a document as octet-stream.
+    if payload.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(BytesIO(payload)) as archive:
+                if "xl/workbook.xml" in archive.namelist():
+                    filename = "attachment.xlsx"
+                elif "word/document.xml" in archive.namelist():
+                    filename = "attachment.docx"
+        except zipfile.BadZipFile:
+            pass
+    elif payload.startswith(b"%PDF-"):
+        filename = "attachment.pdf"
+    elif payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        filename = "attachment.png"
+    elif payload.startswith(b"\xff\xd8\xff"):
+        filename = "attachment.jpg"
+    elif payload.startswith((b"II*\x00", b"MM\x00*")):
+        filename = "attachment.tiff"
+    elif payload.startswith(b"RIFF") and payload[8:12] == b"WEBP":
+        filename = "attachment.webp"
     if filename.casefold().endswith(".xlsx"):
         text, formulas_seen = _xlsx_text(payload)
         if formulas_seen:
             checks.append("Формулы Excel не исполнялись и не использовались для разбора.")
         return (text,) if text.strip() else ()
-    if media_type == "text/plain" and not PurePath(filename).suffix:
-        filename += ".txt"
+    from stock_sync_web.assistant_extraction import FORMATS
+    if PurePath(filename).suffix.casefold() not in FORMATS and not payload.startswith(b"PK"):
+        # A plain-text export does not require a recognised filename.
+        try:
+            text = payload.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = ""
+        if text.strip() and all(char.isprintable() or char in "\n\r\t" for char in text):
+            filename = "attachment.txt"
+        elif media_type == "text/plain" and not PurePath(filename).suffix:
+            filename = "attachment.txt"
     from document_runtime.errors import ExtractionError
     from stock_sync_web.incoming_mail_documents import PartialAttachmentError, read_attachment_text
 
@@ -585,14 +626,44 @@ def _read_attachment(filename, payload, media_type, deadline, checks):
         return ()
 
 
+def unreadable_mail(uid: int | None, reason: str, raw: bytes = b"") -> MailExtraction:
+    subject = ""
+    sender = None
+    try:
+        message = BytesParser(policy=policy.default).parsebytes(raw[:65536], headersonly=True)
+        sender = _sender_address(message)
+        subject = _decode_header(message.get("Subject"))
+    except (ValueError, TypeError, IndexError, AttributeError, LookupError, RecursionError):
+        pass
+    return MailExtraction(
+        classification="review", subject=subject or (f"Входящее письмо № {uid}" if uid is not None else "Входящее письмо"), sender=sender,
+        message_id=None, in_reply_to=None, references=(), body="", items=(), attachments=(),
+        requisites=MailRequisites(), checks=(reason,),
+    )
+
+
 def extract_incoming_mail(raw: bytes) -> MailExtraction:
     """Parse one RFC 5322 message without network, CRM access, or side effects."""
     if len(raw) > MAX_MESSAGE_BYTES:
         raise IncomingMailLimitError("message_size_limit")
 
     checks: list[str] = []
+    part_count = 0
+
+    def message_part(*, policy):
+        nonlocal part_count
+        part_count += 1
+        if part_count > _MIME_OBJECT_BUDGET:
+            raise IncomingMailLimitError("mime_complexity")
+        return EmailMessage(policy=policy)
+
     try:
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        parser = BytesFeedParser(policy=policy.default.clone(message_factory=message_part))
+        for offset in range(0, len(raw), 65536):
+            parser.feed(raw[offset:offset + 65536])
+        message = parser.close()
+    except IncomingMailLimitError:
+        return unreadable_mail(None, "Структура письма слишком сложна для разбора. Проверьте оригинал во входящих.", raw)
     except Exception:
         message = None
         checks.append("Письмо не удалось полностью разобрать.")
@@ -624,12 +695,10 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
             media_type = part.get_content_type().casefold()
             is_nested_message = media_type == "message/rfc822"
             is_attachment = bool(is_nested_message or filename or part.get_content_disposition() == "attachment")
-            if not is_attachment and media_type in {"image/png", "image/jpeg", "image/webp", "image/tiff"}:
-                # Inline photos often have no filename. Leave tiny signature graphics alone.
-                content = part.get_payload(decode=True) or b""
-                if len(content) >= 3000:
-                    filename = 'image.' + media_type.partition('/')[2]
-                    is_attachment = True
+            if not is_attachment and media_type not in {"text/plain", "text/html"}:
+                # Inline scans and documents often have neither a disposition nor a name.
+                filename = "attachment" + (mimetypes.guess_extension(media_type) or "")
+                is_attachment = True
             if is_attachment:
                 if is_nested_message:
                     nested = part.get_payload()
@@ -637,11 +706,15 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
                     filename = filename or "attached-message.eml"
                 else:
                     payload = part.get_payload(decode=True) or b""
-                if len(attachments) >= MAX_ATTACHMENT_COUNT:
-                    raise IncomingMailLimitError("attachment_count_limit")
-                if len(payload) > MAX_ATTACHMENT_BYTES:
-                    raise IncomingMailLimitError("attachment_size_limit")
-                texts = _read_attachment(filename, payload, media_type, deadline, checks) if document_size < MAX_BODY_CHARS and time.monotonic() < deadline else ()
+                texts = ()
+                if document_size < MAX_BODY_CHARS and time.monotonic() < deadline:
+                    try:
+                        texts = _read_attachment(filename, payload, media_type, deadline, checks)
+                    except MemoryError:
+                        raise
+                    except Exception:
+                        # A single broken decoder must not discard the other attachments.
+                        pass
                 status = "parsed" if texts else "unsupported"
                 if not texts:
                     checks.append(f"Не удалось безопасно разобрать вложение {filename or 'без имени'}.")
@@ -672,11 +745,12 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
     else:
         items.extend(_extract_items(classification_body, "body"))
         current_items = tuple(items)
+        source_requisites = [_requisites(text) for text in requisite_texts]
         classification, model_eligible = _classification(
             subject, classification_body, document_texts, current_items, quoted=quoted, is_bulk=_bulk_mail(message),
+            document_requisites=any(part.inn or part.kpp for part in source_requisites[1:]),
             parse_problem=any(a.parse_status != "parsed" and a.media_type != "message/rfc822" for a in attachments), checks=checks,
         )
-        source_requisites = [_requisites(text) for text in requisite_texts]
         source_inn = [value for part in source_requisites for value in (part.inn if isinstance(part.inn, tuple) else (part.inn,) if part.inn else ())]
         source_kpp = [value for part in source_requisites for value in (part.kpp if isinstance(part.kpp, tuple) else (part.kpp,) if part.kpp else ())]
         if len({re.sub(r"\s+", "", value).casefold() for value in source_inn}) > 1 or len({re.sub(r"\s+", "", value).casefold() for value in source_kpp}) > 1:
