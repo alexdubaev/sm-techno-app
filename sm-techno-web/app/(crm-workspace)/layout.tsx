@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { CrmSectionNav } from '@/components/crm/crm-section-nav';
+import { MailInboxHost } from '@/components/crm/mail-workspace';
 
 export default function CrmLayout({ children }: { children: ReactNode }) {
   return <AppShell>
@@ -9,6 +10,7 @@ export default function CrmLayout({ children }: { children: ReactNode }) {
         <CrmSectionNav />
       </Suspense>
       {children}
+      <MailInboxHost />
     </div>
   </AppShell>;
 }

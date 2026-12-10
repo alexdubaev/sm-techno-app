@@ -1,5 +1,4 @@
-import { MailScreen } from '@/components/crm/mail-workspace';
-
+// Контейнер почты живёт в layout CRM (MailInboxHost) и не размонтируется при переходах между разделами.
 export default function CrmMailPage() {
-  return <MailScreen mode="inbox" />;
+  return null;
 }

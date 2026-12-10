@@ -1,3 +1,5 @@
+import threading
+from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
@@ -65,6 +67,9 @@ class DomainInput(BaseModel):
     provider: Literal["yandex", "reg_ru"]
 
 
+UNREAD_CACHE_SECONDS = 30
+
+
 def owned_account(context):
     with context.service.db.transaction() as conn:
         return mail.get_owned_account(conn, context.company_id, context.actor["id"])
@@ -72,6 +77,15 @@ def owned_account(context):
 
 def create_mail_router(company_dependency, session_dependency, bearer_token, bridge, get_platform_db):
     router = APIRouter(prefix="/api/mail", route_class=MailRoute)
+    # Process-local, one entry per mailbox, shared by every tab and session of its owner. The key carries
+    # the credential revision, so changing the password or the mailbox never serves an old count.
+    unread_cache: dict[tuple[str, int], tuple[float, int]] = {}
+    unread_lock = threading.Lock()
+
+    def drop_unread(account_id):
+        with unread_lock:
+            for key in [key for key in unread_cache if key[0] == account_id]:
+                del unread_cache[key]
 
     def mail_context(context: CompanyContext = Depends(company_dependency)):
         if context.actor["role"] not in {"user", "manager", "admin"}:
@@ -124,6 +138,7 @@ def create_mail_router(company_dependency, session_dependency, bearer_token, bri
         password = payload.value()
         cipher = mail.credential_cipher()
         mail.verify_connection(current.address, password, current.provider)
+        drop_unread(current.id)
         with context.service.db.transaction(immediate=True) as conn:
             result = conn.execute(
                 """UPDATE mail_accounts SET encrypted_password=?, revision=revision+1
@@ -136,6 +151,9 @@ def create_mail_router(company_dependency, session_dependency, bearer_token, bri
 
     @router.delete("/account")
     def disconnect(context=Depends(mail_context)):
+        current = owned_account(context)
+        if current:
+            drop_unread(current.id)
         with context.service.db.transaction(immediate=True) as conn:
             conn.execute("DELETE FROM mail_accounts WHERE company_id=? AND owner_user_id=?",
                          (context.company_id, context.actor["id"]))
@@ -159,7 +177,17 @@ def create_mail_router(company_dependency, session_dependency, bearer_token, bri
         current = owned_account(context)
         if current is None:
             return {"status": "unconfigured", "accountId": None, "count": None}
+        key = (current.id, current.revision)
+        now = monotonic()
+        with unread_lock:
+            cached = unread_cache.get(key)
+        if cached and now - cached[0] < UNREAD_CACHE_SECONDS:
+            return {"status": "ok", "accountId": current.id, "count": cached[1]}
         count = mail.read_inbox_status(current)
+        if count is not None:
+            drop_unread(current.id)
+            with unread_lock:
+                unread_cache[key] = (now, count)
         return {"status": "unavailable" if count is None else "ok", "accountId": current.id, "count": count}
 
     return router

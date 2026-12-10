@@ -16,14 +16,10 @@ test('switching companies in the inbox opens only the selected company mailbox w
   }, session);
 
   const webmail = 'http://127.0.0.1:18000/webmail/';
-  const mailbox = { id: 'mailbox-sirnice', address: 'operator@example.test', provider: 'reg_ru', revision: 1 };
-  await page.route('**/api/mail/account', route => route.fulfill({ json: {
-    account: route.request().headers()['x-company-id'] === sirnice.id ? mailbox : null,
-  } }));
-  await page.route('**/api/mail/launch', route => {
-    expect(route.request().headers()['x-company-id']).toBe(sirnice.id);
-    return route.fulfill({ json: { ticket: 'synthetic-ticket', launchUrl: webmail } });
-  });
+  // Запуск почты сам сообщает, что ящик не подключён: отдельный запрос учётной записи не нужен.
+  await page.route('**/api/mail/launch', route => route.request().headers()['x-company-id'] === sirnice.id
+    ? route.fulfill({ json: { ticket: 'synthetic-ticket', launchUrl: webmail } })
+    : route.fulfill({ status: 404, json: { detail: 'Почтовый ящик не подключён.' } }));
   await page.route(webmail, route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><h1>Почта SIRNICE</h1>' +

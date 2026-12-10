@@ -118,6 +118,8 @@ def test_provider_login_and_inbox_status_without_sending(auth_api, monkeypatch, 
     monkeypatch.setattr(mail.imaplib, "IMAP4_SSL", open_imap)
     monkeypatch.setattr(mail.smtplib, "SMTP_SSL", open_smtp)
     monkeypatch.setattr(mail, "lookup_mx", lambda domain: {"mx1.hosting.reg.ru", "mx2.hosting.reg.ru"})
+    clock = [1000.0]
+    monkeypatch.setattr("stock_sync_web.mail_api.monotonic", lambda: clock[0])
     headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
     api = auth_api.client
     for address, provider, imap, smtp in [
@@ -136,6 +138,7 @@ def test_provider_login_and_inbox_status_without_sending(auth_api, monkeypatch, 
         assert secret.encode() not in encrypted and Fernet(key).decrypt(encrypted) == secret.encode()
         for count, status in [(8, "ok"), (0, "ok"), (None, "unavailable")]:
             calls.clear()
+            clock[0] += 31
             unread = api.get("/api/mail/unread", headers=headers)
             assert unread.json() == {"accountId": account["id"], "status": status, "count": count}
             assert calls == [imap, "imap-login", "status"]
@@ -245,3 +248,49 @@ def test_rejected_and_competing_password_changes(auth_api, monkeypatch):
     with auth_api.service.db.transaction() as conn:
         encrypted = conn.execute("SELECT encrypted_password FROM mail_accounts").fetchone()[0]
         assert Fernet(key).decrypt(encrypted).decode() == secrets_to_try[winner]
+
+
+def test_unread_count_is_cached_for_thirty_seconds_and_reset_with_the_mailbox(auth_api, monkeypatch):
+    from stock_sync_web import mail_accounts as mail
+
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
+    api = auth_api.client
+    monkeypatch.setenv(mail.KEY_ENV, Fernet.generate_key().decode())
+    monkeypatch.setattr(mail, "verify_connection", lambda *_: None)
+    reads = []
+    counts = iter([5, 2, 7, 9, 11])
+    monkeypatch.setattr(mail, "read_inbox_status", lambda account: reads.append(account.id) or next(counts))
+    clock = [1000.0]
+    monkeypatch.setattr("stock_sync_web.mail_api.monotonic", lambda: clock[0])
+    connect = lambda: api.post("/api/mail/account", headers=headers,
+                               json={"address": "cache@ya.ru", "password": secrets.token_urlsafe(24)})
+    unread = lambda: api.get("/api/mail/unread", headers=headers).json()["count"]
+
+    first = connect().json()["account"]["id"]
+    assert [unread(), unread()] == [5, 5] and len(reads) == 1
+    clock[0] += 29
+    assert unread() == 5 and len(reads) == 1
+    clock[0] += 2
+    assert unread() == 2 and len(reads) == 2
+    # A new password revision never serves the count read with the old credentials.
+    assert api.put("/api/mail/account/password", headers=headers,
+                   json={"password": secrets.token_urlsafe(24)}).status_code == 200
+    assert unread() == 7 and len(reads) == 3
+    assert api.delete("/api/mail/account", headers=headers).status_code == 200
+    assert api.get("/api/mail/unread", headers=headers).json()["status"] == "unconfigured"
+    second = connect().json()["account"]["id"]
+    assert second != first and unread() == 9 and reads[-1] == second
+
+
+def test_unavailable_unread_is_not_cached(auth_api, monkeypatch):
+    from stock_sync_web import mail_accounts as mail
+
+    headers = {**auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD)), "X-Company-Id": LEGACY_COMPANY_ID}
+    api = auth_api.client
+    monkeypatch.setenv(mail.KEY_ENV, Fernet.generate_key().decode())
+    monkeypatch.setattr(mail, "verify_connection", lambda *_: None)
+    results = iter([None, 4])
+    monkeypatch.setattr(mail, "read_inbox_status", lambda account: next(results))
+    api.post("/api/mail/account", headers=headers, json={"address": "down@ya.ru", "password": secrets.token_urlsafe(24)})
+    assert api.get("/api/mail/unread", headers=headers).json()["status"] == "unavailable"
+    assert api.get("/api/mail/unread", headers=headers).json()["count"] == 4

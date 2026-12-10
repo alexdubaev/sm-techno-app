@@ -27,6 +27,7 @@ from stock_sync_web.incoming_mail_reply import (
 from stock_sync_web.mail_accounts import account_password, get_owned_account
 
 ACCESS_ROLES = {"user", "manager", "admin"}
+LEASE_SECONDS = 1800
 OPAQUE = r"^[A-Za-z0-9_-]{32,128}$"
 
 
@@ -115,6 +116,9 @@ class MailBridge:
         self.lock = threading.Lock()
         self.tickets = {}
         self.leases = {}
+        # Lease deadlines live apart from the grant: a successful check slides the deadline
+        # while the grant (and its reply scope) stays comparable by value.
+        self.lease_expiry = {}
         self.available = threading.Event()
 
         @asynccontextmanager
@@ -137,7 +141,8 @@ class MailBridge:
                 grant = self.tickets.pop(digest(payload.ticket), None)
                 if not grant or grant.expiry <= monotonic():
                     raise denied()
-                self.leases[lease_key] = replace(grant, expiry=monotonic() + 1800)
+                self.leases[lease_key] = grant
+                self.lease_expiry[lease_key] = monotonic() + LEASE_SECONDS
             account = self.checked_lease(lease_key)
             password = account_password(account)
             return {"mailbox": account.address, "provider": account.provider, "lease": lease, "password": password,
@@ -146,7 +151,9 @@ class MailBridge:
         @private.post("/check")
         def check(payload: Lease, x_mail_bridge_key: str = Header("")):
             self.authorize_service(x_mail_bridge_key)
-            account = self.checked_lease(digest(payload.lease))
+            key = digest(payload.lease)
+            account = self.checked_lease(key)
+            self.extend_lease(key)
             return {"mailbox": account.address, "provider": account.provider}
 
         @private.post("/reply-compose")
@@ -176,7 +183,7 @@ class MailBridge:
             with ExitStack() as lease_guard:
                 with self.reply_issuance_transaction(grant, context) as (platform, conn, current_context):
                     lease_guard.enter_context(self.lock)
-                    if self.leases.get(key) != grant or grant.expiry <= monotonic():
+                    if self.leases.get(key) != grant or self.lease_expiry.get(key, 0) <= monotonic():
                         raise denied()
                     self.require_live_session(platform, grant)
                     permit = authorize_delivery_in_tx(
@@ -213,14 +220,21 @@ class MailBridge:
         if not value.isascii() or not hmac.compare_digest(value, expected):
             raise denied()
 
+    def extend_lease(self, key):
+        # Only a lease that just passed the live check and is still held may slide.
+        with self.lock:
+            if key in self.leases:
+                self.lease_expiry[key] = monotonic() + LEASE_SECONDS
+
     def checked_lease(self, key):
         with self.lock:
             grant = self.leases.get(key)
         try:
-            account = self.live_account(grant)
+            account = self.live_account(grant, key=key)
         except HTTPException:
             with self.lock:
                 self.leases.pop(key, None)
+                self.lease_expiry.pop(key, None)
             raise
         with self.lock:
             if key not in self.leases:
@@ -233,8 +247,8 @@ class MailBridge:
             grant = self.leases.get(key)
         if not grant or not grant.reply:
             raise denied()
-        context = self.live_context(grant)
-        return key, grant, context, self.live_account(grant, context)
+        context = self.live_context(grant, key)
+        return key, grant, context, self.live_account(grant, context, key)
 
     @staticmethod
     def require_live_session(conn, grant):
@@ -264,8 +278,8 @@ class MailBridge:
                 with tenant.transaction(immediate=True) as conn:
                     yield platform, conn, current
 
-    def live_context(self, grant):
-        if not grant or grant.expiry <= monotonic():
+    def live_context(self, grant, key):
+        if not grant or self.lease_expiry.get(key, 0) <= monotonic():
             raise denied()
         service = self.service()
         with service.db.transaction() as conn:
@@ -278,8 +292,8 @@ class MailBridge:
             raise denied()
         return context
 
-    def live_account(self, grant, context=None):
-        context = context or self.live_context(grant)
+    def live_account(self, grant, context=None, key=None):
+        context = context or self.live_context(grant, key)
         with context.service.db.transaction() as conn:
             account = get_owned_account(conn, grant.company, grant.owner)
         if not account or account.id != grant.account or account.revision != grant.revision:
@@ -292,8 +306,11 @@ class MailBridge:
             for key, grant in list(store.items()):
                 scoped = (grant.session_hash == session_hash and grant.company != keep_company
                           and (only_company is None or grant.company == only_company))
-                if scoped or grant.expiry <= now:
+                deadline = self.lease_expiry.get(key, 0) if store is self.leases else grant.expiry
+                if scoped or deadline <= now:
                     del store[key]
+        for key in [key for key in self.lease_expiry if key not in self.leases]:
+            del self.lease_expiry[key]
 
     def revoke(self, token, company):
         with self.lock:
