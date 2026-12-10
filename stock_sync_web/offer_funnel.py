@@ -18,12 +18,12 @@ from fastapi import HTTPException
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.observer_access import can_view_admin_data
 from stock_sync_web.offer_acceptance import OfferAcceptance
-from stock_sync_web.offer_actions import CLOSE_REASONS, OfferActions, offer_stage
+from stock_sync_web.offer_actions import LOSS_REASONS, OfferActions, offer_stage
 from stock_sync_web.offer_payments import payment_source_for, payment_status
 
 METRIC_IDS = (
-    "supply_response", "answer_to_send", "sent_chains", "paid_conversion", "no_next_step", "loss_reasons",
-    "no_contact_share",
+    "supply_response", "answer_to_send", "sent_chains", "accepted", "paid_conversion", "no_next_step",
+    "loss_reasons", "no_contact_share",
 )
 LOSS_LABELS = {"price": "Цена", "deadline": "Срок", "no_part": "Нет детали", "no_answer": "Нет ответа",
                "not_fit": "Не подошло"}
@@ -35,6 +35,7 @@ LABELS = {
     "supply_response": "Заявка → ответ снабжения",
     "answer_to_send": "Ответ снабжения → первая отправка КП",
     "sent_chains": "Отправленные КП",
+    "accepted": "Согласовано",
     "paid_conversion": "Конверсия в сверенную оплату",
     "no_next_step": "Открытые КП без следующего шага",
     "loss_reasons": "Причины потери",
@@ -46,6 +47,8 @@ BASIS = {
                       "отправки КП заявки (восстановленные из прежней отметки не учитываются), календарные часы",
     "sent_chains": "Цепочки КП с первой отправкой в периоде; КП одной заявки — одна цепочка, сумма — "
                    "последнего отправленного КП",
+    "accepted": "Отправленные цепочки периода, по которым есть активное согласие клиента или КП закрыто как "
+                "выигранное; сумма — последнего отправленного КП",
     "paid_conversion": "Отправленные цепочки периода со сверенной оплатой",
     "no_next_step": "Снимок на момент запроса: отправленные цепочки без закрытия и согласия, без активного "
                     "перезвона ни по одному КП",
@@ -56,12 +59,14 @@ SOURCES = {
     "supply_response": "Передача в снабжение и первое сообщение-ответ снабжения",
     "answer_to_send": "Ответ снабжения и первая отметка «Отправлено» у КП заявки",
     "sent_chains": "Журнал КП: первая отметка «Отправлено», связь заявка ↔ КП",
+    "accepted": "Согласия клиента по КП и закрытия «Выиграно / счёт выставлен»",
     "paid_conversion": "Источник оплат компании",
     "no_next_step": "Журнал КП, закрытия, согласия и перезвоны по КП",
     "loss_reasons": "Закрытия КП с причиной",
     "no_contact_share": "Перезвоны по КП (напоминания CRM с КП, любой статус)",
 }
-UNITS = {"supply_response": "hours", "answer_to_send": "hours", "sent_chains": "count", "paid_conversion": "percent",
+UNITS = {"supply_response": "hours", "answer_to_send": "hours", "sent_chains": "count", "accepted": "count",
+         "paid_conversion": "percent",
          "no_next_step": "count", "loss_reasons": "count", "no_contact_share": "percent"}
 
 
@@ -134,7 +139,7 @@ class OfferFunnel:
 
     def _offers(self, conn):
         rows = self.service.list_commercial_offers_for_user(user_id=int(self.actor["id"]), is_admin=True)
-        states = OfferActions(self.service).states(conn, [row["id"] for row in rows])
+        states = OfferActions(self.service).states(conn, [row["id"] for row in rows], with_last=False)
         reminded = {int(row[0]) for row in conn.execute(
             "SELECT DISTINCT offer_id FROM crm_reminders WHERE offer_id IS NOT NULL",
         )}
@@ -205,7 +210,7 @@ class OfferFunnel:
             raise HTTPException(403, "Воронка КП доступна администратору и наблюдателю.")
         if items and metric not in METRIC_IDS:
             raise HTTPException(422, "Укажите метрику для списка.")
-        if reason is not None and reason not in CLOSE_REASONS:
+        if reason is not None and reason not in LOSS_REASONS:
             raise HTTPException(422, "Неизвестная причина потери.")
         now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
         first, last, lo, hi = self._period(start, end, now)
@@ -270,6 +275,16 @@ class OfferFunnel:
                 "sent_chains", value=len(sent_chains), count=len(sent_chains), total=sent_total,
             ))
 
+            # Согласовано: отправленные цепочки периода с активным согласием или закрытием «выиграно».
+            agreed = [(latest, at) for chain, latest, at in sent_chains if any(
+                offer["accepted_at"] or (offer["closure"] and offer["closure"]["reason"] == "won") for offer in chain
+            )]
+            lists["accepted"] = [self._chain_item(latest, at) for latest, at in agreed]
+            metrics.append(self._metric(
+                "accepted", value=len(agreed), count=len(agreed), denominator=len(sent_chains),
+                total=sum(float(latest.get("total_amount") or 0) for latest, _ in agreed),
+            ))
+
             # Конверсия в сверенную оплату: только при подключённом источнике.
             if payment_source_for(self.context.company_id) is None:
                 lists["paid_conversion"] = []
@@ -319,10 +334,11 @@ class OfferFunnel:
                 if not closed:
                     continue
                 latest = max(closed, key=lambda offer: (str(offer["closure"]["closedAt"]), int(offer["id"])))
-                if mine(latest.get("created_by_user_id")):
+                # «Выиграно» — не потеря: цепочка, закрытая выигрышем, в причины потери не входит.
+                if latest["closure"]["reason"] != "won" and mine(latest.get("created_by_user_id")):
                     losses.append(latest)
             breakdown = []
-            for key in CLOSE_REASONS:
+            for key in LOSS_REASONS:
                 group = [offer for offer in losses if offer["closure"]["reason"] == key]
                 if group:
                     breakdown.append({"key": key, "label": LOSS_LABELS[key], "count": len(group),

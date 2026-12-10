@@ -61,10 +61,12 @@ function OfferEditorEntry() {
   const search = useSearchParams();
   const raw = search.get("request") ?? "";
   const fromExcel = search.get("source") === "supply-excel";
+  // Открыто из очереди: метка from=crm сохраняется в ссылках на заявку (подпись «К ближайшим событиям»).
+  const fromCrm = search.get("from") === "crm";
   const requestId = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
   const state = useOfferRequest(requestId, companyId, fromExcel);
   if (requestId === null) return <CommercialOfferEditor source={null} />;
-  const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>;
+  const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}${fromCrm ? "&from=crm" : ""}`, companyId)}>Вернуться к заявке</Link>;
   if (state.status !== "ready") {
     return (
       <AppShell>
@@ -101,6 +103,7 @@ function OfferEditorEntry() {
 function ExcelNeedsReview({ excel, requestId, companyId }: {
   excel: Exclude<ExcelOffer, { status: "ready" }>; requestId: number; companyId: string | null;
 }) {
+  const fromCrm = useSearchParams().get("from") === "crm";
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
@@ -137,13 +140,14 @@ function ExcelNeedsReview({ excel, requestId, companyId }: {
           Вернуть на уточнение в снабжение
         </button>}
       </>}
-      <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>
+      <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}${fromCrm ? "&from=crm" : ""}`, companyId)}>Вернуться к заявке</Link>
     </section>
   </AppShell>;
 }
 
 function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }) {
   const router = useRouter();
+  const fromCrm = useSearchParams().get("from") === "crm";
   const { companyId, isAdmin } = useAuth();
   const request = source?.request ?? null;
   const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
@@ -258,7 +262,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
         result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
       }
 
-      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? "?saved=1" : ""}`, companyId));
+      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? `?saved=1${fromCrm ? "&from=crm" : ""}` : ""}`, companyId));
     } catch (requestError: unknown) {
       if (isCatalog && requestError instanceof ApiRequestError && requestError.status === 409 && operationKey.current) {
         // Прежняя отправка уже сохранила КП (ответ сервера потерялся), а форму с тех пор изменили. Новый ключ:
@@ -378,7 +382,8 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
           </div>
           <div className="flex gap-1">
             {request ? (
-              <Link href={withCompanyNavigation(`/requests?request=${request.id}`, companyId)} className="app-action-button app-action-button--xs">
+              <Link href={withCompanyNavigation(`/requests?request=${request.id}${fromCrm ? "&from=crm" : ""}`, companyId)}
+                className="app-action-button app-action-button--xs max-sm:min-h-11">
                 Вернуться к заявке
               </Link>
             ) : null}

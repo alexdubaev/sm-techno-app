@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from stock_sync_web.action_queue import ActionQueue
 from tests.auth.test_offer_actions import (
     _buckets, _iso, _mark_sent, _notification_rows, _plain_offer, _queue, _request_offer, _schedule,
@@ -76,7 +78,7 @@ def test_queue_groups_orders_and_counts_by_offer_stage(auth_api, monkeypatch, le
         "answer_no_offer": 1, "offer_not_sent": 2, "contact_due": 4, "accepted_no_invoice": 1,
         "contact_due_urgent": 3,
     }
-    assert queue["stuck_count"] == 6
+    assert queue["stuck_count"] == 1  # просрочен только перезвон с истёкшим сроком
 
     request_item = items[f"request:{answered['id']}"]
     assert request_item["request"] == {"id": answered["id"], "number": answered["request_number"]}
@@ -109,7 +111,7 @@ def test_queue_groups_orders_and_counts_by_offer_stage(auth_api, monkeypatch, le
     assert queue["can_filter_responsible"] is False
 
     stuck = _queue(ctx, only_stuck=1)
-    assert set(_buckets(stuck)) == set(_buckets(queue)) - {f"offer:{future['id']}", f"offer:{accepted['id']}"}
+    assert set(_buckets(stuck)) == {f"offer:{overdue['id']}"}
     one = _queue(ctx, bucket="contact_due")
     assert {item["bucket"] for item in one["items"]} == {"contact_due"} and one["counts"] == queue["counts"]
     assert ctx.api.get("/api/crm/action-queue", headers=ctx.creator, params={"bucket": "other"}).status_code == 422
@@ -190,9 +192,7 @@ def test_contact_due_today_ends_at_moscow_midnight(auth_api, monkeypatch, legacy
     ]
     assert queue["counts"]["contact_due_urgent"] == 3
     stuck = ActionQueue(context).build(only_stuck=True, now=now)
-    assert {item["key"] for item in stuck["items"]} == {
-        f"offer:{offers['overdue']['id']}", f"offer:{offers['no_date']['id']}",
-    }
+    assert {item["key"] for item in stuck["items"]} == {f"offer:{offers['overdue']['id']}"}
 
 
 def _naive(moment):
@@ -254,7 +254,129 @@ def test_queue_horizon_is_thirty_days_except_callback_and_acceptance(auth_api, m
     }
     assert queue["counts"] == {"answer_no_offer": 2, "offer_not_sent": 3, "contact_due": 3, "accepted_no_invoice": 1,
                                "contact_due_urgent": 2}
-    # Застрявшие: оба ответа, три черновика и две отправки без срока; перезвон через 2 дня — не застрял.
-    assert queue["stuck_count"] == 7
-    assert queue["items"] and {item["key"] for item in ActionQueue(context).build(only_stuck=True, now=now)["items"]} \
-        == keys - {f"offer:{offers['sent_old_callback']['id']}", f"offer:{offers['accepted_old']['id']}"}
+    # Просроченных перезвонов нет: перезвон через 2 дня и отправки без срока не просрочены.
+    assert queue["stuck_count"] == 0
+    assert ActionQueue(context).build(only_stuck=True, now=now)["items"] == []
+
+
+def _link_onec_offers(ctx, offer_ids):
+    """КП из 1С: контрагент без `crm_client_id`, карточка связана с контрагентом. {offer_id: crm_client_id}."""
+    linked = {}
+    with ctx.db.transaction() as conn:
+        for number, offer_id in enumerate(offer_ids, start=1):
+            counterparty = conn.execute(
+                "INSERT INTO counterparties(onec_key, name, updated_at) VALUES (?, ?, '2026-12-05T09:00:00')",
+                (f"synthetic-cp-{number}", f"Synthetic counterparty {number}"),
+            ).lastrowid
+            client = conn.execute(
+                "INSERT INTO crm_clients(name, linked_counterparty_id, created_at, updated_at) "
+                "VALUES (?, ?, '2026-12-05T09:00:00', '2026-12-05T09:00:00')",
+                (f"Synthetic linked {number}", counterparty),
+            ).lastrowid
+            conn.execute(
+                "UPDATE commercial_offers SET client_source = 'onec', counterparty_id = ?, crm_client_id = NULL "
+                "WHERE id = ?", (counterparty, offer_id),
+            )
+            linked[offer_id] = client
+    return linked
+
+
+@COMPANIES
+def test_queue_resolves_onec_clients_in_one_batch_without_reading_completed_callbacks(
+    auth_api, monkeypatch, legacy,
+):
+    if not legacy:
+        pytest.skip("Клиенты из 1С есть только у СМ ТЕХНО")
+    from stock_sync_web.assistant_repository import AssistantRepository
+    from stock_sync_web.offer_actions import OfferActions
+
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    offers = [_plain_offer(ctx) for _ in range(3)]
+    for offer in offers[1:]:
+        _mark_sent(ctx, offer["id"])
+    unlinked = _plain_offer(ctx)
+    linked = _link_onec_offers(ctx, [offer["id"] for offer in offers])
+    with ctx.db.transaction() as conn:  # КП из 1С без карточки CRM: клиент остаётся неизвестным
+        conn.execute("UPDATE commercial_offers SET client_source = 'onec', counterparty_id = NULL, crm_client_id = NULL "
+                     "WHERE id = ?", (unlinked["id"],))
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("очередь не должна читать КП поштучно или выполненные перезвоны")
+
+    monkeypatch.setattr(AssistantRepository, "resolve_document_client_id", forbidden)
+    monkeypatch.setattr(OfferActions, "last_completed_for", forbidden)
+    queue = _queue(ctx)
+
+    ids = {item["offer"]["id"]: item["client"]["id"] for item in queue["items"] if item["offer"]}
+    assert ids == {**linked, unlinked["id"]: None}
+
+
+@COMPANIES
+def test_queue_only_overdue_filter_counts_expired_callbacks_and_nothing_else(auth_api, monkeypatch, legacy):
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    _answered_request(ctx, "overdue-answer-01")
+    draft, no_date, overdue, future = (_plain_offer(ctx) for _ in range(4))
+    for offer in (no_date, overdue, future):
+        _mark_sent(ctx, offer["id"])
+    _schedule(ctx, overdue["id"], _iso(timedelta(hours=-2)))
+    _schedule(ctx, future["id"], _iso(timedelta(days=3)), key="callback-future-02")
+
+    queue = _queue(ctx)
+    assert queue["stuck_count"] == 1
+    only = _queue(ctx, only_stuck=1)
+    assert set(_buckets(only)) == {f"offer:{overdue['id']}"}
+    assert queue["stuck_count"] == len(only["items"])
+
+
+@COMPANIES
+def test_queue_loads_states_only_for_open_offers_inside_the_horizon(auth_api, monkeypatch, legacy):
+    from stock_sync_web.offer_actions import OfferActions
+
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    fresh, closed, old_draft, old_sent, old_with_callback = (_plain_offer(ctx) for _ in range(5))
+    for offer in (closed, old_sent, old_with_callback):
+        _mark_sent(ctx, offer["id"])
+    assert _schedule(ctx, old_with_callback["id"], _iso(timedelta(days=2)), key="prefilter-callback").status_code == 200
+    assert ctx.api.post(f"/api/commercial-offers/{closed['id']}/close", headers=ctx.creator,
+                        json={"reason": "price"}).status_code == 200
+    stamp = _naive(datetime.now(timezone.utc) - timedelta(days=90))
+    with ctx.db.transaction() as conn:
+        conn.execute("UPDATE commercial_offers SET created_at = ? WHERE id = ?", (stamp, old_draft["id"]))
+        for offer in (old_sent, old_with_callback):
+            conn.execute("UPDATE commercial_offers SET first_sent_at = ?, sent_at = ? WHERE id = ?",
+                         (stamp, stamp, offer["id"]))
+
+    asked = []
+    original = OfferActions.states
+
+    def spy(self, conn, offer_ids, **kwargs):
+        asked.extend(int(offer_id) for offer_id in offer_ids)
+        return original(self, conn, offer_ids, **kwargs)
+
+    monkeypatch.setattr(OfferActions, "states", spy)
+    queue = _queue(ctx)
+
+    assert set(asked) == {fresh["id"], old_with_callback["id"]}
+    assert set(_buckets(queue)) == {f"offer:{fresh['id']}", f"offer:{old_with_callback['id']}"}
+
+
+@COMPANIES
+def test_queue_by_responsible_is_for_admin_and_observer_only_and_ignores_filters(auth_api, monkeypatch, legacy):
+    ctx = _ctx(auth_api, monkeypatch, legacy)
+    _answered_request(ctx, "by-responsible-answer")
+    silent, late, draft = (_plain_offer(ctx) for _ in range(3))
+    for offer in (silent, late):
+        _mark_sent(ctx, offer["id"])
+    assert _schedule(ctx, late["id"], _iso(timedelta(hours=-3)), key="by-responsible-late").status_code == 200
+    creator = {
+        "user_id": ctx.user_ids["creator"], "name": "creator", "overdue_callbacks": 1, "sent_without_contact": 1,
+        "answers_without_offer": 1, "offers_in_work": 3,
+    }
+
+    assert "by_responsible" not in _queue(ctx)
+    for headers in (ctx.admin, ctx.observer):
+        assert _queue(ctx, headers)["by_responsible"] == [creator]
+    # Сводка считается по всей очереди: фильтры списка её не сужают.
+    narrowed = _queue(ctx, ctx.admin, only_stuck=1, responsible_id=ctx.user_ids["creator"], bucket="contact_due")
+    assert narrowed["by_responsible"] == [creator]
+    assert draft["id"]

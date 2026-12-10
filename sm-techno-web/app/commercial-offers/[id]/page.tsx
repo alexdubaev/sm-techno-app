@@ -17,6 +17,7 @@ import {
   CompleteCallbackSheet,
   MarkSentSheet,
 } from "@/components/crm/action-queue/offer-action-sheets";
+import { AcceptanceSheet } from "@/components/offers/acceptance-sheet";
 import { OfferAcceptancePanel } from "@/components/offers/offer-acceptance-panel";
 import { OfferStageBadge, formatOfferMoney as formatMoney } from "@/components/offers/offer-journal-cards";
 import {
@@ -43,7 +44,7 @@ import {
   reopenCommercialOffer,
 } from "@/lib/api";
 import { LEGACY_COMPANY_ID } from "@/lib/company-context";
-import type { CommercialOffer, CommercialOfferDetails } from "@/lib/types";
+import type { CommercialOffer, CommercialOfferDetails, OfferCallback } from "@/lib/types";
 
 const OFFER_LINES_TABLE_COLUMNS: ResizableColumnConfig[] = [
   { key: "index", width: 42, minWidth: 34, maxWidth: 64 },
@@ -67,6 +68,8 @@ function CommercialOfferDetailsContent() {
   const searchParams = useSearchParams();
   const justSaved = searchParams.get("saved") === "1";
   const checkRequested = searchParams.get("check") === "1";
+  // Открыто из очереди «Требует действия»: показываем «К очереди» и сохраняем метку в ссылках на заявку.
+  const fromCrm = searchParams.get("from") === "crm";
   // «Работа со счётом» есть только у СМ ТЕХНО (1С); у SIRNICE маршрута счёта нет.
   const hasInvoiceRoute = company?.capabilities?.onec ?? (!authCompanyId || authCompanyId === LEGACY_COMPANY_ID);
   const params = useParams<{ id: string }>();
@@ -74,7 +77,9 @@ function CommercialOfferDetailsContent() {
   const invalidOfferId = !Number.isFinite(offerId) || offerId <= 0;
 
   const [details, setDetails] = useState<CommercialOfferDetails | null>(null);
-  const [sheet, setSheet] = useState<"mark" | "callback" | "complete" | "close" | null>(null);
+  const [sheet, setSheet] = useState<"mark" | "callback" | "nextCallback" | "complete" | "accept" | "close" | null>(null);
+  // Завершаемый перезвон: после «Выполнено» карточка перечитывается, а шторка со следующими шагами остаётся.
+  const [completing, setCompleting] = useState<OfferCallback | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isReopening, setIsReopening] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -161,7 +166,8 @@ function CommercialOfferDetailsContent() {
   }
 
   const offer = details?.offer;
-  const requestHref = offer?.requestId ? withCompanyNavigation(`/requests?request=${offer.requestId}`, companyId) : null;
+  const requestHref = offer?.requestId
+    ? withCompanyNavigation(`/requests?request=${offer.requestId}${fromCrm ? "&from=crm" : ""}`, companyId) : null;
   const requestLabel = offer?.requestId ? offer.requestNumber || `№${offer.requestId}` : "";
 
   const canWrite = Boolean(offer) && !isObserver && offer?.canWrite !== false;
@@ -211,7 +217,8 @@ function CommercialOfferDetailsContent() {
           ) : null}
           {canCallback && stage === "sent" && callback ? (
             <>
-              <button type="button" className={callbackDue ? primaryButton : actionButton} onClick={() => setSheet("complete")}>Перезвон</button>
+              <button type="button" className={callbackDue ? primaryButton : actionButton}
+                onClick={() => { setCompleting(callback); setSheet("complete"); }}>Перезвон</button>
               <button type="button" className={actionButton} onClick={() => setSheet("callback")}>Перенести перезвон</button>
             </>
           ) : null}
@@ -232,13 +239,19 @@ function CommercialOfferDetailsContent() {
       <CallbackSheet open={sheet === "callback"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
         companyId={companyId} current={callback} chooseAssignee={company?.role === "admin"}
         onDone={() => afterAction("Перезвон сохранён.")} />
-      {callback ? (
+      <CallbackSheet open={sheet === "nextCallback"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+        companyId={companyId} current={null} chooseAssignee={company?.role === "admin"}
+        onDone={() => afterAction("Перезвон сохранён.")} />
+      {completing ? (
         <CompleteCallbackSheet open={sheet === "complete"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
-          companyId={companyId} callback={callback} onReschedule={() => setSheet("callback")}
-          onDone={() => afterAction("Перезвон выполнен.")} />
+          companyId={companyId} callback={completing} onReschedule={() => setSheet("callback")}
+          onDone={() => afterAction("Перезвон выполнен.")}
+          onNext={(step) => setSheet(step === "callback" ? "nextCallback" : step === "accept" ? "accept" : "close")} />
       ) : null}
+      <AcceptanceSheet open={sheet === "accept"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
+        lines={details?.lines ?? []} companyId={companyId} onDone={() => afterAction("Согласие клиента записано.")} />
       <CloseOfferSheet open={sheet === "close"} onClose={() => setSheet(null)} offerId={offerId} offerNumber={offer.number}
-        companyId={companyId} onDone={(result) => applyOffer(result.offer, "КП закрыто.")} />
+        companyId={companyId} stage={stage ?? undefined} onDone={(result) => applyOffer(result.offer, "КП закрыто.")} />
     </section>
   ) : null;
 
@@ -248,6 +261,12 @@ function CommercialOfferDetailsContent() {
         <header className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              {fromCrm ? (
+                <Link href={withCompanyNavigation("/crm?queue=all", companyId)}
+                  className="app-action-button app-action-button--xs inline-flex items-center max-sm:min-h-11">
+                  К очереди
+                </Link>
+              ) : null}
               <Link href="/commercial-offers" className="text-[10px] font-semibold text-[var(--text-secondary)] transition hover:text-[var(--brand-dark)]">
                 Журнал КП
               </Link>

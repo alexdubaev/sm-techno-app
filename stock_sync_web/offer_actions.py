@@ -18,7 +18,9 @@ from stock_sync_web.crm_repository import canonical_utc_instant
 from stock_sync_web.observer_access import can_view_admin_data
 
 OfferStage = Literal["draft", "sent", "accepted", "closed"]
-CLOSE_REASONS = ("price", "deadline", "no_part", "no_answer", "not_fit")
+# `won` — КП выиграно (счёт выставлен): закрывается только согласованное КП и потерей не считается.
+CLOSE_REASONS = ("price", "deadline", "no_part", "no_answer", "not_fit", "won")
+LOSS_REASONS = tuple(reason for reason in CLOSE_REASONS if reason != "won")
 MIGRATION_VERSION = "2026-12-06-offer-actions-v1"
 
 NOT_FOUND = "КП не найдено."
@@ -30,6 +32,7 @@ STALE = "Перезвон изменён, обновите страницу"
 RESULT_REQUIRED = "Опишите результат"
 REASON_REQUIRED = "Выберите причину"
 ALREADY_CLOSED = "КП уже закрыто"
+WON_ONLY_ACCEPTED = "Выиграно можно отметить только для согласованного КП"
 ASSIGNEE_NOT_VISIBLE = "Исполнитель не видит это КП"
 ASSIGN_DENIED = "Назначить перезвон другому сотруднику может администратор."
 NOTE_LIMIT = 500
@@ -46,18 +49,20 @@ _REMINDER_COLUMNS = (
     ("offer_id", "INTEGER REFERENCES commercial_offers(id) ON DELETE SET NULL"),
     ("result", "TEXT NOT NULL DEFAULT ''"),
 )
-_SCHEMA = (
-    """CREATE UNIQUE INDEX IF NOT EXISTS crm_reminders_one_active_per_offer
-       ON crm_reminders(offer_id) WHERE offer_id IS NOT NULL AND status = 'active'""",
-    "CREATE INDEX IF NOT EXISTS crm_reminders_offer_idx ON crm_reminders(offer_id)",
-    """CREATE TABLE IF NOT EXISTS commercial_offer_closures (
+_CLOSURES_TABLE = """CREATE TABLE {name} (
         offer_id INTEGER PRIMARY KEY REFERENCES commercial_offers(id) ON DELETE CASCADE,
-        reason TEXT NOT NULL CHECK (reason IN ('price','deadline','no_part','no_answer','not_fit')),
+        reason TEXT NOT NULL CHECK (reason IN ({reasons})),
         note TEXT NOT NULL DEFAULT '',
         closed_by_user_id INTEGER,
         closed_by_name TEXT NOT NULL DEFAULT '',
         closed_at TEXT NOT NULL
-    )""",
+    )"""
+_CLOSURE_REASONS_SQL = ",".join(f"'{reason}'" for reason in CLOSE_REASONS)
+_SCHEMA = (
+    """CREATE UNIQUE INDEX IF NOT EXISTS crm_reminders_one_active_per_offer
+       ON crm_reminders(offer_id) WHERE offer_id IS NOT NULL AND status = 'active'""",
+    "CREATE INDEX IF NOT EXISTS crm_reminders_offer_idx ON crm_reminders(offer_id)",
+    _CLOSURES_TABLE.format(name="IF NOT EXISTS commercial_offer_closures", reasons=_CLOSURE_REASONS_SQL),
     """CREATE TABLE IF NOT EXISTS commercial_offer_acceptances (
         id INTEGER PRIMARY KEY,
         offer_id INTEGER NOT NULL REFERENCES commercial_offers(id) ON DELETE CASCADE,
@@ -139,6 +144,34 @@ def _backfill_first_send(conn):
     )
 
 
+def close_won_present(conn):
+    """Таблица закрытий принимает `won`: текст CHECK в схеме содержит новое значение."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'commercial_offer_closures'"
+    ).fetchone()
+    return row is not None and "'won'" in (row[0] or "")
+
+
+def migrate_close_won(conn):
+    """Пересобирает `commercial_offer_closures` с CHECK, включающим `won`; строки и ссылка на КП сохраняются.
+
+    SQLite не меняет CHECK на месте: копия таблицы, перенос всех строк, замена. Работает внутри транзакции
+    миграций; на таблицу никто не ссылается. Повторный вызов и чистая БД (таблица уже новая) ничего не меняют.
+    """
+    if close_won_present(conn) or "commercial_offer_closures" not in _tables(conn):
+        return
+    columns = "offer_id, reason, note, closed_by_user_id, closed_by_name, closed_at"
+    conn.execute("DROP TABLE IF EXISTS commercial_offer_closures_next")
+    conn.execute(_CLOSURES_TABLE.format(name="commercial_offer_closures_next", reasons=_CLOSURE_REASONS_SQL))
+    conn.execute(
+        f"INSERT INTO commercial_offer_closures_next({columns}) SELECT {columns} FROM commercial_offer_closures"
+    )
+    conn.execute("DROP TABLE commercial_offer_closures")
+    conn.execute("ALTER TABLE commercial_offer_closures_next RENAME TO commercial_offer_closures")
+    if not close_won_present(conn):
+        raise RuntimeError("Не удалось расширить таблицу закрытий КП.")
+
+
 def migration_present(conn):
     objects = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     return (
@@ -196,6 +229,39 @@ def default_offer_state(row) -> dict[str, Any]:
         "acceptedAt": None,
         "canWrite": False,
     }
+
+
+def offer_crm_client_ids(db, rows) -> dict[int, int | None]:
+    """Клиенты CRM для списка КП одним запросом на пачку: {offer_id: crm_client_id или None}.
+
+    Правило как у `offer_crm_client_id`: `crm_client_id`, иначе единственная карточка, связанная с контрагентом 1С.
+    Контрагент, связанный с несколькими карточками, остаётся без клиента.
+    """
+    result: dict[int, int | None] = {}
+    pending: dict[int, list[int]] = {}
+    for row in rows:
+        offer_id = int(row["id"])
+        if _get(row, "crm_client_id") is not None:
+            result[offer_id] = int(row["crm_client_id"])
+        elif _get(row, "client_source") == "onec" and _get(row, "counterparty_id") is not None:
+            pending.setdefault(int(row["counterparty_id"]), []).append(offer_id)
+        else:
+            result[offer_id] = None
+    counterparties = list(pending)
+    linked: dict[int, list[int]] = {}
+    with db.connect() as conn:
+        for offset in range(0, len(counterparties), 500):
+            batch = counterparties[offset:offset + 500]
+            for item in conn.execute(
+                f"SELECT id, linked_counterparty_id FROM crm_clients WHERE linked_counterparty_id IN ({_in_clause(batch)})",
+                batch,
+            ):
+                linked.setdefault(int(item["linked_counterparty_id"]), []).append(int(item["id"]))
+    for counterparty_id, offer_ids in pending.items():
+        clients = linked.get(counterparty_id, [])
+        for offer_id in offer_ids:
+            result[offer_id] = clients[0] if len(clients) == 1 else None
+    return result
 
 
 def offer_crm_client_id(db, row) -> int | None:
@@ -403,10 +469,11 @@ class OfferActions:
                     result[callback["offerId"]] = callback
         return result
 
-    def states(self, conn, offer_ids) -> dict[int, dict]:
-        """Закрытие, активное согласие, активный и последний выполненный перезвон.
+    def states(self, conn, offer_ids, *, with_last: bool = True) -> dict[int, dict]:
+        """Закрытие, активное согласие, активный и (по умолчанию) последний выполненный перезвон.
 
-        {offer_id: {closure, accepted_at, callback, last_callback}}.
+        {offer_id: {closure, accepted_at, callback, last_callback}}. `with_last=False` не читает выполненные
+        перезвоны с историей: `last_callback` остаётся None (очереди и воронке он не нужен).
         """
         ids = list(dict.fromkeys(int(offer_id) for offer_id in offer_ids))
         result = {
@@ -427,8 +494,9 @@ class OfferActions:
                 result[row["offer_id"]]["accepted_at"] = row["accepted_at"]
         for offer_id, callback in self.callback_for(conn, ids).items():
             result[offer_id]["callback"] = callback
-        for offer_id, callback in self.last_completed_for(conn, ids).items():
-            result[offer_id]["last_callback"] = callback
+        if with_last:
+            for offer_id, callback in self.last_completed_for(conn, ids).items():
+                result[offer_id]["last_callback"] = callback
         return result
 
     def annotate(self, actor, rows) -> dict[int, dict]:
@@ -596,6 +664,10 @@ class OfferActions:
                 if existing["reason"] != reason:
                     raise HTTPException(409, ALREADY_CLOSED)
             else:
+                if reason == "won" and conn.execute(
+                    "SELECT 1 FROM commercial_offer_acceptances WHERE offer_id = ? AND status = 'active'", (offer_id,),
+                ).fetchone() is None:
+                    raise HTTPException(422, WON_ONLY_ACCEPTED)
                 now = utc_now()
                 conn.execute(
                     """INSERT INTO commercial_offer_closures(offer_id, reason, note, closed_by_user_id, closed_by_name,

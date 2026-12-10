@@ -94,7 +94,7 @@ def test_offer_from_request_is_linked_both_ways_idempotent_and_recorded(auth_api
     assert (detail["requestId"], detail["requestNumber"]) == (request_id, request["request_number"])
     assert _events(ctx, request_id)[-1] == ("offer_created", offer["number"])
 
-    latest = {"id": offer["id"], "number": offer["number"], "status": "Создано", "sent_at": None}
+    latest = {"id": offer["id"], "number": offer["number"], "status": "Создано", "sent_at": None, "stage": "draft"}
     record = ctx.api.get(f"/api/requests/{request_id}", headers=ctx.creator).json()["request"]
     assert (record["offer_count"], record["latest_offer"]) == (1, latest)
     listed, = ctx.api.get("/api/requests", headers=ctx.creator).json()["requests"]
@@ -108,7 +108,7 @@ def test_offer_from_request_is_linked_both_ways_idempotent_and_recorded(auth_api
         "offers": [{
             "id": offer["id"], "number": offer["number"], "status": "Создано", "sent_at": None,
             "total_amount": 300.0, "line_count": 1, "created_at": created_at,
-            "created_by_name": "creator", "can_open": True,
+            "created_by_name": "creator", "can_open": True, "stage": "draft", "closure_reason": None,
         }],
         "can_create": True, "create_blocker": None,
     }

@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, MoreHorizontal } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
+import { MarkSentSheet } from '@/components/crm/action-queue/offer-action-sheets';
 import { CrmSheet } from '@/components/crm/crm-sheet';
 import { SupplyAnswerCard } from '@/components/supply/mobile-request-chat';
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/components/supply/request-chat';
 import { supplyDate } from '@/components/supply/supply-api';
 import { ApiRequestError, downloadApiFile } from '@/lib/api';
+import type { OfferStage } from '@/lib/types';
 import { withCompanyContext, withCompanyNavigation } from '@/lib/company-context';
 import { MobileRequestHeader, mobileRequestPanel, useMobileRequestViewport, type MobileRequestTab, type RequestMessageId } from './mobile-request-header';
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
@@ -54,10 +56,12 @@ export type ManagerActionInput = {
   clientLinked: boolean; hasDeal: boolean; unread: number; answerUnread: boolean;
   /** Позиции и КП заявки. Не заданы (старый ответ API) — «Создать КП» не предлагается. */
   lineCount?: number; linesNeedSupply?: number; offerCount?: number;
+  /** Стадия последнего КП заявки: «draft» — КП не отправлено, главная кнопка «Отметить отправку». */
+  latestOfferStage?: OfferStage;
   /** Сервер: почему «Создать КП» не пройдёт (нет доступа к клиенту и т. п.); undefined — данных нет. */
   offerBlocked?: boolean;
 };
-export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal' | 'offer'; label: string };
+export type ManagerAction = { kind: 'handoff' | 'reply' | 'answer' | 'deal' | 'offer' | 'markSent'; label: string };
 
 /**
  * Единственная основная кнопка: «Создать КП» / «Отправить в снабжение» / «Ответить снабжению (N)» / «Открыть ответ» / «Создать сделку».
@@ -67,13 +71,17 @@ export function managerPrimaryAction(input: ManagerActionInput): ManagerAction |
   if (input.archived) return null;
   const offer: ManagerAction | null = input.canWrite && input.clientLinked && input.offerCount === 0 && !input.offerBlocked
     ? { kind: 'offer', label: 'Создать КП' } : null;
+  const markSent: ManagerAction | null = input.canWrite && (input.offerCount ?? 0) > 0 && input.latestOfferStage === 'draft'
+    ? { kind: 'markSent', label: 'Отметить отправку' } : null;
   if (input.status === 'none') {
+    if (markSent) return markSent;
     if (offer && (input.lineCount ?? 0) > 0 && (input.linesNeedSupply ?? 0) === 0) return offer;
     return input.canHandoff ? { kind: 'handoff', label: 'Отправить в снабжение' } : null;
   }
   if (input.status === 'answered') {
     if (input.answerUnread) return { kind: 'answer', label: 'Открыть ответ' };
     if (offer) return offer;
+    if (markSent) return markSent;
     if (!input.hasDeal && input.canWrite && input.clientLinked) return { kind: 'deal', label: 'Создать сделку' };
     // Сделка уже есть или без клиента невозможна: остаётся ответить на новые сообщения снабжения.
     if (!(input.unread > 0 && input.canChat)) return null;
@@ -127,11 +135,13 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const lineCount = request.line_count ?? listed?.line_count;
   const linesNeedSupply = request.lines_need_supply ?? listed?.lines_need_supply;
   const offerCount = request.offer_count ?? listed?.offer_count;
+  const latestOffer = request.latest_offer ?? listed?.latest_offer ?? null;
   const bridge = useMemo<RequestChatBridge>(() => ({
     report: setThreadState, reloadDetail: reload,
     lines: lineCount ? { total: lineCount, needSupply: linesNeedSupply ?? 0 } : undefined,
   }), [reload, lineCount, linesNeedSupply]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [markSentOpen, setMarkSentOpen] = useState(false);
   const [client, setClient] = useState<Client | null>(null);
   const [due, setDue] = useState<DueChoice>(noDue);
   const [reopenText, setReopenText] = useState('');
@@ -152,7 +162,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const action = managerPrimaryAction({
     status, archived, canWrite: request.can_write, canHandoff: thread?.can_handoff ?? false, canChat: thread?.can_chat ?? false,
     clientLinked: request.client_id !== null, hasDeal, unread: unreadCount, answerUnread, lineCount, linesNeedSupply, offerCount,
-    offerBlocked: request.offer_create_blocker !== undefined && request.offer_create_blocker !== null,
+    latestOfferStage: latestOffer?.stage, offerBlocked: request.offer_create_blocker !== undefined && request.offer_create_blocker !== null,
   });
   const statusView = managerStatus({
     supply_status: status, assignee_name: thread?.supply?.assignee_name ?? listed?.assignee_name, answer_unread: answerUnread,
@@ -304,7 +314,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
     ? <Link className={`${primary} ${grow}`} replace scroll={false}
       href={chatHref(action.kind === 'answer' ? 'answer' : firstUnread ? String(firstUnread) : undefined)}>{action.label}</Link>
     : <button className={`${primary} ${grow}`} type="button" disabled={busy}
-      onClick={() => action.kind === 'handoff' ? threadState?.openHandoff() : void createDeal()}>{action.label}</button>);
+      onClick={() => action.kind === 'handoff' ? threadState?.openHandoff() : action.kind === 'markSent' ? setMarkSentOpen(true) : void createDeal()}>{action.label}</button>);
   // Сделка: при ответе — внутри блока ответа, иначе внизу карточки. Ключ перемонтирует панель после создания.
   const deal = <Fragment key={hasDeal ? 'deal' : 'none'}>{renderDeal?.({ request, reload })}</Fragment>;
 
@@ -374,7 +384,10 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
         </li>)}
       </ol>
     </section>
-    {mobile && primaryButton && tab !== 'chat' && <RequestActionBar mobile>{primaryButton}</RequestActionBar>}
+    {/* «Создать сделку» на телефоне одна: она уже есть в карточке (в блоке ответа или внизу), полоса её не дублирует. */}
+    {mobile && primaryButton && action?.kind !== 'deal' && tab !== 'chat' && <RequestActionBar mobile>{primaryButton}</RequestActionBar>}
+    {latestOffer && <MarkSentSheet open={markSentOpen} onClose={() => setMarkSentOpen(false)} offerId={latestOffer.id}
+      offerNumber={latestOffer.number} companyId={companyId} onDone={() => { reload(); reloadList(); }} />}
     <CrmSheet open={sheet !== null} onClose={closeSheet} title={sheet ? sheetTitles[sheet] : ''}>
       <div className="grid gap-3">
         {sheet === 'menu' && <div className="grid gap-2">

@@ -57,29 +57,27 @@ export function ActionQueuePanel({ companyId }: { companyId: string }) {
         <SlidersHorizontal className="size-5" aria-hidden="true" /><span>Фильтры</span>
       </button>
     </header>
-    {filtersOpen && <div id="crm-queue-filters" className="crm-control mt-3 grid gap-3 p-3">
-      <fieldset className="flex min-w-0 flex-wrap gap-1.5">
-        <legend className="mb-1 text-sm font-semibold">Тип задачи</legend>
-        <button type="button" aria-pressed={!bucket} className={`${!bucket ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
-          onClick={() => setFilter('bucket', null)}>Все{data ? ` · ${total}` : ''}</button>
-        {BUCKETS.map((name) => <button key={name} type="button" aria-pressed={bucket === name}
-          className={`${bucket === name ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
-          onClick={() => setFilter('bucket', bucket === name ? null : name)}>{BUCKET_LABELS[name]}</button>)}
-      </fieldset>
-      <div className="flex flex-wrap items-end gap-3">
-        {data?.can_filter_responsible && <label className="grid min-w-0 gap-1 text-sm font-medium">Ответственный
-          <select className={`${requestUi.field} max-w-full`} value={responsibleId ?? ''}
-            onChange={(event) => setFilter('responsible', event.target.value || null)}>
-            <option value="">Все</option>
-            {data.responsibles.map((person) => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
-          </select>
-        </label>}
-        <button type="button" aria-pressed={onlyStuck}
-          className={`${onlyStuck ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
-          onClick={() => setFilter('stuck', onlyStuck ? null : '1')}>
-          Только просроченные и без шага{data ? ` · ${data.stuck_count}` : ''}
-        </button>
-      </div>
+    {data && <fieldset className="mt-3 flex min-w-0 flex-wrap gap-1.5">
+      <legend className="sr-only">Тип задачи</legend>
+      <button type="button" aria-pressed={!bucket} className={`${!bucket ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
+        onClick={() => setFilter('bucket', null)}>Все · {countActionQueue(data.counts)}</button>
+      {BUCKETS.map((name) => <button key={name} type="button" aria-pressed={bucket === name}
+        className={`${bucket === name ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
+        onClick={() => setFilter('bucket', bucket === name ? null : name)}>{BUCKET_LABELS[name]} · {data.counts[name]}</button>)}
+    </fieldset>}
+    {filtersOpen && <div id="crm-queue-filters" className="crm-control mt-3 flex flex-wrap items-end gap-3 p-3">
+      {data?.can_filter_responsible && <label className="grid min-w-0 gap-1 text-sm font-medium">Ответственный
+        <select className={`${requestUi.field} max-w-full`} value={responsibleId ?? ''}
+          onChange={(event) => setFilter('responsible', event.target.value || null)}>
+          <option value="">Все</option>
+          {data.responsibles.map((person) => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
+        </select>
+      </label>}
+      <button type="button" aria-pressed={onlyStuck}
+        className={`${onlyStuck ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
+        onClick={() => setFilter('stuck', onlyStuck ? null : '1')}>
+        Только просроченные{data ? ` · ${data.stuck_count}` : ''}
+      </button>
     </div>}
     {error && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 px-1 text-sm">
       <span>{error}</span><button type="button" className={requestUi.button} onClick={reload}>Повторить</button>

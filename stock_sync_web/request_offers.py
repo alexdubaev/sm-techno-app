@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.observer_access import can_view_admin_data
+from stock_sync_web.offer_actions import offer_stage
 from stock_sync_web.request_board import RequestBoard
 from stock_sync_web.request_lines import OPERATION_KEY
 from stock_sync_web.stock_valuation import PrivateRoute
@@ -158,7 +159,10 @@ def offer_summary(conn, request_ids):
         batch = ids[offset:offset + 500]
         rows = conn.execute(
             f"""SELECT * FROM (
-                    SELECT r.request_id, o.id, o.number, o.status, o.sent_at,
+                    SELECT r.request_id, o.id, o.number, o.status, o.sent_at, o.first_sent_at,
+                           (SELECT c.reason FROM commercial_offer_closures c WHERE c.offer_id = o.id) AS closure_reason,
+                           EXISTS (SELECT 1 FROM commercial_offer_acceptances a
+                                   WHERE a.offer_id = o.id AND a.status = 'active') AS accepted,
                            COUNT(*) OVER (PARTITION BY r.request_id) AS offer_count,
                            ROW_NUMBER() OVER (PARTITION BY r.request_id ORDER BY o.id DESC) AS position
                     FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
@@ -171,6 +175,10 @@ def offer_summary(conn, request_ids):
                 "offer_count": row["offer_count"],
                 "latest_offer": {
                     "id": row["id"], "number": row["number"], "status": row["status"], "sent_at": row["sent_at"] or None,
+                    "stage": offer_stage({
+                        "closure_reason": row["closure_reason"], "accepted_at": row["accepted"] or None,
+                        "first_sent_at": row["first_sent_at"], "sent_at": row["sent_at"],
+                    }),
                 },
             }
     return result
@@ -227,7 +235,9 @@ def create_request_offers_router(get_requests_context, bridge, bearer_token):
             row = board.require_request(conn, request_id)
             offers = [dict(offer) for offer in conn.execute(
                 """SELECT o.id, o.number, o.status, o.sent_at, o.total_amount, o.line_count, o.created_at,
-                          c.offer_id IS NOT NULL AS closed,
+                          c.reason AS closure_reason, o.first_sent_at,
+                          EXISTS (SELECT 1 FROM commercial_offer_acceptances a
+                                  WHERE a.offer_id = o.id AND a.status = 'active') AS accepted,
                           COALESCE(NULLIF(u.full_name, ''), u.username, '') AS created_by_name
                    FROM request_offers r JOIN commercial_offers o ON o.id = r.offer_id
                    LEFT JOIN commercial_offer_closures c ON c.offer_id=o.id
@@ -247,7 +257,11 @@ def create_request_offers_router(get_requests_context, bridge, bearer_token):
         is_admin = can_view_admin_data(actor)
         for offer in offers:
             # Правило видимости КП не меняется: ссылка открывается, если журнал отдал бы карточку.
-            closed = offer.pop("closed")
+            closed = offer["closure_reason"] is not None
+            offer["stage"] = offer_stage({
+                "closure_reason": offer["closure_reason"], "accepted_at": offer.pop("accepted") or None,
+                "first_sent_at": offer.pop("first_sent_at"), "sent_at": offer["sent_at"],
+            })
             try:
                 bundle = service.get_commercial_offer_for_user(offer_id=offer["id"], user_id=int(actor["id"]), is_admin=is_admin)
                 offer["can_open"] = True

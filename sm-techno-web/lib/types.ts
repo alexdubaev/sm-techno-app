@@ -411,7 +411,7 @@ export type CommercialOffer = {
 };
 
 export type OfferStage = "draft" | "sent" | "accepted" | "closed";
-export type CloseReason = "price" | "deadline" | "no_part" | "no_answer" | "not_fit";
+export type CloseReason = "price" | "deadline" | "no_part" | "no_answer" | "not_fit" | "won";
 export type ActionBucket = "answer_no_offer" | "offer_not_sent" | "contact_due" | "accepted_no_invoice";
 
 /** Активный или завершённый перезвон по КП. dueAt — UTC с Z, updatedAt — наивная UTC-строка. */
@@ -480,8 +480,8 @@ export type OfferAcceptanceState = {
 };
 
 export type FunnelMetricId =
-  | "supply_response" | "answer_to_send" | "sent_chains" | "paid_conversion" | "no_next_step" | "loss_reasons"
-  | "no_contact_share";
+  | "supply_response" | "answer_to_send" | "sent_chains" | "accepted" | "paid_conversion" | "no_next_step"
+  | "loss_reasons" | "no_contact_share";
 
 /** Метрика воронки КП. Ответ /api/crm/offer-funnel — snake_case. */
 export type FunnelMetric = {
@@ -547,12 +547,23 @@ export type ActionItem = {
   can_write: boolean;
 };
 
+/** Строка сводки «менеджер × просрочки» очереди. Приходит только администратору и наблюдателю. */
+export type ResponsibleSummary = {
+  user_id: number;
+  name: string;
+  overdue_callbacks: number;
+  sent_without_contact: number;
+  answers_without_offer: number;
+  offers_in_work: number;
+};
+
 export type ActionQueue = {
   items: ActionItem[];
   counts: Record<ActionBucket, number> & { contact_due_urgent: number };
   stuck_count: number;
   responsibles: { user_id: number; name: string }[];
   can_filter_responsible: boolean;
+  by_responsible?: ResponsibleSummary[];
   generated_at: string;
 };
 

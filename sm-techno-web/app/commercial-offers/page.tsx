@@ -25,24 +25,10 @@ import { useMobileRequestViewport } from "@/components/requests/mobile-request-h
 import {
   ResizableTableHeader,
   useResizableColumns,
-  type ResizableColumnConfig,
 } from "@/components/resizable-table";
+import { OFFERS_TABLE_COLUMNS } from "./columns";
 import { deleteCommercialOffer, downloadCommercialOfferFile, fetchCommercialOffers } from "@/lib/api";
 import type { CommercialOffer } from "@/lib/types";
-
-const OFFERS_TABLE_COLUMNS: ResizableColumnConfig[] = [
-  { key: "number", width: 132, minWidth: 104, maxWidth: 190 },
-  { key: "request", width: 112, minWidth: 92, maxWidth: 170 },
-  { key: "date", width: 98, minWidth: 86, maxWidth: 140 },
-  { key: "client", width: 310, minWidth: 220, maxWidth: 520 },
-  { key: "status", width: 110, minWidth: 92, maxWidth: 160 },
-  { key: "next", width: 150, minWidth: 120, maxWidth: 240 },
-  { key: "lines", width: 84, minWidth: 70, maxWidth: 120 },
-  { key: "amount", width: 124, minWidth: 104, maxWidth: 180 },
-  { key: "author", width: 156, minWidth: 120, maxWidth: 240 },
-  { key: "created", width: 124, minWidth: 106, maxWidth: 180 },
-  { key: "actions", width: 220, minWidth: 174, maxWidth: 280 },
-];
 
 const STAGE_FILTERS: { value: "all" | OfferStage; label: string }[] = [
   { value: "all", label: "Все" },
@@ -59,7 +45,7 @@ export default function CommercialOffersPage() {
   const [query, setQuery] = useState("");
   const isMobile = useMobileRequestViewport() === true;
   const { containerRef, getWidth, onResizeStart, tableWidth } = useResizableColumns(
-    "sm-techno-commercial-offers-table-widths-v3",
+    "sm-techno-commercial-offers-table-widths-v4",
     OFFERS_TABLE_COLUMNS,
   );
 
@@ -69,7 +55,7 @@ export default function CommercialOffersPage() {
 
   const summary = useMemo(() => {
     const draft = offers.filter((offer) => offerStageView(offer).stage === "draft").length;
-    const sent = offers.filter((offer) => ["sent", "accepted"].includes(offerStageView(offer).stage)).length;
+    const sent = offers.filter(wasSent).length;
     const amount = offers.reduce((sum, offer) => sum + offer.totalAmount, 0);
     return { total: offers.length, sent, draft, amount };
   }, [offers]);
@@ -77,7 +63,7 @@ export default function CommercialOffersPage() {
   const visibleOffers = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return offers.filter((offer) => {
-      if (stageFilter !== "all" && offerStageView(offer).stage !== stageFilter) return false;
+      if (stageFilter === "sent" ? !wasSent(offer) : stageFilter !== "all" && offerStageView(offer).stage !== stageFilter) return false;
       if (!needle) return true;
       return [offer.number, offer.clientName, offer.requestNumber ?? ""].some((value) => value.toLowerCase().includes(needle));
     });
@@ -266,14 +252,14 @@ export default function CommercialOffersPage() {
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{offer.createdByName || offer.createdByUsername || "-"}</td>
                         <td className="px-3 py-1.5 text-[var(--text-secondary)]">{formatMoscowDateTime(offer.createdAt, { year: true })}</td>
                         <td className="px-3 py-1.5">
-                          <div className="flex justify-center gap-1">
-                            <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="app-action-button app-action-button--xs app-action-button--secondary">
+                          <div className="flex flex-wrap justify-center gap-1">
+                            <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="app-action-button app-action-button--xs app-action-button--secondary min-h-10">
                               Открыть
                             </Link>
                             <button
                               type="button"
                               onClick={() => void handleDownload(offer.id, "output")}
-                              className="app-action-button app-action-button--xs app-action-button--secondary"
+                              className="app-action-button app-action-button--xs app-action-button--secondary min-h-10"
                             >
                               Excel
                             </button>
@@ -300,6 +286,12 @@ export default function CommercialOffersPage() {
       </div>
     </AppShell>
   );
+}
+
+/** «Отправлено»: КП на стадии «отправлено» или «согласовано» и закрытые, которые когда-то были отправлены. */
+function wasSent(offer: CommercialOffer) {
+  const stage = offerStageView(offer).stage;
+  return stage === "sent" || stage === "accepted" || (stage === "closed" && Boolean(offer.firstSentAt));
 }
 
 function MetricChip({ label, value }: { label: string; value: string }) {

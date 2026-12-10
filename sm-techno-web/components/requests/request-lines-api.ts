@@ -1,4 +1,5 @@
 import { offerStageView } from '@/components/offers/offer-status';
+import type { CloseReason, OfferStage } from '@/lib/types';
 
 // Типы и подписи позиций заявки и КП заявки (контракт B2/B4 из interfaces.md). Ответы /api/requests — snake_case.
 
@@ -64,6 +65,9 @@ export type RequestOffer = {
   created_at: string;
   created_by_name: string;
   can_open: boolean;
+  /** Стадия КП и причина закрытия; нет у старых ответов API. */
+  stage?: OfferStage;
+  closure_reason?: CloseReason | null;
   mail_reply?: { can_launch: boolean; detail?: string };
 };
 
@@ -95,6 +99,10 @@ export function priceSourceLabel(line: Pick<RequestLine, 'price_source' | 'sale_
 }
 
 /** Подпись стадии КП заявки: единый модуль подписей offer-status.ts. */
-export function offerStatusLabel(offer: Pick<RequestOffer, 'status' | 'sent_at'>) {
-  return offerStageView({ sentAt: offer.sent_at || (offer.status === 'Отправлено' ? offer.status : null) }).label;
+export function offerStatusLabel(offer: Pick<RequestOffer, 'status' | 'sent_at'> & Partial<Pick<RequestOffer, 'stage' | 'closure_reason'>>) {
+  return offerStageView({
+    stage: offer.stage,
+    closure: offer.closure_reason ? { reason: offer.closure_reason } : null,
+    sentAt: offer.sent_at || (offer.status === 'Отправлено' ? offer.status : null),
+  }).label;
 }

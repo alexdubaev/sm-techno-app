@@ -220,8 +220,44 @@ describe('карточка заявки менеджера', () => {
     expect(await within(answer).findByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
     const steps = screen.getByRole('list', { name: 'Ход заявки' });
     expect(within(steps).getByText('Ответ').closest('li')).toHaveAttribute('aria-current', 'step');
-    const primary = screen.getByRole('group', { name: 'Основное действие' });
-    expect(within(primary).getByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
+    // На телефоне «Создать сделку» одна — в блоке ответа; липкая полоса её не дублирует.
+    expect(screen.getAllByRole('button', { name: 'Создать сделку' })).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: 'Основное действие' })).toBeNull();
+  });
+
+  it('на десктопе основная кнопка «Создать сделку» остаётся в шапке заявки', async () => {
+    viewport(false);
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    mockApi({
+      listed: { supply_status: 'answered', answered_at: date, assignee_name: 'Борис Снабженцев' },
+      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
+    });
+    render(<RequestsWorkspace />);
+    const primary = await screen.findByRole('group', { name: 'Основное действие' });
+    expect(await within(primary).findByRole('button', { name: 'Создать сделку' })).toBeInTheDocument();
+    expect(await screen.findByText('Цена 12 000 ₽, срок 3 дня')).toBeInTheDocument();
+  });
+
+  it('неотправленное КП: главная кнопка «Отметить отправку» открывает шторку и шлёт отметку', async () => {
+    window.history.replaceState(null, '', '/requests?request=7&tab=card');
+    const marked: unknown[] = [];
+    mockApi({
+      request: { line_count: 1, lines_need_supply: 0, offer_count: 1, latest_offer: { id: 41, number: 'КП-41', status: 'Создано', sent_at: null, stage: 'draft' } },
+      listed: { supply_status: 'answered', answered_at: date, assignee_name: 'Борис Снабженцев', line_count: 1, lines_need_supply: 0, offer_count: 1,
+        latest_offer: { id: 41, number: 'КП-41', status: 'Создано', sent_at: null, stage: 'draft' } },
+      thread: () => thread({ supply: { ...sent, answered_at: date }, can_chat: true, last_answer_id: answerMessage.id, messages: [handoffMessage, answerMessage] }),
+    });
+    server.use(http.post('/api/commercial-offers/41/mark-sent', async ({ request }) => {
+      marked.push(await request.json());
+      return HttpResponse.json({ offer: { id: 41 }, lines: [] });
+    }));
+    const user = userEvent.setup();
+    render(<RequestsWorkspace />);
+    const bar = await screen.findByRole('group', { name: 'Основное действие' });
+    await user.click(await within(bar).findByRole('button', { name: 'Отметить отправку' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Отметить отправку' });
+    await user.click(within(dialog).getByRole('button', { name: 'Отметить отправленным' }));
+    await waitFor(() => expect(marked).toEqual([{ sentTo: '', notes: '' }]));
   });
 
   it('после ответа снабжения основная кнопка — «Создать КП», ведёт в редактор заявки', async () => {

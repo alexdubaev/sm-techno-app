@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from stock_sync_desktop.database import utc_now
 from stock_sync_web.company_context import CompanyContext
 from stock_sync_web.observer_access import can_view_admin_data
-from stock_sync_web.offer_actions import OfferActions, offer_crm_client_id, offer_stage
+from stock_sync_web.offer_actions import OfferActions, offer_crm_client_ids, offer_stage
 from stock_sync_web.request_board import RequestBoard
 
 ACTION_BUCKETS = ("answer_no_offer", "offer_not_sent", "contact_due", "accepted_no_invoice")
@@ -103,12 +103,30 @@ class ActionQueue:
             for row in rows
         ]
 
+    @staticmethod
+    def _candidate_offer_ids(conn, cutoff: datetime) -> set[int]:
+        """КП, которые могут попасть в очередь, отобранные в SQL: не закрытые, а старше горизонта — только с
+        активным перезвоном или согласием. Дата с запасом в сутки (формат строки в базе может быть разным),
+        точное правило горизонта остаётся за `_fresh`."""
+        margin = (cutoff - timedelta(days=1)).strftime("%Y-%m-%d")
+        return {int(row[0]) for row in conn.execute(
+            """SELECT co.id FROM commercial_offers co
+               WHERE NOT EXISTS (SELECT 1 FROM commercial_offer_closures c WHERE c.offer_id = co.id)
+                 AND (substr(COALESCE(NULLIF(co.first_sent_at, ''), NULLIF(co.sent_at, ''), co.created_at), 1, 10) >= ?
+                      OR EXISTS (SELECT 1 FROM crm_reminders r WHERE r.offer_id = co.id AND r.status = 'active')
+                      OR EXISTS (SELECT 1 FROM commercial_offer_acceptances a
+                                 WHERE a.offer_id = co.id AND a.status = 'active'))""",
+            (margin,),
+        )}
+
     def _offer_items(self, conn, now: datetime, day_end: datetime, cutoff: datetime) -> list[dict[str, Any]]:
-        rows = self.service.list_commercial_offers_for_user(
+        candidates = self._candidate_offer_ids(conn, cutoff)
+        rows = [row for row in self.service.list_commercial_offers_for_user(
             user_id=self.actor_id, is_admin=can_view_admin_data(self.actor),
-        )
-        states = self.actions.states(conn, [row["id"] for row in rows])
+        ) if int(row["id"]) in candidates]
+        states = self.actions.states(conn, [row["id"] for row in rows], with_last=False)
         items = []
+        kept = []
         for row in rows:
             state = states[int(row["id"])]
             stage = offer_stage({
@@ -142,6 +160,7 @@ class ActionQueue:
                 responsible = {"user_id": int(author) if author is not None else None,
                                "name": row.get("created_by_name") or ""}
             source = row.get("client_source") or "manual"
+            kept.append(row)
             items.append({
                 "key": f"offer:{row['id']}",
                 "bucket": bucket,
@@ -153,7 +172,7 @@ class ActionQueue:
                     "first_sent_at": first_sent_at,
                 },
                 "client": {
-                    "id": offer_crm_client_id(self.db, row),
+                    "id": None,
                     "name": row.get("client_name_snapshot") or "",
                     "source": source if source in _CLIENT_SOURCES else "manual",
                 },
@@ -166,15 +185,41 @@ class ActionQueue:
                 "primary_action": primary,
                 "can_write": self.role != "observer" and OfferActions.can_write(self.actor, row),
             })
+        # Связи клиентов — одним запросом на всю очередь, а не по запросу на карточку.
+        client_ids = offer_crm_client_ids(self.db, kept)
+        for item in items:
+            item["client"]["id"] = client_ids.get(item["offer"]["id"])
         return items
 
     # --- порядок и фильтры ------------------------------------------------------------------------
 
     @staticmethod
     def _stuck(item) -> bool:
-        if item["bucket"] in {"answer_no_offer", "offer_not_sent"}:
-            return True
-        return item["bucket"] == "contact_due" and (item["due_at"] is None or item["overdue"])
+        """Просрочено: у перезвона по КП истёк срок. Записи без срока (нет ответа, не отправлено, нет даты) — нет."""
+        return item["bucket"] == "contact_due" and bool(item["overdue"])
+
+    @staticmethod
+    def _by_responsible(items) -> list[dict[str, Any]]:
+        """Сводка «менеджер × просрочки» по всей очереди компании (до фильтров), по именам."""
+        rows: dict[int, dict[str, Any]] = {}
+        for item in items:
+            user_id = item["responsible"]["user_id"]
+            if user_id is None:
+                continue
+            row = rows.setdefault(user_id, {
+                "user_id": user_id, "name": item["responsible"]["name"], "overdue_callbacks": 0,
+                "sent_without_contact": 0, "answers_without_offer": 0, "offers_in_work": 0,
+            })
+            if item["bucket"] == "answer_no_offer":
+                row["answers_without_offer"] += 1
+                continue
+            row["offers_in_work"] += 1
+            if item["bucket"] == "contact_due":
+                if item["overdue"]:
+                    row["overdue_callbacks"] += 1
+                if item["callback"] is None:
+                    row["sent_without_contact"] += 1
+        return sorted(rows.values(), key=lambda row: (row["name"].casefold(), row["user_id"]))
 
     @staticmethod
     def _order(item, day_end: datetime):
@@ -205,6 +250,7 @@ class ActionQueue:
             key=lambda pair: (pair[1].casefold(), pair[0]),
         )
         can_filter = self._company_wide()
+        by_responsible = self._by_responsible(items) if can_view_admin_data(self.actor) else None
         if can_filter and responsible_id is not None:
             items = [item for item in items if item["responsible"]["user_id"] == responsible_id]
         stuck_count = sum(1 for item in items if self._stuck(item))
@@ -223,7 +269,7 @@ class ActionQueue:
             shown[item["bucket"]] = shown.get(item["bucket"], 0) + 1
             if shown[item["bucket"]] <= BUCKET_LIMIT:
                 visible.append(item)
-        return {
+        result = {
             "items": visible,
             "counts": counts,
             "stuck_count": stuck_count,
@@ -231,3 +277,6 @@ class ActionQueue:
             "can_filter_responsible": can_filter,
             "generated_at": utc_now(),
         }
+        if by_responsible is not None:
+            result["by_responsible"] = by_responsible
+        return result

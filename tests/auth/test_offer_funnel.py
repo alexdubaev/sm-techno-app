@@ -8,8 +8,8 @@ from tests.auth.test_request_lines import COMPANIES, _answer, _create_request, _
 from tests.auth.test_request_offers import _ctx, _offer_body, _post_offer
 
 PERIOD = {"start": "2026-11-02", "end": "2026-11-08"}
-METRICS = ("supply_response", "answer_to_send", "sent_chains", "paid_conversion", "no_next_step", "loss_reasons",
-           "no_contact_share")
+METRICS = ("supply_response", "answer_to_send", "sent_chains", "accepted", "paid_conversion", "no_next_step",
+           "loss_reasons", "no_contact_share")
 
 
 def _future(days):
@@ -109,6 +109,7 @@ def test_funnel_metrics_on_fixed_dataset_match_their_lists(auth_api, monkeypatch
         "supply_response": (4.0, 2, 3, None, "ok"),
         "answer_to_send": (24.0, 1, 2, None, "ok"),
         "sent_chains": (3, 3, None, 400.0 + 200.0 + 800.0, "ok"),
+        "accepted": (1, 1, 3, 800.0, "ok"),
         "paid_conversion": (None, 0, 3, None, "unverified"),
         "no_next_step": (1, 1, None, 700.0, "ok"),
         "loss_reasons": (2, 2, None, 300.0 + 200.0, "ok"),
@@ -172,7 +173,7 @@ def test_funnel_access_period_and_company_isolation(auth_api, monkeypatch, legac
             return {"state": "reconciled" if acceptance else "expected"}
 
     offer_payments.register_payment_source(ctx.company, Paid())
-    paid = _funnel(ctx)["metrics"][3]
+    paid = _funnel(ctx)["metrics"][4]
     assert (paid["value"], paid["count"], paid["denominator"], paid["state"]) == (33.33, 1, 3, "ok")
 
     other = auth_api.api.LEGACY_COMPANY_ID if not legacy else ctx.registry.create_company(
@@ -181,4 +182,4 @@ def test_funnel_access_period_and_company_isolation(auth_api, monkeypatch, legac
     foreign = ctx.api.get(path, headers={**ctx.admin_base, "X-Company-Id": other}, params=PERIOD)
     assert foreign.status_code == 200, foreign.text
     assert all(metric["count"] == 0 for metric in foreign.json()["metrics"])
-    assert foreign.json()["metrics"][3]["state"] == "unverified"
+    assert foreign.json()["metrics"][4]["state"] == "unverified"
