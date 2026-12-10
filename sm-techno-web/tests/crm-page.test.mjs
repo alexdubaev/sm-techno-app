@@ -475,6 +475,8 @@ test("CRM desktop detail consumes the shared owner-scoped controller", async () 
   assert.match(controller, /fetchCrmContacts\(currentClient\.id, ownerId\)/);
   assert.match(controller, /createCrmEvent\(currentClient\.id,/);
   assert.match(controller, /rescheduleCrmReminder\(currentClient\.id, reminder\.id,/);
+  assert.match(controller, /const remindersOwnerId = reminderOwnerId \?\? ownerId;/);
+  assert.match(controller, /rescheduleCrmReminder\([^;]*, remindersOwnerId\);/);
   assert.match(controller, /updateCrmClient\(currentClient\.id,/);
 });
 
@@ -702,7 +704,7 @@ test("administrator CRM workspace keeps the selected owner explicit across actio
   assert.match(workspace, /downloadCrmExportFile\(scope === "view"\s+\? \{ scope, tabId, ownerId, clientIds: visibleClients\.map/);
   assert.match(controller, /fetchCrmContacts\(currentClient\.id, ownerId\)/);
   assert.match(controller, /fetchCrmEvents\(currentClient\.id, ownerId\)/);
-  assert.match(controller, /fetchCrmReminders\(ownerId\)/);
+  assert.match(controller, /fetchCrmReminders\(remindersOwnerId\)/);
 });
 
 test("personal color failures do not announce an error after the requested workspace became stale", async () => {
@@ -1079,8 +1081,8 @@ test("CRM refresh coalesces syncs, owner reminders transition safely, and unassi
   assert.doesNotMatch(workspace, /syncedOwnerId/);
   assert.match(workspace, /void checkWorkspaceFreshness\(activeTab\);/);
   assert.match(workspace, /syncCrmWorkspace\(\)/);
-  assert.match(controller, /completeCrmReminder\(reminder\.id, reminder\.updatedAt, ownerId\)/);
-  assert.match(controller, /cancelCrmReminder\(reminder\.id, reminder\.updatedAt, ownerId\)/);
+  assert.match(controller, /completeCrmReminder\(reminder\.id, reminder\.updatedAt, remindersOwnerId\)/);
+  assert.match(controller, /cancelCrmReminder\(reminder\.id, reminder\.updatedAt, remindersOwnerId\)/);
   assert.match(workspace, /ownerId === user\.id/);
   assert.match(controller, /setReminders\(\(current\) => current\.filter\(\(item\) => item\.id !== reminder\.id\)\)/);
   assert.match(workspace, /Добавить во вкладку…/);

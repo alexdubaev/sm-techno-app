@@ -38,7 +38,8 @@ export function MailScreen({ mode, visible = true }: { mode: MailMode; visible?:
   const mailCompanies = companies.filter(({ role }) => role === 'admin' || role === 'manager');
   return <>
     {mailCompanies.length > 1 ? (
-      <label className="mb-2 flex shrink-0 items-center gap-2 text-sm font-medium">
+      // В CRM-оболочке на экранах от md выбор компании уже есть в меню разделов, второй селектор не нужен.
+      <label className={`mb-2 flex shrink-0 items-center gap-2 text-sm font-medium ${mode === 'inbox' ? 'md:hidden' : ''}`}>
         Компания
         <select className={`${fieldClass} max-w-56`} value={companyId} onChange={(event) => selectCompany(event.target.value)}>
           {mailCompanies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}

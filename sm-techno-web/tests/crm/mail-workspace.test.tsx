@@ -3,14 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MailInboxHost, MailScreen } from '@/components/crm/mail-workspace';
 import { ApiRequestError } from '@/lib/api';
 
-const state = vi.hoisted(() => ({ companyId: 'company-a', userId: 7, pathname: '/crm/mail', request: vi.fn() }));
+const state = vi.hoisted(() => ({ companyId: 'company-a', userId: 7, pathname: '/crm/mail', request: vi.fn(), extraCompany: false }));
 vi.mock('next/navigation', () => ({ usePathname: () => state.pathname }));
 vi.mock('@/hooks/use-ui-theme', () => ({ useUiTheme: () => 'glassy' }));
 vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({
     companyId: state.companyId, user: { id: state.userId }, selectCompany: vi.fn(),
     company: { id: state.companyId, name: 'Компания', role: 'manager' },
-    companies: [{ id: state.companyId, name: 'Компания', role: 'manager' }],
+    companies: [{ id: state.companyId, name: 'Компания', role: 'manager' }, ...(state.extraCompany ? [{ id: 'company-b', name: 'Вторая', role: 'manager' }] : [])],
   }),
 }));
 vi.mock('@/lib/mail', async (importOriginal) => ({
@@ -31,6 +31,7 @@ beforeEach(() => {
   state.companyId = 'company-a';
   state.userId = 7;
   state.pathname = '/crm/mail';
+  state.extraCompany = false;
   state.request = vi.fn(async (path: string) => {
     if (path === '/launch') return launch;
     throw new Error(`unexpected ${path}`);
@@ -116,4 +117,13 @@ it('starts a plain new launch when mail was hidden longer than the Roundcube ses
   await vi.waitFor(() => expect(calls('/launch')).toHaveLength(2));
   expect(frame()).not.toBeNull();
   expect(screen.queryByText('Не удалось открыть почту.')).toBeNull();
+});
+
+it('hides its own company select on the inbox from md up (the CRM menu already has one) but keeps it in settings', async () => {
+  state.extraCompany = true;
+  const { unmount } = render(<MailScreen mode="inbox" />);
+  expect(screen.getByLabelText('Компания').closest('label')).toHaveClass('md:hidden');
+  unmount();
+  render(<MailScreen mode="settings" />);
+  expect(screen.getByLabelText('Компания').closest('label')).not.toHaveClass('md:hidden');
 });

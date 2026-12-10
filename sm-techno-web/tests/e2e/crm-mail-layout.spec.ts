@@ -148,7 +148,10 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
       ? { status: 'ok', accountId: mailbox.id, count: 123 }
       : { status: 'unconfigured', accountId: null, count: null },
   }));
-  await page.route('**/api/mail/launch', route => route.fulfill({ json: { ticket: 'synthetic-ticket', launchUrl: webmail } }));
+  // Как настоящий backend: без подключённого ящика запуск отвечает 404, после подключения выдаёт тикет.
+  await page.route('**/api/mail/launch', route => connected
+    ? route.fulfill({ json: { ticket: 'synthetic-ticket', launchUrl: webmail } })
+    : route.fulfill({ status: 404, json: { detail: 'Почтовый ящик не подключён.' } }));
   await page.route(webmail, route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><h1>Входящие</h1><p>Контрольное письмо</p>' +
@@ -178,9 +181,13 @@ test('mail settings are separate and the inbox fits between CRM navigation and t
   await expect(page.getByLabel('Домен', { exact: true })).toBeVisible();
   await expect(page.getByTitle('Почта CRM')).toHaveCount(0);
 
-  await page.goto('/crm/mail');
+  // Пока открыта почта, бейдж не опрашивает backend: счётчик берём на другой странице CRM и входим в почту из меню.
+  await page.goto('/crm?view=clients');
   const navigation = page.getByRole('navigation', { name: 'Разделы CRM' });
   const mailTab = navigation.getByRole('link', { name: /^Почта/ });
+  await expect(mailTab.getByText('123', { exact: true })).toBeVisible();
+  await mailTab.click();
+  await expect(page).toHaveURL(/\/crm\/mail(?:\?|$)/);
   const iframe = page.getByTitle('Почта CRM');
   await expect(iframe.contentFrame().getByRole('heading', { name: 'Входящие' })).toBeVisible();
   await expect(page.getByText('Открываем почту…')).toHaveCount(0);
