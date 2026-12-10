@@ -1,5 +1,7 @@
 export const LEGACY_COMPANY_ID = '00000000000000000000000000000001';
 
+export const LAST_COMPANY_KEY_PREFIX = 'sm-techno-last-company:';
+
 export const COMPANY_SWITCH_REQUEST = 'sm-techno-company-switch-request';
 
 export type CompanyRole = 'admin' | 'manager' | 'observer' | 'supplier';
@@ -58,9 +60,22 @@ export function resolveTabCompany(items: Company[], userId: number) {
     return items.find((item) => item.id === LEGACY_COMPANY_ID) ?? null;
   }
   const saved = window.sessionStorage.getItem(`sm-techno-active-company:${userId}`);
-  return saved ? items.find((item) => item.id === saved) ?? null : items[0] ?? null;
+  if (saved) return items.find((item) => item.id === saved) ?? null;
+  // Новая вкладка: последняя компания пользователя, если доступ к ней сохранился.
+  let last: string | null = null;
+  try { last = window.localStorage.getItem(`${LAST_COMPANY_KEY_PREFIX}${userId}`); } catch { /* Storage is optional. */ }
+  return (last ? items.find((item) => item.id === last) : undefined) ?? items[0] ?? null;
 }
 
 export function rememberTabCompany(userId: number, companyId: string) {
   window.sessionStorage.setItem(`sm-techno-active-company:${userId}`, companyId);
+  try { window.localStorage.setItem(`${LAST_COMPANY_KEY_PREFIX}${userId}`, companyId); } catch { /* Storage is optional. */ }
+}
+
+export function clearRememberedCompanies() {
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith(LAST_COMPANY_KEY_PREFIX)) window.localStorage.removeItem(key);
+    }
+  } catch { /* Storage is optional. */ }
 }

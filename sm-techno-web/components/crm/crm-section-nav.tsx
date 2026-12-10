@@ -25,11 +25,11 @@ const countLabels = {
 };
 
 export function CrmSectionNav() {
-  const { company, companyId, user } = useAuth();
+  const { company, companyId, companies, selectCompany, user } = useAuth();
   const pathname = usePathname();
   const params = useSearchParams();
   const badgeId = useId();
-  const counts = useCrmSectionCounts(companyId, user?.id, company?.role, pathname);
+  const counts = useCrmSectionCounts(companyId, user?.id, company?.role);
   const area = pathname.split('/')[1];
   const onMail = pathname === '/crm/mail';
   const clients = area === 'crm' && !onMail && (params.has('client') || params.has('documents') || params.get('view') === 'clients');
@@ -59,6 +59,13 @@ export function CrmSectionNav() {
         {description && <><CrmCountBadge aria-hidden="true">{count}</CrmCountBadge><span id={descriptionId} hidden>{description}</span></>}
       </Link>;
     })}
+    {companies?.length > 1 && selectCompany ? <label className="crm-company-switch ml-auto hidden items-center gap-2 pl-2 text-xs font-medium text-[var(--text-secondary)] md:flex">
+      Компания
+      <select className="min-h-10 max-w-56 rounded-lg border border-[var(--border-color)] bg-[var(--panel-muted)] px-2 text-base text-[var(--text-primary)]"
+        value={companyId} onChange={(event) => selectCompany(event.target.value)}>
+        {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label> : null}
     {withDraftToolbar ? <IncomingMailToolbarSlot /> : null}
   </nav>;
 }

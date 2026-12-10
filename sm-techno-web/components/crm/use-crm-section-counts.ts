@@ -13,7 +13,7 @@ type Snapshot = { scope: string; counts: SectionCounts };
 type PersonalRequest = { answer_unread?: boolean };
 
 export function useCrmSectionCounts(
-  companyId: string | null, userId: number | undefined, role: CompanyRole | undefined, pathname: string,
+  companyId: string | null, userId: number | undefined, role: CompanyRole | undefined,
 ) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const scope = `${companyId}:${userId}:${role}`;
@@ -68,7 +68,7 @@ export function useCrmSectionCounts(
       window.removeEventListener('focus', refreshVisible);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [companyId, pathname, role, scope, userId]);
+  }, [companyId, role, scope, userId]);
 
   return snapshot?.scope === scope ? snapshot.counts : {};
 }

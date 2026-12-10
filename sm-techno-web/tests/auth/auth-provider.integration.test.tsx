@@ -341,6 +341,11 @@ describe('AuthProvider', () => {
         );
         return HttpResponse.json({ user: current });
       }),
+      // The default fixture derives the company role from the stored session, which is stale while both requests run together.
+      http.get('/api/companies', () => HttpResponse.json({
+        isOwner: false,
+        items: [{ id: LEGACY_COMPANY_ID, name: 'СМ ТЕХНО', role: 'admin', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } }],
+      })),
     );
 
     render(
@@ -353,6 +358,34 @@ describe('AuthProvider', () => {
     expect(await screen.findByText('operator:admin')).toBeVisible();
     expect(screen.queryByText('operator:user')).not.toBeInTheDocument();
     expect(loadAuthSessionFromStorage()?.user.role).toBe('admin');
+  });
+
+  test('the saved-session check and the company list are requested in parallel', async () => {
+    const operator = account(1, 'operator', 'user');
+    saveAuthSessionToStorage(session('operator-token', operator));
+    const companiesRequested = deferred<void>();
+    let companiesSeenWhileMePending = false;
+    server.use(
+      http.get('/api/auth/me', async () => {
+        companiesSeenWhileMePending = await Promise.race([
+          companiesRequested.promise.then(() => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 400)),
+        ]);
+        return HttpResponse.json({ user: operator });
+      }),
+      http.get('/api/companies', () => {
+        companiesRequested.resolve();
+        return HttpResponse.json({
+          isOwner: false,
+          items: [{ id: LEGACY_COMPANY_ID, name: 'СМ ТЕХНО', role: 'manager', isLegacy: true, timezone: 'Europe/Moscow', capabilities: { onec: true } }],
+        });
+      }),
+    );
+
+    render(<AuthProvider><Identity /></AuthProvider>);
+
+    expect(await screen.findByText('operator:user')).toBeVisible();
+    expect(companiesSeenWhileMePending).toBe(true);
   });
 
   test('a current 401 logs out, while a 403 keeps the session', async () => {

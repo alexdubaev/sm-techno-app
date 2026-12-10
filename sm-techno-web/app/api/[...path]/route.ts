@@ -12,6 +12,10 @@ const requestHeaderNames = [
   "x-company-id",
 ] as const;
 
+// Чтение не должно висеть на сервере дольше минуты. Записи (в том числе долгие: документы, импорт, выписки)
+// без собственного тайм-аута: их ограничивает клиент, а отмена запроса браузером передаётся через signal.
+const READ_TIMEOUT_MS = 60_000;
+
 const hopByHopResponseHeaders = new Set([
   "connection",
   "keep-alive",
@@ -143,12 +147,15 @@ async function proxyRequest(request: Request, context: RouteContext) {
     const body = ["GET", "HEAD"].includes(request.method)
       ? undefined
       : await request.arrayBuffer();
+    const isRead = ["GET", "HEAD", "OPTIONS"].includes(request.method);
+    const signal = isRead ? AbortSignal.any([request.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]) : request.signal;
     const backendResponse = await fetch(targetUrl, {
       method: request.method,
       headers,
       body,
       cache: "no-store",
       redirect: "manual",
+      signal,
     });
 
     const responseHeaders = new Headers();

@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { withCompanyNavigation } from '@/lib/company-context';
+import { withCompanyNavigation, type Company } from '@/lib/company-context';
 
 import type { AppNavGroup } from '@/components/navigation/app-navigation';
 import {
@@ -14,6 +14,9 @@ import {
 } from '@/components/ui/drawer';
 
 type MobileMoreMenuProps = {
+  company?: Company;
+  companies?: Company[];
+  onSelectCompany?: (companyId: string) => void;
   displayName: string;
   groups: AppNavGroup[];
   logout: () => Promise<void>;
@@ -23,6 +26,9 @@ type MobileMoreMenuProps = {
 };
 
 export function MobileMoreMenu({
+  company,
+  companies = [],
+  onSelectCompany,
   displayName,
   groups,
   logout,
@@ -52,6 +58,18 @@ export function MobileMoreMenu({
             Ещё
           </DrawerTitle>
         </DrawerHeader>
+        {company && companies.length > 1 && onSelectCompany && (
+          <label className="mx-4 mb-3 grid gap-1 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
+            Компания
+            <select
+              className="min-h-11 w-full rounded-[14px] border border-[var(--border-color)] bg-white px-3 text-[16px] font-semibold normal-case tracking-normal text-[var(--text-primary)]"
+              value={company.id}
+              onChange={(event) => onSelectCompany(event.target.value)}
+            >
+              {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+        )}
         <nav
           aria-label="Дополнительная навигация"
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4"
