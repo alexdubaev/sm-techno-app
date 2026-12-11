@@ -289,6 +289,9 @@ for (const company of companies) {
       await expect(sheet).toHaveCount(0);
       await expect(page.getByText('Закрыто: Цена').first()).toBeVisible();
       await page.goto(queuePath(manager));
+      // /crm/actions redirects on the client: wait for the loaded queue, or «назад» races the redirect.
+      await expect(page).toHaveURL(/\/crm\?queue=all/);
+      await expect(page.getByRole('button', { name: /^Все · \d+/ })).toBeVisible();
       await expect(card(page, offer.number)).toHaveCount(0);
       await page.goBack();
       await press(page, page.getByRole('button', { name: 'Вернуть в работу' }));

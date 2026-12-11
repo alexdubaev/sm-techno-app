@@ -110,7 +110,7 @@ for (const company of companies) {
       await page.goto(`/dashboard?companyId=${manager.companyId}`);
       const funnel = page.getByRole('region', { name: 'Воронка КП' });
       await expect(funnel).toBeVisible();
-      await expect(funnel.locator('[data-metric]')).toHaveCount(7);
+      await expect(funnel.locator('[data-metric]')).toHaveCount(8);
 
       // Подписи периода, знаменателя и источника у каждой метрики; конверсия — «Не сверено», не число.
       for (const card of await funnel.locator('[data-metric]').all()) {
@@ -144,7 +144,7 @@ for (const company of companies) {
         await expect(list.getByText(/Загрузка/)).toHaveCount(0);
         return list;
       };
-      const ids = ['supply_response', 'answer_to_send', 'sent_chains', 'no_next_step', 'loss_reasons', 'no_contact_share'];
+      const ids = ['supply_response', 'answer_to_send', 'sent_chains', 'accepted', 'no_next_step', 'loss_reasons', 'no_contact_share'];
       for (const id of ids) {
         const card = funnel.locator(`[data-metric="${id}"]`);
         const button = card.getByRole('button').first();
@@ -200,7 +200,7 @@ for (const company of companies) {
       await login(page, 'observer', 'observer-e2e-password');
       await page.goto(`/dashboard?companyId=${manager.companyId}`);
       await expect(page.getByRole('region', { name: 'Воронка КП' })).toBeVisible();
-      await expect(page.locator('[data-metric]')).toHaveCount(7);
+      await expect(page.locator('[data-metric]')).toHaveCount(8);
     });
   });
 }
