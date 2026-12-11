@@ -27,7 +27,7 @@ function EventRow({ row, companyId, isObserver }: { row: Extract<PlanRow, { type
   const { request, kind, unread, label } = row.event;
   const Icon = eventIcons[kind];
   const subject = request.title || request.client_name || request.contact_name;
-  return <Link href={eventHref(row.event, companyId, isObserver)} className={`crm-control ${styles.eventLink}`}>
+  return <Link prefetch={false} href={eventHref(row.event, companyId, isObserver)} className={`crm-control ${styles.eventLink}`}>
     <span className={`crm-badge ${styles.eventIcon} ${eventBadges[kind]}`}>
       <Icon className="size-5" aria-hidden="true" />
     </span>
@@ -87,7 +87,7 @@ export function DayPlan({ rows, total, companyId, isObserver, loading, errors, o
           : <EventRow row={row} companyId={companyId} isObserver={isObserver} />}
       </li>)}
     </ul>}
-    {showAll > PLAN_PREVIEW && <Link href={withCompanyContext('/crm?queue=all', companyId)}
+    {showAll > PLAN_PREVIEW && <Link prefetch={false} href={withCompanyContext('/crm?queue=all', companyId)}
       className={`${requestUi.button} ${styles.more}`}>Показать все {showAll} →</Link>}
   </section>;
 }

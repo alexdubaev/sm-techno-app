@@ -46,7 +46,7 @@ export function ManagerCard({ summary, companyId }: { summary: CrmHomeSummary | 
   const listHref = withCompanyContext('/crm?view=clients', companyId);
   return <section className={`crm-panel ${styles.panel}`} aria-labelledby="crm-home-clients-title">
     <h2 id="crm-home-clients-title" className={styles.panelTitle}>Мои клиенты</h2>
-    <Link href={listHref} className={`crm-control ${styles.stat}`}
+    <Link prefetch={false} href={listHref} className={`crm-control ${styles.stat}`}
       aria-label={`Давно без звонка, 30 и более дней: ${dash(clients?.stale_30d)}`}>
       <span className={styles.statText}>
         <span className={styles.statLabel}>Давно без звонка</span>
@@ -56,7 +56,7 @@ export function ManagerCard({ summary, companyId }: { summary: CrmHomeSummary | 
         {dash(clients?.stale_30d)}
       </span>
     </Link>
-    <Link href={withCompanyContext('/crm/mail', companyId)} className={`crm-control ${styles.stat}`}>
+    <Link prefetch={false} href={withCompanyContext('/crm/mail', companyId)} className={`crm-control ${styles.stat}`}>
       <span className={styles.statText}>
         <span className={styles.statLabel}>Почта</span>
         <span className={styles.statHint}>непрочитанные письма</span>
@@ -75,7 +75,7 @@ export function FunnelCard({ companyId, now }: { companyId: string; now: Date })
   return <section className={`crm-panel ${styles.panel}`} aria-labelledby="crm-home-funnel-title">
     <div className={styles.panelHead}>
       <h2 id="crm-home-funnel-title" className={styles.panelTitle}>Воронка КП · {moscowMonth(now)}</h2>
-      <Link href={withCompanyContext('/dashboard', companyId)} className={styles.panelNote}>Подробнее</Link>
+      <Link prefetch={false} href={withCompanyContext('/dashboard', companyId)} className={styles.panelNote}>Подробнее</Link>
     </div>
     {error && !data && <p role="alert" className={styles.alert}>{error}</p>}
     {!data && !error && <span className={`${styles.skeleton} ${styles.skeletonLine}`} aria-label="Загрузка воронки" />}
@@ -108,7 +108,7 @@ export function TeamCard({ rows, companyId }: { rows: ResponsibleSummary[]; comp
         const track = Math.round(Math.max(row.offers_in_work, row.danger) / max * 100);
         const fill = row.offers_in_work > 0 ? Math.min(100, Math.round(row.danger / row.offers_in_work * 100)) : 100;
         return <li key={row.user_id}>
-          <Link href={withCompanyContext(`/crm?queue=all&responsible=${row.user_id}&stuck=1`, companyId)}
+          <Link prefetch={false} href={withCompanyContext(`/crm?queue=all&responsible=${row.user_id}&stuck=1`, companyId)}
             className={`${styles.barRow} ${styles.rowLink}`}
             aria-label={`${row.name}: просрочек ${row.danger}, КП в работе ${row.offers_in_work}`}>
             <span className={styles.barHead}>

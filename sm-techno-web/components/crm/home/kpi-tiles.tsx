@@ -23,7 +23,7 @@ function Tile({ href, label, value, loading, sub, danger, money, progress }: Til
   const shown = loading ? '' : value ?? '—';
   const name = loading ? `${label}: загрузка` : `${label}: ${shown}${sub ? `. ${sub}` : ''}`;
   return <li>
-    <Link href={href} aria-label={name} data-tile={label}
+    <Link prefetch={false} href={href} aria-label={name} data-tile={label}
       className={`crm-panel ${styles.tile} ${danger ? styles.tileDanger : ''}`}>
       <span className={styles.tileLabel}>{label}</span>
       {loading
