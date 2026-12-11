@@ -52,9 +52,11 @@ jobs:
       - name: Critical SQLite and 1C reliability smoke tests
         run: python -m pytest tests -q --strict-markers
 
+  # Fast frontend gates and the production manager browser tests.
+  # Backend tests/auth run inside critical-backend (full pytest), full-stack e2e in auth-e2e.
   auth:
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -103,9 +105,6 @@ jobs:
           done
           exit 1
 
-      - name: Backend auth integration tests
-        run: python -m pytest tests/auth -q --strict-markers
-
       - name: Rendered auth integration tests
         working-directory: sm-techno-web
         run: npm run test:auth
@@ -142,22 +141,6 @@ jobs:
         working-directory: sm-techno-web
         run: npm run test:manager:e2e
 
-      - name: Full-stack auth browser tests
-        if: ${{ !cancelled() }}
-        working-directory: sm-techno-web
-        run: npm run test:auth:e2e
-
-      - name: Upload browser failure evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: auth-playwright-report
-          path: |
-            sm-techno-web/playwright-report/auth
-            sm-techno-web/test-results/auth
-          if-no-files-found: ignore
-          retention-days: 7
-
       - name: Upload manager browser review evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -166,5 +149,87 @@ jobs:
           path: |
             sm-techno-web/playwright-report/manager-production
             sm-techno-web/test-results/manager-production
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Full-stack browser tests, one runner per Playwright project. Each runner starts its own
+  # isolated backend (18000) and Next.js dev server (13000), so the fixed ports do not collide.
+  auth-e2e:
+    name: auth-e2e (${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium-390
+            browser: chromium
+          - project: chromium-1280
+            browser: chromium
+          - project: chromium-1600
+            browser: chromium
+          - project: webkit-iphone
+            browser: webkit
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install --upgrade "pip>=26.2,<27"
+          python -m pip install -r requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: sm-techno-web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: sm-techno-web
+        run: npm ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu24-${{ runner.arch }}-${{ matrix.browser }}-${{ hashFiles('sm-techno-web/package-lock.json') }}
+
+      - name: Install Playwright ${{ matrix.browser }}
+        working-directory: sm-techno-web
+        timeout-minutes: 12
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [[ -f "$mirrors" ]] && grep -Eq '^https://archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)' "$mirrors"; then
+            sudo sed -i -E '\@^https?://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)@d' "$mirrors"
+          fi
+          npx playwright install-deps "$BROWSER"
+          for attempt in 1 2 3; do
+            if timeout 240 npx playwright install "$BROWSER"; then exit 0; fi
+            echo "Playwright install attempt $attempt failed or timed out; retrying"
+          done
+          exit 1
+
+      - name: Full-stack auth browser tests (${{ matrix.project }})
+        working-directory: sm-techno-web
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: npm run test:auth:e2e -- --project="$PROJECT"
+
+      - name: Upload browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-playwright-report-${{ matrix.project }}
+          path: |
+            sm-techno-web/playwright-report/auth
+            sm-techno-web/test-results/auth
           if-no-files-found: ignore
           retention-days: 7
