@@ -93,14 +93,14 @@ describe("CRM manual dialogs focus contract", () => {
     const launcher = screen.getByRole("button", { name: "Добавить клиента" });
     launcher.focus();
     await user.click(launcher);
-    const dialog = screen.getByRole("dialog", { name: "Новый локальный клиент" });
+    const dialog = screen.getByRole("dialog", { name: "Новый клиент" });
     const companyInput = within(dialog).getByLabelText("Наименование компании *");
     await waitFor(() => expect(companyInput).toHaveFocus());
     await user.type(companyInput, "ООО Черновик");
     await sweepTabsWithinDialog(user, dialog);
     expect(companyInput).toHaveValue("ООО Черновик");
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Новый локальный клиент" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Новый клиент" })).not.toBeInTheDocument());
     await waitFor(() => expect(launcher).toHaveFocus());
   });
 

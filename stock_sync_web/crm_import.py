@@ -20,6 +20,7 @@ CLIENT_FIELDS = {
     "Почта": "email", "Telegram": "telegram", "MAX": "max_link", "Комментарий": "notes",
 }
 CONTACT_FIELDS = {"Контактное лицо": "name", "Телефон": "phone", "Почта": "email"}
+PRIVATE_IMPORT_CONFLICT = "Импорт нельзя завершить из-за конфликта данных. Сверьте файл с администратором компании."
 
 
 def text(value: Any) -> str:
@@ -127,7 +128,9 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
                     new_tab_name: str | None, include_existing_clients: bool,
                     clients: list[dict[str, Any]], contacts: list[dict[str, Any]],
                     assignments: list[dict[str, Any]], colors: frozenset[str],
-                    archived_clients: list[dict[str, Any]] | None = None, company_queue: bool = False) -> dict[str, Any]:
+                    archived_clients: list[dict[str, Any]] | None = None, company_queue: bool = False,
+                    allocation_client_ids: set[int] | None = None,
+                    check_private_duplicates: bool = False) -> dict[str, Any]:
     preview = dict(ownerId=owner_id, target=dict(tabId=target_tab_id, newTabName=new_tab_name),
                    clientsToCreate=0, clientsToUpdate=0, unchangedClients=0, clientsToAssign=0,
                    contactsToCreate=0, contactsToUpdate=0, duplicateConflicts=0,
@@ -141,11 +144,24 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
         ]
     client_actions: list[dict[str, Any]] = []
     contact_actions: list[dict[str, Any]] = []
-    accessible = [c for c in clients if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id]
-    archived_accessible = [
-        c for c in (archived_clients or [])
-        if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id
-    ]
+    allocation_import = company_queue or allocation_client_ids is not None
+    if allocation_client_ids is not None:
+        accessible = [c for c in clients if c["id"] in allocation_client_ids]
+        archived_accessible = []
+        contacts = [c for c in contacts if c["crm_client_id"] in allocation_client_ids]
+        # A preview sees only the manager's own cards. The final transaction
+        # prevents duplicates across the company without identifying any card.
+        blocked_clients = (
+            [c for c in clients if c["id"] not in allocation_client_ids] + (archived_clients or [])
+            if check_private_duplicates else []
+        )
+    else:
+        accessible = [c for c in clients if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id]
+        archived_accessible = [
+            c for c in (archived_clients or [])
+            if company_queue or c.get("linked_counterparty_id") is not None or c.get("crm_owner_user_id") == owner_id
+        ]
+        blocked_clients = []
     staged = list(accessible)
     resolved: dict[int, dict[str, Any]] = {}
     source_ids: dict[int, int] = {}
@@ -175,7 +191,7 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
                 if normalized(client.get("document_name")) == normalized(values["document_name"])
                 and _same_channel(values, client)
             ]
-        if not matches and company_queue and not values.get("inn") and values.get("document_name") and not (phone(values.get("phone")) or normalized(values.get("email"))):
+        if not matches and allocation_import and not values.get("inn") and values.get("document_name") and not (phone(values.get("phone")) or normalized(values.get("email"))):
             matches = [
                 client for client in candidates
                 if not client.get("inn") and normalized(client.get("document_name")) == normalized(values["document_name"])
@@ -184,16 +200,23 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
         return matches
 
     for row in book.clients:
-        values = {field: row[header] for header, field in CLIENT_FIELDS.items() if row.get(header) and (company_queue or field != "region")}
+        values = {field: row[header] for header, field in CLIENT_FIELDS.items() if row.get(header) and (allocation_import or field != "region")}
         raw_id = row.get("__crm_client_id")
         client_id = positive_id(raw_id)
         if raw_id and not client_id:
             error("Клиенты", row, "invalid_client_id", "Некорректный идентификатор клиента.", "__crm_client_id")
             continue
-        matches = [c for c in clients if c["id"] == client_id] if client_id else []
-        if matches and matches[0] not in accessible:
-            error("Клиенты", row, "inaccessible_client", "Клиент недоступен в выбранной CRM.")
-            continue
+        if allocation_client_ids is not None:
+            # Technical IDs still link workbook rows to each other. Only the
+            # business identity may match a card in the selected company's CRM.
+            matches = []
+            if blocked_clients and matches_for(values, None, blocked_clients):
+                raise ValueError(PRIVATE_IMPORT_CONFLICT)
+        else:
+            matches = [c for c in clients if c["id"] == client_id] if client_id else []
+            if matches and matches[0] not in accessible:
+                error("Клиенты", row, "inaccessible_client", "Клиент недоступен в выбранной CRM.")
+                continue
         archived_matches = [c for c in archived_accessible if c["id"] == client_id] if client_id else []
         if not matches and not archived_matches:
             archived_matches = matches_for(values, None, archived_accessible)
@@ -221,6 +244,8 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
             continue
         if not matches:
             matches = matches_for(values, None, staged)
+        if not matches and values.get("inn") and any(text(client.get("inn")) == values["inn"] for client in blocked_clients):
+            raise ValueError(PRIVATE_IMPORT_CONFLICT)
         if not matches and values.get("inn") and values.get("kpp"):
             same_inn = [
                 client
@@ -241,8 +266,8 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
             error("Клиенты", row, "ambiguous_client", "Найдено несколько клиентов с такими реквизитами.")
             continue
         existing = matches[0] if matches else None
-        has_queue_name = company_queue and bool(values.get("document_name"))
-        if not existing and not has_queue_name and not (values.get("inn") or (values.get("document_name") and (phone(values.get("phone")) or normalized(values.get("email"))))):
+        has_company_name = allocation_import and bool(values.get("document_name"))
+        if not existing and not has_company_name and not (values.get("inn") or (values.get("document_name") and (phone(values.get("phone")) or normalized(values.get("email"))))):
             error("Клиенты", row, "insufficient_identity", "Укажите ИНН либо компанию и телефон или почту.")
             continue
         key = existing["id"] if existing else -row["_row"]
@@ -315,11 +340,11 @@ def plan_crm_import(book: WorkbookRows, *, owner_id: int, target_tab_id: int | N
             error("Контакты", row, "invalid_contact_id", "Некорректный идентификатор контакта.")
             continue
         matches = [c for c in contacts if c["id"] == contact_id] if contact_id else []
-        if matches and (matches[0]["crm_client_id"] != key or (not company_queue and matches[0]["owner_user_id"] != owner_id)):
+        if matches and (matches[0]["crm_client_id"] != key or (not allocation_import and matches[0]["owner_user_id"] != owner_id)):
             error("Контакты", row, "inaccessible_contact", "Контакт не принадлежит выбранному клиенту и владельцу.")
             continue
         if not matches:
-            matches = [c for c in staged_contacts if c["crm_client_id"] == key and (company_queue or c["owner_user_id"] == owner_id) and normalized(c.get("name")) == normalized(values.get("name")) and _same_channel(values, c)]
+            matches = [c for c in staged_contacts if c["crm_client_id"] == key and (allocation_import or c["owner_user_id"] == owner_id) and normalized(c.get("name")) == normalized(values.get("name")) and _same_channel(values, c)]
         if len(matches) > 1:
             error("Контакты", row, "ambiguous_contact", "Найдено несколько одинаковых контактов.")
             continue

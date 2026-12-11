@@ -5,7 +5,7 @@ import { AppShell } from '@/components/app-shell';
 import { useAuth } from '@/components/auth-provider';
 import { SettingsFeedback } from '@/components/settings/shared/settings-feedback';
 import { SettingsShell } from '@/components/settings/shared/settings-shell';
-import { withCompanyContext } from '@/lib/company-context';
+import { LEGACY_COMPANY_ID, withCompanyContext } from '@/lib/company-context';
 import { SettingsAccessDenied } from '../settings-access';
 import { CompanyMembers } from './company-members';
 import { CreateCompany } from './create-company';
@@ -18,6 +18,7 @@ export default function CompaniesPage() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState('');
   const company = manageable.find((item) => item.id === selected) ?? manageable[0];
+  const canCreateManager = companies.some((item) => item.id === LEGACY_COMPANY_ID && item.role === 'admin');
 
   if (!company && !isOwner) return <AppShell><SettingsAccessDenied /></AppShell>;
 
@@ -44,7 +45,7 @@ export default function CompaniesPage() {
                   {manageable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
-              <CompanyMembers key={company.id} company={company} isOwner={isOwner} activeCompanyId={companyId} />
+              <CompanyMembers key={company.id} company={company} isOwner={isOwner} activeCompanyId={companyId} canCreateManager={canCreateManager} />
             </>
           )}
         </div>

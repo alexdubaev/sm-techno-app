@@ -177,7 +177,7 @@ export function MobileCrmHeader({
           </button>
         ) : (
           <>
-            {canEditList && (!usesAllocation || isAdmin) ? (
+            {canEditList ? (
               <button data-app-action="primary"
                 type="button"
                 onClick={() => {
@@ -194,7 +194,6 @@ export function MobileCrmHeader({
                 {!archiveMode ? (
                   <div className="mb-3 grid gap-1">
                     <MobileCrmRefresh
-                      usesAllocation={usesAllocation || readOnly}
                       isRefreshing={isRefreshing}
                       onRefresh={() => {
                         closeActions();
@@ -274,7 +273,7 @@ export function MobileCrmHeader({
                 {!archiveMode ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
                   <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]">
-                    Выгрузка Excel
+                    Выгрузить Excel
                   </p>
                   <div className="mt-1.5 grid gap-2">
                     <button
@@ -310,9 +309,9 @@ export function MobileCrmHeader({
                   </div>
                 ) : null}
 
-                {canEditList && !usesAllocation ? (
+                {!archiveMode && (canEditWorkspace || onAllocationAction) ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
-                    <MobileCrmMenuAction onClick={onImport}>
+                    <MobileCrmMenuAction onClick={() => { closeActions(); onImport(); }}>
                       Загрузить клиентов
                     </MobileCrmMenuAction>
                   </div>
@@ -391,9 +390,8 @@ export function MobileCrmHeader({
 const toolbarIconClass =
   "app-icon-button size-11 shrink-0 rounded-xl border border-[var(--border-color)] bg-white text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-50";
 
-function MobileCrmRefresh({ isRefreshing, usesAllocation, onRefresh }: {
+function MobileCrmRefresh({ isRefreshing, onRefresh }: {
   isRefreshing: boolean;
-  usesAllocation: boolean;
   onRefresh: () => void;
 }) {
   return (
@@ -404,7 +402,7 @@ function MobileCrmRefresh({ isRefreshing, usesAllocation, onRefresh }: {
       className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border-color)] bg-white px-3 text-left text-[13px] font-semibold text-[var(--brand-dark)] outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-yellow)] disabled:opacity-55"
     >
       <RefreshCw aria-hidden="true" className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-      {isRefreshing ? 'CRM обновляется' : usesAllocation ? 'Обновить CRM' : 'Обновить CRM из 1С'}
+      {isRefreshing ? 'CRM обновляется' : 'Обновить CRM'}
     </button>
   );
 }
@@ -453,7 +451,6 @@ export function CrmAllocationMenuActions({ ready, onOpen }: {
 }) {
   return (
     <div className="grid gap-2">
-      <MobileCrmMenuAction onClick={() => onOpen('import')}>Загрузить клиентов</MobileCrmMenuAction>
       <MobileCrmMenuAction disabled={!ready} onClick={() => onOpen('distribution')}>Распределить клиентов</MobileCrmMenuAction>
     </div>
   );

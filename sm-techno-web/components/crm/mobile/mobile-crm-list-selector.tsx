@@ -2,6 +2,7 @@
 
 import { Select } from '@base-ui/react/select';
 import { ChevronDown } from 'lucide-react';
+import { useRef } from 'react';
 
 import { SelectContent, SelectItem } from '@/components/ui/select';
 import type { CrmTab } from '@/lib/types';
@@ -39,15 +40,23 @@ export function MobileCrmListSelector({
   const name = activeTab === 'primary' ? primaryLabel : tabs.find((tab) => tab.id === activeTab)?.name ?? primaryLabel;
   const showArchiveCounts = activeTab === 'primary';
   const status = showArchiveCounts && archive ? (archive.isArchive ? 'Архив' : 'Активные') : null;
+  const closing = useRef(false);
 
   return (
     <Select.Root
       value={value}
       disabled={reorderMode && !archive}
       onOpenChange={(open) => {
+        closing.current = !open;
         if (open) onOpen();
       }}
-      onValueChange={(next) => {
+      onOpenChangeComplete={() => { closing.current = false; }}
+      onValueChange={(next, details) => {
+        // A pending typeahead match must not replace the chosen tab during dismissal.
+        if (closing.current && details.reason === 'none' && details.event.type === 'base-ui') {
+          details.cancel();
+          return;
+        }
         if (next === 'archive') {
           if (activeTab !== 'primary') onTabChange('primary');
           archive?.onChange('archive');

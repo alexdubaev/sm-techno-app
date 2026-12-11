@@ -10,7 +10,6 @@ import { withCompanyContext } from '@/lib/company-context';
 export default function IncomingMailSettingsPage() {
   const { company, companyId } = useAuth();
   const canManage = company?.role === 'admin';
-  const path = company?.isLegacy ? '/settings/users' : '/settings/companies';
 
   return (
     <AppShell>
@@ -19,8 +18,8 @@ export default function IncomingMailSettingsPage() {
           <div className="space-y-3">
             <p className="text-sm text-[var(--text-secondary)]">Переключатели обработки находятся в карточках сотрудников.</p>
             <Link className="app-action-button app-action-button--secondary inline-flex min-h-11 items-center"
-              href={withCompanyContext(path, companyId)}>
-              {company?.isLegacy ? 'Открыть пользователей' : 'Открыть сотрудников компании'}
+              href={withCompanyContext('/settings/users', companyId)}>
+              Открыть пользователей
             </Link>
           </div>
         ) : (

@@ -84,7 +84,7 @@ describe('desktop workspace and shared write permissions', () => {
     await screen.findByRole('row', { name: /ООО Документ/ });
     fireEvent.click(screen.getByRole('button', { name: 'Добавить клиента' }));
     fireEvent.change(screen.getByLabelText('Наименование компании *'), { target: { value: '  Новый клиент  ' } });
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Новый локальный клиент' })).getByRole('button', { name: 'Добавить клиента' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Новый клиент' })).getByRole('button', { name: 'Добавить клиента' }));
     await waitFor(() => expect(api.createCrmClient).toHaveBeenCalledWith(expect.objectContaining({ documentName: 'Новый клиент' }), 7));
     await waitFor(() => expect(api.fetchCrmClients).toHaveBeenCalledWith({ ownerId: 7, tabId: 3 }, { bypassCache: true }));
   });

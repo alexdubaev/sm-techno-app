@@ -10,6 +10,12 @@ import { BUCKET_LABELS, BUCKETS, countActionQueue, type ActionBucket } from '@/c
 import { requestUi } from '@/components/requests/request-api';
 
 const PREVIEW_COUNT = 3;
+const MOBILE_BUCKET_LABELS: Record<ActionBucket, string> = {
+  answer_no_offer: 'КП нет',
+  offer_not_sent: 'Не отправлено',
+  contact_due: 'Пора связаться',
+  accepted_no_invoice: 'Счёта нет',
+};
 
 function bucketParam(value: string | null): ActionBucket | null {
   return BUCKETS.find((bucket) => bucket === value) ?? null;
@@ -57,13 +63,19 @@ export function ActionQueuePanel({ companyId }: { companyId: string }) {
         <SlidersHorizontal className="size-5" aria-hidden="true" /><span>Фильтры</span>
       </button>
     </header>
-    {data && <fieldset className="mt-3 flex min-w-0 flex-wrap gap-1.5">
+    {data && <fieldset className="mt-3 grid min-w-0 grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
       <legend className="sr-only">Тип задачи</legend>
-      <button type="button" aria-pressed={!bucket} className={`${!bucket ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
+      <button type="button" aria-pressed={!bucket} className={`${!bucket ? requestUi.primary : requestUi.button} min-w-0 text-xs sm:text-sm`}
         onClick={() => setFilter('bucket', null)}>Все · {countActionQueue(data.counts)}</button>
-      {BUCKETS.map((name) => <button key={name} type="button" aria-pressed={bucket === name}
-        className={`${bucket === name ? requestUi.primary : requestUi.button} min-h-11 px-3 text-sm`}
-        onClick={() => setFilter('bucket', bucket === name ? null : name)}>{BUCKET_LABELS[name]} · {data.counts[name]}</button>)}
+      {BUCKETS.map((name) => {
+        const label = `${BUCKET_LABELS[name]} · ${data.counts[name]}`;
+        return <button key={name} type="button" aria-pressed={bucket === name} aria-label={label}
+          className={`${bucket === name ? requestUi.primary : requestUi.button} min-w-0 text-xs max-sm:px-1 max-sm:leading-tight sm:text-sm`}
+          onClick={() => setFilter('bucket', bucket === name ? null : name)}>
+          <span className="sm:hidden">{MOBILE_BUCKET_LABELS[name]} · {data.counts[name]}</span>
+          <span className="hidden sm:inline">{label}</span>
+        </button>;
+      })}
     </fieldset>}
     {filtersOpen && <div id="crm-queue-filters" className="crm-control mt-3 flex flex-wrap items-end gap-3 p-3">
       {data?.can_filter_responsible && <label className="grid min-w-0 gap-1 text-sm font-medium">Ответственный

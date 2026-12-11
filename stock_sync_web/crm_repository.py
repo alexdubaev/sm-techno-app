@@ -57,22 +57,31 @@ class CrmRepository:
 
     def _excel_import_plan(self, conn: sqlite3.Connection, book: Any, *, owner_id: int,
                            target_tab_id: int | None, new_tab_name: str | None,
-                           include_existing_clients: bool) -> dict[str, Any]:
+                           include_existing_clients: bool, company_queue: bool,
+                           check_private_duplicates: bool = False) -> dict[str, Any]:
         name = (new_tab_name or "").strip() or None
-        if self.db.crm_allocation_enabled:
+        if company_queue:
             target_tab_id, name = None, None
+        elif self.db.crm_allocation_enabled and target_tab_id is None and name is None:
+            raise PermissionError("Выберите личную вкладку для загрузки клиентов.")
         elif (target_tab_id is not None) == (name is not None):
             raise ValueError("Выберите одну целевую вкладку или укажите название новой.")
         if target_tab_id is not None:
             tab = conn.execute("SELECT * FROM crm_tabs WHERE id = ? AND owner_user_id = ?", (target_tab_id, owner_id)).fetchone()
             if not tab or tab["system_kind"] not in {"work", "custom"} or tab["name"].strip().casefold() == "клиенты 1с":
                 raise ValueError("Выберите личную рабочую вкладку выбранного владельца.")
-        elif not self.db.crm_allocation_enabled:
+        elif not company_queue:
             name = self._validate_custom_tab_name(name)
             existing_names = conn.execute("SELECT name FROM crm_tabs WHERE owner_user_id = ?", (owner_id,)).fetchall()
             if any(row["name"].casefold() == name.casefold() for row in existing_names):
                 raise ValueError("Вкладка с таким названием уже существует.")
         client_rows = [dict(row) for row in conn.execute("SELECT * FROM crm_clients")]
+        allocation_client_ids = None
+        if self.db.crm_allocation_enabled and not company_queue:
+            scope, args = CrmAllocationRepository.client_scope(conn, owner_id, "c.id")
+            allocation_client_ids = {
+                row["id"] for row in conn.execute(f"SELECT c.id FROM crm_clients c WHERE {scope}", args)
+            }
         return plan_crm_import(
             book, owner_id=owner_id, target_tab_id=target_tab_id, new_tab_name=name,
             include_existing_clients=include_existing_clients,
@@ -80,9 +89,21 @@ class CrmRepository:
             archived_clients=[row for row in client_rows if row.get("crm_archived_at") is not None],
             contacts=[dict(row) for row in conn.execute(
                 "SELECT * FROM crm_contacts WHERE owner_user_id = ? OR ?", (owner_id, self.db.crm_allocation_enabled))],
-            assignments=[] if self.db.crm_allocation_enabled else [dict(row) for row in conn.execute("SELECT * FROM crm_assignments WHERE owner_user_id = ?", (owner_id,))],
-            colors=CRM_COLOR_KEYS, company_queue=self.db.crm_allocation_enabled,
+            assignments=[] if company_queue else [dict(row) for row in conn.execute("SELECT * FROM crm_assignments WHERE owner_user_id = ?", (owner_id,))],
+            colors=CRM_COLOR_KEYS, company_queue=company_queue, allocation_client_ids=allocation_client_ids,
+            check_private_duplicates=check_private_duplicates,
         )
+
+    def _uses_company_import_queue(self, conn: sqlite3.Connection, actor_id: int) -> bool:
+        if not self.db.crm_allocation_enabled:
+            return False
+        if CrmAllocationRepository._active_admin(conn, actor_id):
+            return True
+        if is_observer_reader(actor_id) or not conn.execute(
+            "SELECT 1 FROM users WHERE id=? AND is_active=1 AND role='user'", (actor_id,)
+        ).fetchone():
+            raise PermissionError("Загружать клиентов может администратор или активный менеджер компании.")
+        return False
 
     def preview_excel_import_for_actor(self, *, actor_id: int, owner_id: int, content: bytes,
                                        target_tab_id: int | None = None, new_tab_name: str | None = None,
@@ -91,16 +112,16 @@ class CrmRepository:
         book = read_crm_workbook(content)
         conn = self.db.connect()
         try:
-            if self.db.crm_allocation_enabled:
-                CrmAllocationRepository._require_admin(conn, actor_id)
+            company_queue = self._uses_company_import_queue(conn, actor_id)
             preview = self._excel_import_plan(conn, book, owner_id=owner_id, target_tab_id=target_tab_id,
-                                           new_tab_name=new_tab_name, include_existing_clients=include_existing_clients)["preview"]
-            return self._import_result(preview)
+                                           new_tab_name=new_tab_name, include_existing_clients=include_existing_clients,
+                                           company_queue=company_queue)["preview"]
+            return self._import_result(preview, company_queue)
         finally:
             conn.close()
 
-    def _import_result(self, preview):
-        if self.db.crm_allocation_enabled:
+    def _import_result(self, preview, company_queue):
+        if company_queue:
             preview["target"] = dict(tabId=None, newTabName=None, queue=True)
             preview["clientsToAssign"] = 0
         return preview
@@ -116,18 +137,19 @@ class CrmRepository:
             # Reserve the writer before reading matching candidates so another
             # import cannot create duplicates between this plan and its writes.
             conn.execute("BEGIN IMMEDIATE")
-            if self.db.crm_allocation_enabled:
-                CrmAllocationRepository._require_admin(conn, actor_id)
+            company_queue = self._uses_company_import_queue(conn, actor_id)
             plan = self._excel_import_plan(conn, book, owner_id=owner_id, target_tab_id=target_tab_id,
-                                          new_tab_name=new_tab_name, include_existing_clients=include_existing_clients)
-            preview = self._import_result(plan["preview"])
+                                          new_tab_name=new_tab_name, include_existing_clients=include_existing_clients,
+                                          company_queue=company_queue, check_private_duplicates=True)
+            preview = self._import_result(plan["preview"], company_queue)
             if preview["errors"] or preview["duplicateConflicts"]:
                 raise ImportValidationError(preview)
-            if target_tab_id is None and not self.db.crm_allocation_enabled:
+            if target_tab_id is None and not company_queue:
                 order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM crm_tabs WHERE owner_user_id = ?", (owner_id,)).fetchone()[0]
                 cursor = conn.execute("INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at) VALUES (?, ?, 'custom', ?, ?, ?)", (owner_id, preview["target"]["newTabName"], order, now, now))
                 target_tab_id = int(cursor.lastrowid)
             ids: dict[int, int] = {}
+            manager_import = self.db.crm_allocation_enabled and not company_queue
             for action in plan["clients"]:
                 if action["skipped"]:
                     continue
@@ -142,13 +164,24 @@ class CrmRepository:
                     placeholders = ", ".join("?" for _ in fields)
                     cursor = conn.execute(f"INSERT INTO crm_clients({columns}) VALUES ({placeholders})", tuple(fields.values()))
                     client_id = int(cursor.lastrowid)
+                    if manager_import:
+                        CrmAllocationRepository(self.db).assign_new_client(conn, actor_id, client_id)
+                        conn.execute(
+                            "UPDATE crm_assignments SET tab_id=?, updated_at=? WHERE owner_user_id=? AND crm_client_id=?",
+                            (target_tab_id, now, owner_id, client_id),
+                        )
+                        self._append_personal_preference(conn, owner_id, target_tab_id, client_id, color_key=action["color"])
                 elif changes:
                     if "document_name" in changes:
                         changes = dict(changes, name=changes["document_name"])
                     assignments_sql = ", ".join(f"{field} = ?" for field in changes)
                     conn.execute(f"UPDATE crm_clients SET {assignments_sql}, updated_at = ? WHERE id = ?", (*changes.values(), now, client_id))
+                    if manager_import:
+                        version = self._ensure_card_version(conn, client_id)
+                        conn.execute("UPDATE crm_sync_state SET version=?, updated_at=? WHERE crm_client_id=?",
+                                     (version + 1, now, client_id))
                 ids[action["key"]] = client_id
-                if self.db.crm_allocation_enabled:
+                if company_queue or (manager_import and not action["existing"]):
                     continue
                 assignment = action["assignment"]
                 if not action["assign"]:
@@ -177,7 +210,7 @@ class CrmRepository:
                 else:
                     values = action["values"]
                     conn.execute("INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, phone, email, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (owner_id, client_id, values["name"], values.get("phone"), values.get("email"), values.get("is_primary", 0), now, now))
-            if self.db.crm_allocation_enabled:
+            if company_queue:
                 return dict(preview, targetTab=None)
             tab = conn.execute("SELECT id, name, system_kind FROM crm_tabs WHERE id = ?", (target_tab_id,)).fetchone()
             return dict(preview, targetTab=dict(id=tab["id"], name=tab["name"], systemKind=tab["system_kind"]))
@@ -282,22 +315,24 @@ class CrmRepository:
         now = utc_now()
         with self.db.transaction() as conn:
             self._require_workspace_write(actor_id, owner_id)
-            if self.db.crm_allocation_enabled:
-                CrmAllocationRepository._require_admin(conn, actor_id)
+            assign_to_creator = self.db.crm_allocation_enabled and not CrmAllocationRepository._active_admin(conn, actor_id)
             work = conn.execute("SELECT * FROM crm_tabs WHERE owner_user_id = ? AND system_kind = 'work'", (owner_id,)).fetchone()
             if not work:
                 cursor = conn.execute("INSERT INTO crm_tabs(owner_user_id, name, system_kind, sort_order, created_at, updated_at) VALUES (?, ?, 'work', 0, ?, ?)", (owner_id, "Обзвон" if self.db.crm_allocation_enabled else "В работе", now, now))
                 work = conn.execute("SELECT * FROM crm_tabs WHERE id = ?", (cursor.lastrowid,)).fetchone()
             cursor = conn.execute("INSERT INTO crm_clients(name, legal_type, document_name, full_name, inn, kpp, city, telegram, max_link, crm_owner_user_id, sync_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?)", (document_name, values.get("legal_type") or "legal_entity", document_name, str(values.get("full_name") or document_name), values.get("inn") or None, values.get("kpp") or None, values.get("city") or None, str(values.get("telegram") or "").strip(), str(values.get("max_link") or "").strip(), owner_id, now, now))
             client_id = int(cursor.lastrowid)
-            assignment_cursor = conn.execute("INSERT INTO crm_assignments(owner_user_id, crm_client_id, tab_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", (owner_id, client_id, int(work["id"]), now, now))
+            if assign_to_creator:
+                CrmAllocationRepository(self.db).assign_new_client(conn, actor_id, client_id)
+            else:
+                conn.execute("INSERT INTO crm_assignments(owner_user_id, crm_client_id, tab_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", (owner_id, client_id, int(work["id"]), now, now))
             self._append_personal_preference(conn, owner_id, int(work["id"]), client_id)
             if initial_contact.get("name", "").strip():
                 conn.execute("INSERT INTO crm_contacts(owner_user_id, crm_client_id, name, email, phone, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", (owner_id, client_id, initial_contact["name"].strip(), initial_contact.get("email", "").strip() or None, initial_contact.get("phone", "").strip() or None, now, now))
             if initial_comment.strip():
                 conn.execute("INSERT INTO crm_client_notes(owner_user_id, crm_client_id, body, updated_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", (owner_id, client_id, initial_comment.strip(), actor_id, now, now))
             card = conn.execute(self.db._crm_client_select() + " WHERE id = ?", (client_id,)).fetchone()
-            assignment = conn.execute("SELECT * FROM crm_assignments WHERE id = ?", (assignment_cursor.lastrowid,)).fetchone()
+            assignment = conn.execute("SELECT * FROM crm_assignments WHERE owner_user_id=? AND crm_client_id=? AND archived_at IS NULL", (owner_id, client_id)).fetchone()
         return dict(card), dict(assignment), dict(work)
 
     def _require_personal_access(self, conn: sqlite3.Connection, actor_id: int, owner_id: int, client_id: int) -> None:

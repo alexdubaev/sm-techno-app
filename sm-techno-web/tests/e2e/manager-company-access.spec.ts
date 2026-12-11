@@ -32,19 +32,28 @@ test("manager company selection and revocation take effect for an open session",
   const groupName = "Доступ менеджера к компаниям";
   for (const person of people) {
     const username = "company-" + info.project.name + "-" + person.suffix;
+    if (person.suffix === "sirnice") {
+      await page.goto("/settings?companyId=" + sirnice);
+      await page.getByRole("link", { name: /Пользователи.*Учетные записи/ }).click();
+      await expect(page).toHaveURL("/settings/users?companyId=" + sirnice);
+    }
     await page.getByRole("button", { name: "Новый пользователь", exact: true }).click();
     await page.getByLabel("ФИО").fill(username);
     await page.getByLabel("Логин", { exact: true }).fill(username);
     await page.getByLabel("Пароль CRM", { exact: true }).fill(password);
     await page.getByLabel("Повторите пароль", { exact: true }).fill(password);
-    const group = page.getByRole("group", { name: groupName });
-    for (const name of person.names) await group.getByRole("checkbox", { name, exact: true }).check();
+    if (person.suffix === "sirnice") {
+      await expect(page.getByText("Менеджер компании SIRNICE")).toBeVisible();
+    } else {
+      const group = page.getByRole("group", { name: groupName });
+      for (const name of person.names) await group.getByRole("checkbox", { name, exact: true }).check();
+    }
     await page.getByRole("button", { name: "Создать пользователя", exact: true }).click();
     await expect(page.getByText("Пользователь создан.")).toBeVisible();
     const actor = await apiSession(request, username, password);
     const access = await (await request.get("/api/companies", { headers: actor.headers })).json();
     expect(access.items.map((company: { id: string }) => company.id)).toEqual(person.ids);
-    if (person.suffix !== "both") await page.goto("/settings/users");
+    if (person.suffix !== "both") await page.goto("/settings/users?companyId=" + legacy);
   }
 
   const username = "company-" + info.project.name + "-both";

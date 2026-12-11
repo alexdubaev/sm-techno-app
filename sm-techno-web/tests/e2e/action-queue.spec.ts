@@ -410,6 +410,14 @@ for (const company of companies) {
       const panel = page.getByRole('region', { name: 'Требует действия' });
       const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
       await expect(panel.getByRole('article').first()).toBeVisible();
+      const taskTypes = panel.getByRole('group', { name: 'Тип задачи' });
+      const taskButtons = taskTypes.getByRole('button');
+      await expect(taskButtons).toHaveCount(5);
+      await expect(taskTypes.getByRole('button', { name: /^КП готово, не отправлено ·/ })
+        .getByText(/^Не отправлено ·/)).toBeVisible();
+      const taskRows = () => taskButtons.evaluateAll((buttons) =>
+        new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top))).size);
+      await expect.poll(taskRows).toBe(2);
       await expect(fab).toBeVisible();
       await expect(fab).toHaveCSS('border-radius', '12px');
       const dockGap = (button: Locator) => button.evaluate((element) => {
@@ -423,6 +431,7 @@ for (const company of companies) {
       const originalViewport = page.viewportSize()!;
       await page.setViewportSize({ width: 320, height: originalViewport.height });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await expect.poll(taskRows).toBe(2);
       await expect(panel.getByRole('heading', { name: 'Требует действия' })).toBeVisible();
       await expect(fab).toBeVisible();
       await page.setViewportSize(originalViewport);

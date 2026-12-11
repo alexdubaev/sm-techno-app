@@ -41,6 +41,7 @@ export default function SettingsPage() {
         )}
         {isLegacy && !isObserver && <StockShortcutsPanel />}
         {(isAdmin && isLegacy || isObserver) && <AdminSettingsLanding showOneC={isLegacy} />}
+        {isAdmin && !isLegacy && <SettingsLanding usersHref={withCompanyContext("/settings/users", companyId)} />}
       </SettingsShell>
     </AppShell>
   );
