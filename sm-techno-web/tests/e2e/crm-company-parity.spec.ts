@@ -387,7 +387,10 @@ test('a manager adds, exports and moves their client in either company', async (
     const choose = async (label: string) => {
       if (mobile) {
         await selector.click();
-        await page.getByRole('listbox').getByRole('option', { name: label, exact: true }).click();
+        const lists = page.getByRole('listbox');
+        await lists.getByRole('option', { name: label, exact: true }).click();
+        await expect(lists).toBeHidden();
+        await expect(selector).toHaveText(label);
       } else {
         await tabs.getByRole('button', { name: label, exact: true }).click();
       }
@@ -408,9 +411,10 @@ test('a manager adds, exports and moves their client in either company', async (
     await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(editor).toBeHidden();
     await choose('В работе');
-    await checkManagerFilters(page, mobile, city, manager.user.id);
     const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: clientName, exact: true }) });
     const row = page.locator('[data-crm-row-id]').filter({ hasText: clientName, visible: true });
+    await expect(mobile ? card : row).toBeVisible();
+    await checkManagerFilters(page, mobile, city, manager.user.id);
     if (mobile) {
       await card.getByRole('button', { name: `Ещё действия: ${clientName}` }).click();
       const actions = page.getByRole('dialog', { name: 'Действия клиента' });
