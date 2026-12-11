@@ -1,18 +1,24 @@
 'use client';
 
-// Шторки действий по КП: отметка отправки, перезвон (назначить, перенести, завершить) и закрытие.
-// Одни и те же шторки открываются из очереди «Требует действия» и из карточки КП.
+// Шторки действий по КП: отметка отправки (с перезвоном), перезвон (назначить, перенести, завершить), согласие
+// клиента и закрытие. Одни и те же шторки открываются из очереди «Требует действия» и из карточки КП.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 
 import { CrmSheet } from '@/components/crm/crm-sheet';
 import { moscowInputToUtc, utcToMoscowInput } from '@/components/crm/mobile/mobile-crm-utils';
-import { CLOSE_REASON_LABELS, CLOSE_REASONS, formatMoscowDateTime } from '@/components/offers/offer-status';
+import { REMINDER_PRESETS, reminderPresetDueAt } from '@/components/crm/reminder-presets';
+import { AcceptanceSheet } from '@/components/offers/acceptance-sheet';
+import { CLOSE_REASON_LABELS, closeReasonsFor, formatMoscowDateTime } from '@/components/offers/offer-status';
 import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import { operationKey } from '@/components/supply/request-chat';
 import {
-  closeCommercialOffer, completeOfferCallback, fetchOfferCallbackAssignees, markCommercialOfferSent, scheduleOfferCallback,
+  closeCommercialOffer, completeOfferCallback, fetchCommercialOfferDetails, fetchOfferCallbackAssignees,
+  markCommercialOfferSent, scheduleOfferCallback,
 } from '@/lib/api';
-import type { CloseReason, CommercialOffer, CommercialOfferDetails, OfferCallback, OfferCallbackAssignee } from '@/lib/types';
+import type {
+  CloseReason, CommercialOffer, CommercialOfferDetails, CommercialOfferLine, OfferAcceptanceState, OfferCallback,
+  OfferCallbackAssignee, OfferStage,
+} from '@/lib/types';
 
 type SheetBase = {
   open: boolean;
@@ -80,40 +86,79 @@ export function MarkSentSheet(props: MarkSentProps) {
 
 function MarkSentBody({ open, onClose, offerId, offerNumber, companyId, onDone }: MarkSentProps) {
   const [sentTo, setSentTo] = useState('');
-  const { busy, error, run } = useGuardedAction();
-  return <ActionSheet open={open} onClose={onClose} title="Отметить отправку" busy={busy} error={error}
-    submitLabel="Отметить отправленным"
-    onSubmit={() => void run(async () => {
-      const details = await markCommercialOfferSent(offerId, { sentTo: sentTo.trim(), notes: '' }, companyId);
+  // Перезвон по КП необязателен: пресет или своё время (МСК). Пусто — КП только отмечается отправленным.
+  const [due, setDue] = useState('');
+  // Ключ перезвона живёт, пока шторка открыта: повтор после обрыва не создаст второй перезвон.
+  const [key] = useState(() => operationKey('cb-'));
+  const [marked, setMarked] = useState<CommercialOfferDetails | null>(null);
+  const { busy, error, setError, run } = useGuardedAction();
+  const dueDate = due ? new Date(moscowInputToUtc(due)) : null;
+
+  async function submit() {
+    if (dueDate && (Number.isNaN(dueDate.getTime()) || dueDate.getTime() <= Date.now())) {
+      setError('Время перезвона уже прошло. Выберите время позже.');
+      return;
+    }
+    await run(async () => {
+      const details = marked ?? await markCommercialOfferSent(offerId, { sentTo: sentTo.trim(), notes: '' }, companyId);
+      if (!marked) setMarked(details);
+      if (!dueDate) {
+        onDone(details);
+        onClose();
+        return;
+      }
+      try {
+        await scheduleOfferCallback(offerId, { dueAt: moscowInputToUtc(due), operationKey: key }, companyId);
+      } catch (failure) {
+        // Отметка уже сохранена и не откатывается: обновляем список и просим повторить только перезвон.
+        onDone(details);
+        throw new Error(`КП отмечено отправленным, но перезвон не назначен: ${requestErrorMessage(failure)}`);
+      }
       onDone(details);
       onClose();
-    })}>
+    });
+  }
+
+  const retryOnly = marked !== null;
+  return <ActionSheet open={open} onClose={onClose} title="Отметить отправку" busy={busy} error={error}
+    submitLabel={retryOnly ? 'Назначить перезвон' : 'Отметить отправленным'} onSubmit={() => void submit()}>
     <p className="text-sm">КП {offerNumber} будет отмечено как отправленное клиенту. Приложение само ничего не отправляет.</p>
-    <label className="grid gap-1 text-sm font-medium">Кому (необязательно)
+    {!retryOnly && <label className="grid gap-1 text-sm font-medium">Кому (необязательно)
       <input className={requestUi.field} value={sentTo} maxLength={200} disabled={busy}
         onChange={(event) => setSentTo(event.target.value)} />
-    </label>
+    </label>}
+    <div className="grid gap-2">
+      <span className="text-sm font-medium">Когда перезвонить (необязательно)</span>
+      <PresetChips value={due} disabled={busy} legend="Быстрый выбор времени перезвона"
+        onChange={(value) => { setError(''); setDue(value); }} />
+      <label className="grid gap-1 text-sm font-medium">Своё время (МСК)
+        <input type="datetime-local" className={requestUi.field} value={due} disabled={busy}
+          onChange={(event) => { setError(''); setDue(event.target.value); }} />
+      </label>
+    </div>
   </ActionSheet>;
 }
 
 // ---- Перезвон: назначить и перенести ----
 
-const pad = (value: number) => String(value).padStart(2, '0');
-
-/** «Сегодняшняя» дата по Москве плюс дни, в формате datetime-local («2026-12-08T10:00»). */
-function moscowDayAt(now: Date, days: number, hour: number) {
-  const [date] = utcToMoscowInput(now.toISOString()).split('T');
-  const [year, month, day] = date.split('-').map(Number);
-  const shifted = new Date(Date.UTC(year, month - 1, day + days));
-  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}T${pad(hour)}:00`;
+/** Пресеты перезвона (общий модуль B1) в виде значений datetime-local по Москве; прошедшие не предлагаются. */
+function presetChoices(now: Date = new Date()) {
+  return REMINDER_PRESETS
+    .map((preset) => ({ key: preset.key, label: preset.label, due: reminderPresetDueAt(preset.key, now) }))
+    .filter((preset) => new Date(preset.due).getTime() > now.getTime())
+    .map((preset) => ({ key: preset.key, label: preset.label, value: utcToMoscowInput(preset.due) }));
 }
 
-export function callbackPresets(now: Date = new Date()) {
-  return [
-    { key: 'hour', label: 'Через 1 час', value: utcToMoscowInput(new Date(now.getTime() + 3_600_000).toISOString()) },
-    { key: 'tomorrow', label: 'Завтра в 10:00', value: moscowDayAt(now, 1, 10) },
-    { key: 'three', label: 'Через 3 дня в 10:00', value: moscowDayAt(now, 3, 10) },
-  ];
+function PresetChips({ value, onChange, disabled, legend = 'Быстрый выбор времени' }: {
+  value: string; onChange: (value: string) => void; disabled: boolean; legend?: string;
+}) {
+  return <fieldset className="flex flex-wrap gap-2" disabled={disabled}>
+    <legend className="sr-only">{legend}</legend>
+    {presetChoices().map((preset) => <button key={preset.key} type="button" className={chip}
+      aria-pressed={value === preset.value} onClick={() => onChange(value === preset.value ? '' : preset.value)}>
+      {preset.label}
+    </button>)}
+  </fieldset>;
 }
 
 type CallbackProps = SheetBase & {
@@ -152,7 +197,6 @@ function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current,
   // Ключ операции живёт, пока шторка открыта: повтор после обрыва не создаст второй перезвон.
   const [key] = useState(() => operationKey('cb-'));
   const { busy, error, setError, run } = useGuardedAction();
-  const presets = callbackPresets();
   const dueDate = due ? new Date(moscowInputToUtc(due)) : null;
   const invalid = !dueDate || Number.isNaN(dueDate.getTime());
   const title = current ? 'Перенести перезвон' : 'Назначить перезвон';
@@ -172,11 +216,7 @@ function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current,
   return <ActionSheet open={open} onClose={onClose} title={title} busy={busy} error={error}
     submitLabel={current ? 'Сохранить перенос' : 'Назначить перезвон'} submitDisabled={!due} onSubmit={submit}>
     <p className="text-sm">КП {offerNumber}{current ? `. Сейчас: ${formatMoscowDateTime(current.dueAt)} (МСК)` : ''}</p>
-    <fieldset className="flex flex-wrap gap-2" disabled={busy}>
-      <legend className="sr-only">Быстрый выбор времени</legend>
-      {presets.map((preset) => <button key={preset.key} type="button" className={chip} aria-pressed={due === preset.value}
-        onClick={() => { setError(''); setDue(preset.value); }}>{preset.label}</button>)}
-    </fieldset>
+    <PresetChips value={due} disabled={busy} onChange={(value) => { setError(''); setDue(value); }} />
     <label className="grid gap-1 text-sm font-medium">Дата и время (МСК)
       <input type="datetime-local" className={requestUi.field} value={due} disabled={busy}
         onChange={(event) => { setError(''); setDue(event.target.value); }} />
@@ -194,26 +234,44 @@ function CallbackBody({ open, onClose, offerId, offerNumber, companyId, current,
 
 // ---- Перезвон: завершить с результатом ----
 
+export type NextStep = 'callback' | 'accept' | 'close';
+
 type CompleteProps = SheetBase & {
   callback: OfferCallback;
   /** Если передано, показывается второе действие «Перенести». */
   onReschedule?: () => void;
   onDone: (callback: OfferCallback) => void;
+  /** Следующий шаг после «Выполнено»: родитель открывает нужную шторку. Без него шторка просто закрывается. */
+  onNext?: (step: NextStep) => void;
 };
 
 export function CompleteCallbackSheet(props: CompleteProps) {
   return props.open ? <CompleteBody {...props} /> : null;
 }
 
-function CompleteBody({ open, onClose, offerId, offerNumber, companyId, callback, onReschedule, onDone }: CompleteProps) {
+function CompleteBody({ open, onClose, offerId, offerNumber, companyId, callback, onReschedule, onDone, onNext }: CompleteProps) {
   const [result, setResult] = useState('');
+  const [finished, setFinished] = useState(false);
   const { busy, error, setError, run } = useGuardedAction();
+  if (finished && onNext) {
+    const next = `${requestUi.button} w-full justify-center`;
+    return <CrmSheet open={open} onClose={onClose} title="Что дальше?">
+      <div className="grid gap-2">
+        <p className="text-sm">Перезвон по КП {offerNumber} выполнен. Выберите следующий шаг.</p>
+        <button type="button" className={`${requestUi.primary} w-full`} onClick={() => onNext('callback')}>Поставить следующий перезвон</button>
+        <button type="button" className={next} onClick={() => onNext('accept')}>Клиент согласился</button>
+        <button type="button" className={next} onClick={() => onNext('close')}>Закрыть КП</button>
+        <button type="button" className={next} onClick={onClose}>Позже</button>
+      </div>
+    </CrmSheet>;
+  }
   return <ActionSheet open={open} onClose={onClose} title="Перезвон" busy={busy} error={error}
     submitLabel="Выполнено" submitDisabled={!result.trim()}
     onSubmit={() => void run(async () => {
       const done = await completeOfferCallback(offerId, { result: result.trim(), expectedUpdatedAt: callback.updatedAt }, companyId);
       onDone(done.callback);
-      onClose();
+      if (onNext) setFinished(true);
+      else onClose();
     })}>
     <p className="text-sm">КП {offerNumber}. Срок: {formatMoscowDateTime(callback.dueAt)} (МСК)</p>
     <label className="grid gap-1 text-sm font-medium">Результат звонка
@@ -226,15 +284,53 @@ function CompleteBody({ open, onClose, offerId, offerNumber, companyId, callback
   </ActionSheet>;
 }
 
+// ---- Клиент согласился (строки КП подгружаются при открытии) ----
+
+type AcceptProps = SheetBase & { onDone: (state: OfferAcceptanceState) => void };
+
+export function AcceptOfferSheet(props: AcceptProps) {
+  return props.open ? <AcceptBody {...props} /> : null;
+}
+
+function AcceptBody({ open, onClose, offerId, offerNumber, companyId, onDone }: AcceptProps) {
+  const [lines, setLines] = useState<CommercialOfferLine[] | null>(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    fetchCommercialOfferDetails(offerId).then(
+      (details) => { if (!cancelled) { setLines(details.lines); setError(''); } },
+      (failure: unknown) => { if (!cancelled) setError(requestErrorMessage(failure)); },
+    );
+    return () => { cancelled = true; };
+  }, [offerId, attempt]);
+  if (lines) {
+    return <AcceptanceSheet open={open} onClose={onClose} offerId={offerId} offerNumber={offerNumber} lines={lines}
+      companyId={companyId} onDone={onDone} />;
+  }
+  return <CrmSheet open={open} onClose={onClose} title="Клиент согласился">
+    {error
+      ? <div className="grid gap-2">
+        <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text)]">{error}</p>
+        <button type="button" className={requestUi.button} onClick={() => { setError(''); setAttempt((value) => value + 1); }}>Повторить</button>
+      </div>
+      : <output className="text-sm">Загружаем строки КП…</output>}
+  </CrmSheet>;
+}
+
 // ---- Закрыть КП ----
 
-type CloseProps = SheetBase & { onDone: (result: { offer: CommercialOffer }) => void };
+type CloseProps = SheetBase & {
+  /** Стадия КП: «Выиграно / счёт выставлен» предлагается только у согласованного. */
+  stage?: OfferStage;
+  onDone: (result: { offer: CommercialOffer }) => void;
+};
 
 export function CloseOfferSheet(props: CloseProps) {
   return props.open ? <CloseBody {...props} /> : null;
 }
 
-function CloseBody({ open, onClose, offerId, offerNumber, companyId, onDone }: CloseProps) {
+function CloseBody({ open, onClose, offerId, offerNumber, companyId, stage, onDone }: CloseProps) {
   const [reason, setReason] = useState<CloseReason | ''>('');
   const [note, setNote] = useState('');
   const { busy, error, setError, run } = useGuardedAction();
@@ -251,7 +347,7 @@ function CloseBody({ open, onClose, offerId, offerNumber, companyId, onDone }: C
     <p className="text-sm">КП {offerNumber}. Закрытое КП уходит из очереди, активный перезвон по нему отменяется.</p>
     <fieldset className="flex flex-wrap gap-2" disabled={busy}>
       <legend className="mb-1 text-sm font-medium">Причина</legend>
-      {CLOSE_REASONS.map((value) => <button key={value} type="button" className={chip} aria-pressed={reason === value}
+      {closeReasonsFor(stage).map((value) => <button key={value} type="button" className={chip} aria-pressed={reason === value}
         onClick={() => { setError(''); setReason(value); }}>{CLOSE_REASON_LABELS[value]}</button>)}
     </fieldset>
     <label className="grid gap-1 text-sm font-medium">Комментарий (необязательно)

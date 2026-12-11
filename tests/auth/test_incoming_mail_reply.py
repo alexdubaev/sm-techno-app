@@ -88,6 +88,8 @@ def test_reply_commitment_fences_fresh_leases_and_only_receipt_records_history(a
             claim = {"lease": redeemed["lease"], "compose_id": compose_id}
             artifact = bridge("reply-compose", claim)
             assert artifact.status_code == 200, artifact.text
+            # A renewed deadline must not change the grant the reply steps compare by value.
+            assert bridge("check", {"lease": redeemed["lease"]}).status_code == 200
             content = artifact.json()
             return {**claim, "address": "replies@customer.example", "original_id": "<quote-source@customer.example>",
                     "references": redeemed["reply"]["references"], "filename": content["name"], "sha256": content["sha256"],

@@ -6,7 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Settings } from 'lucide-react';
 import {
   useEffect,
-  useRef,
   useState,
   type ReactNode,
   type SVGProps,
@@ -25,6 +24,7 @@ import {
   type AppNavGroup,
   type AppNavItem,
 } from '@/components/navigation/app-navigation';
+import { markReminderSeen } from '@/components/navigation/seen-reminders';
 import { Toaster, toast } from '@/components/ui/toast';
 import { useUiTheme } from '@/hooks/use-ui-theme';
 
@@ -76,21 +76,24 @@ function syncMenuWithRoute(
 export function AppShell({ children }: ShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, logout, company } = useAuth();
+  const { user, isAdmin, isObserver, canViewAdminData = isAdmin || isObserver, logout, company, companies, selectCompany } = useAuth();
   const isSupplier = company?.role === 'supplier';
-  const seenReminderRevisions = useRef(new Set<string>());
+  const companyId = company?.id;
+  const companyName = company?.name;
+
+  useCompanyDocumentTitle(companyName, pathname);
 
   useEffect(() => {
     if (!user.id || isObserver || isSupplier) return;
     const checkDueReminders = () => {
+      if (document.visibilityState === 'hidden') return;
       void fetchCurrentUserDueCrmReminders()
         .then((items) =>
           items.forEach((reminder) => {
             const revision = `${reminder.id}:${reminder.updatedAt}`;
-            if (seenReminderRevisions.current.has(revision)) return;
-            seenReminderRevisions.current.add(revision);
+            if (!markReminderSeen(companyId ?? '', user.id, revision)) return;
             toast.add({
-              title: 'Напоминание',
+              title: companyName ? `Напоминание · ${companyName}` : 'Напоминание',
               description: `${reminder.clientLabel || 'Клиент'} · ${formatMoscowDeadline(reminder.dueAt)}`,
               actionProps: {
                 children: 'Открыть CRM',
@@ -113,7 +116,7 @@ export function AppShell({ children }: ShellProps) {
       window.removeEventListener('focus', checkDueReminders);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isObserver, isSupplier, router, user.id]);
+  }, [companyId, companyName, isObserver, isSupplier, router, user.id]);
 
   const visibleNavGroups = navigationGroups
     .map((group) => ({
@@ -123,6 +126,7 @@ export function AppShell({ children }: ShellProps) {
         .filter((item) => {
           if (isSupplier) return item.supplyBoard;
           if (item.supplyBoard) return isSupplier;
+          if (item.requiresOnec && company && !company.capabilities.onec) return false;
           return (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite);
         })
         .map((item) => {
@@ -346,6 +350,14 @@ export function AppShell({ children }: ShellProps) {
               {isSupplier && <SupplierCompanySwitch />}
             </div>
 
+            {headerCollapsed && company && (
+              <div
+                data-testid="mobile-company-strip"
+                className="fixed inset-x-0 top-0 z-40 flex h-6 items-center justify-center truncate border-b border-[var(--border-color)] bg-[var(--page-bg)] px-3 text-[11px] font-semibold text-[var(--text-primary)] md:hidden"
+              >
+                {company.name}
+              </div>
+            )}
             <main className="app-shell-main min-w-0 px-2 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-2 md:px-3 md:pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pt-3 xl:px-3.5 xl:pb-[calc(5.5rem+env(safe-area-inset-bottom))] xl:pt-3.5 2xl:px-4 2xl:py-4">
               <div className="app-shell-content relative">{children}</div>
             </main>
@@ -357,6 +369,9 @@ export function AppShell({ children }: ShellProps) {
             />
             <MobileMoreMenu
               displayName={displayName}
+              company={company ?? undefined}
+              companies={companies ?? []}
+              onSelectCompany={selectCompany}
               groups={visibleNavGroups}
               logout={logout}
               onOpenChange={setMoreOpen}
@@ -368,6 +383,23 @@ export function AppShell({ children }: ShellProps) {
       </div>
     </Toaster>
   );
+}
+
+const baseDocumentTitle = 'локальный прайс и заказы';
+
+// Название компании в заголовке вкладки. Next сбрасывает заголовок при переходах, поэтому его возвращают.
+function useCompanyDocumentTitle(companyName: string | undefined, pathname: string) {
+  useEffect(() => {
+    if (!companyName) return;
+    const title = `${companyName} — ${baseDocumentTitle}`;
+    const apply = () => { if (document.title !== title) document.title = title; };
+    apply();
+    const element = document.head.querySelector('title');
+    if (!element) return;
+    const observer = new MutationObserver(apply);
+    observer.observe(element, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [companyName, pathname]);
 }
 
 // Разделы CRM: на телефоне шапка приложения уходит при прокрутке вниз и возвращается при прокрутке вверх,

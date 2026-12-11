@@ -228,3 +228,15 @@ it('offers manual lines and warehouse rows from the catalog for СМ ТЕХНО 
   await user.type(screen.getByLabelText('Наименование, строка 3'), 'Монтаж');
   expect(screen.getByLabelText('Наименование, строка 3')).toHaveValue('Монтаж');
 });
+
+it('from=crm keeps the mark on «Вернуться к заявке» and on the saved offer card', async () => {
+  nav.search = 'request=10&from=crm';
+  useRequestApi([line(1, 1, { sale_price_vat: 10, price_source: 'catalog' })]);
+  server.use(http.post('/api/commercial-offers/from-draft', () => HttpResponse.json({ offer: { id: 79 }, lines: [] })));
+  const user = userEvent.setup();
+  render(<NewCommercialOfferPage />);
+  await user.click(await screen.findByRole('checkbox', { name: 'Клиентские цены проверены' }));
+  expect(screen.getByRole('link', { name: 'Вернуться к заявке' })).toHaveAttribute('href', '/requests?request=10&from=crm&companyId=company-b');
+  await user.click(screen.getByRole('button', { name: 'Сохранить КП' }));
+  await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/commercial-offers/79?saved=1&from=crm&companyId=company-b'));
+});

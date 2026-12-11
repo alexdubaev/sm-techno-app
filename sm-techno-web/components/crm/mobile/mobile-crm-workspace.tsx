@@ -42,7 +42,8 @@ import {
   MobileNewClientSheet,
   type MobileNewClientForm,
 } from '@/components/crm/mobile/mobile-sheets';
-import type { MobileDetailSection } from '@/components/crm/mobile/types';
+import type { ClientSiblingNav, MobileDetailSection } from '@/components/crm/mobile/types';
+import type { ClientResponsible } from '@/components/crm/crm-allocation-actions';
 import type {
   AppUser,
   CrmPrimaryArchiveClient,
@@ -59,6 +60,10 @@ export type MobileCrmWorkspaceProps = {
   usesAllocation?: boolean;
   primaryLabel?: string;
   pipelineCompanyId?: string;
+  siblingNav?: ClientSiblingNav;
+  getResponsible?: (client: CrmWorkspaceClient) => ClientResponsible | undefined;
+  openCallResultClientId?: number | null;
+  onCallResultOpened?: () => void;
   attentionHref?: string;
   canEditWorkspace: boolean;
   clients: CrmWorkspaceClient[];
@@ -137,6 +142,10 @@ type DragState = { clientId: number; insertionIndex: number };
 
 export function MobileCrmWorkspace({
   pipelineCompanyId,
+  siblingNav,
+  getResponsible,
+  openCallResultClientId = null,
+  onCallResultOpened,
   attentionHref,
   activeTab,
   usesAllocation = false,
@@ -378,6 +387,10 @@ export function MobileCrmWorkspace({
       ) : selectedClient ? (
         <MobileClientDetail
           pipelineCompanyId={pipelineCompanyId}
+          responsible={getResponsible?.(selectedClient)}
+          siblingNav={siblingNav}
+          openCallResult={openCallResultClientId === selectedClient.id}
+          onCallResultOpened={onCallResultOpened}
           client={selectedClient}
           ownerId={ownerId}
           activeTab={activeTab}

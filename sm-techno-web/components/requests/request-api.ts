@@ -18,7 +18,7 @@ export function requestErrorMessage(error: unknown) {
 }
 
 export const requestUi = {
-  field: 'crm-field w-full min-h-11 rounded-[var(--app-control-radius)] border px-3 py-2 text-sm',
+  field: 'crm-field w-full min-h-11 rounded-[var(--app-control-radius)] border px-3 py-2 text-base md:text-sm',
   button: 'app-action-button app-action-button--wrap min-h-11 px-3 py-2 app-action-button--secondary',
   primary: 'app-action-button app-action-button--wrap min-h-11 px-3 py-2',
   danger: 'app-action-button app-action-button--wrap min-h-11 px-3 py-2 app-action-button--danger',

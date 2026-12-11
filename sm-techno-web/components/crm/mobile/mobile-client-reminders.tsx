@@ -4,10 +4,8 @@ import { useEffect, useState, type SubmitEvent } from 'react';
 import type { DetailController } from '@/components/crm/use-crm-client-detail';
 import type { CrmReminder } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import {
-  moscowInputToUtc,
-  utcToMoscowInput,
-} from '@/components/crm/mobile/mobile-crm-utils';
+import { utcToMoscowInput } from '@/components/crm/mobile/mobile-crm-utils';
+import { REMINDER_PRESETS, reminderPresetDueAt } from '@/components/crm/reminder-presets';
 import {
   MobileField,
   MobileSheet,
@@ -16,34 +14,11 @@ import {
   mobilePanel,
 } from '@/components/crm/mobile/mobile-sheets';
 
-type ReminderPreset = 'hour' | 'evening' | 'morning' | 'afternoon';
-const reminderPresets: [ReminderPreset, string][] = [
-  ['hour', 'Через 1 час'],
-  ['evening', 'Сегодня вечером'],
-  ['morning', 'Завтра утром'],
-  ['afternoon', 'Завтра после обеда'],
-];
 const reminderDate = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow',
   dateStyle: 'medium',
   timeStyle: 'short',
 });
-
-export function getReminderPresetValue(
-  preset: ReminderPreset,
-  now = new Date(),
-): string {
-  if (preset === 'hour')
-    return utcToMoscowInput(
-      new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
-    );
-  const day = utcToMoscowInput(now.toISOString()).slice(0, 10);
-  if (preset === 'evening') return `${day}T18:00`;
-  const tomorrow = new Date(
-    Date.parse(moscowInputToUtc(`${day}T12:00`)) + 24 * 60 * 60 * 1000,
-  );
-  return `${utcToMoscowInput(tomorrow.toISOString()).slice(0, 10)}T${preset === 'morning' ? '09:00' : '14:00'}`;
-}
 
 export function MobileClientReminders({
   controller,
@@ -203,11 +178,11 @@ export function MobileReminderSheet({
     >
       <form onSubmit={submit} className="grid gap-4">
         <div className="grid grid-cols-2 gap-2">
-          {reminderPresets.map(([preset, label]) => (
+          {REMINDER_PRESETS.map(({ key, label }) => (
             <button data-app-action="secondary"
               type="button"
-              key={preset}
-              onClick={() => setDueAt(getReminderPresetValue(preset))}
+              key={key}
+              onClick={() => setDueAt(utcToMoscowInput(reminderPresetDueAt(key, new Date())))}
               disabled={isSaving !== null}
               className={`${mobileButton} text-left`}
             >

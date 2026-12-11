@@ -211,17 +211,17 @@ for (const company of companies) {
       // Назначить перезвон.
       await press(page, due.getByRole('button', { name: 'Назначить перезвон' }));
       const schedule = page.getByRole('dialog', { name: 'Назначить перезвон' });
-      await schedule.getByRole('button', { name: 'Завтра в 10:00' }).click();
+      await schedule.getByRole('button', { name: 'Завтра утром' }).click();
       await schedule.getByRole('button', { name: 'Назначить перезвон' }).click();
       await expect(schedule).toHaveCount(0);
-      await expect(card(page, offer.number)).toContainText(/Перезвон \d\d\.\d\d 10:00/);
+      await expect(card(page, offer.number)).toContainText(/Перезвон \d\d\.\d\d 09:00/);
       const first = (await offerState(manager, offer.id)).callback;
       expect(first?.status).toBe('active');
 
       // Перенести: тот же перезвон, другой срок.
       await press(page, card(page, offer.number).getByRole('button', { name: 'Перенести перезвон' }));
       const move = page.getByRole('dialog', { name: 'Перенести перезвон' });
-      await move.getByRole('button', { name: 'Через 3 дня в 10:00' }).click();
+      await move.getByRole('button', { name: 'Завтра после обеда' }).click();
       await move.getByRole('button', { name: 'Сохранить перенос' }).click();
       await expect(move).toHaveCount(0);
       await expect.poll(async () => (await offerState(manager, offer.id)).callback?.dueAt).not.toBe(first?.dueAt);
@@ -289,6 +289,9 @@ for (const company of companies) {
       await expect(sheet).toHaveCount(0);
       await expect(page.getByText('Закрыто: Цена').first()).toBeVisible();
       await page.goto(queuePath(manager));
+      // /crm/actions redirects on the client: wait for the loaded queue, or «назад» races the redirect.
+      await expect(page).toHaveURL(/\/crm\?queue=all/);
+      await expect(page.getByRole('button', { name: /^Все · \d+/ })).toBeVisible();
       await expect(card(page, offer.number)).toHaveCount(0);
       await page.goBack();
       await press(page, page.getByRole('button', { name: 'Вернуть в работу' }));

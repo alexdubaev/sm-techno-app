@@ -11,7 +11,7 @@ import { formatMoscowDateTime } from '@/components/offers/offer-status';
 import { requestErrorMessage, requestUi } from '@/components/requests/request-api';
 import { fetchActionQueue, fetchOfferFunnel } from '@/lib/api';
 import { LEGACY_COMPANY_ID, withCompanyNavigation } from '@/lib/company-context';
-import type { CloseReason, FunnelItem, FunnelMetric, FunnelMetricId, OfferFunnel as OfferFunnelData } from '@/lib/types';
+import type { CloseReason, FunnelItem, FunnelMetric, FunnelMetricId, OfferFunnel as OfferFunnelData, ResponsibleSummary } from '@/lib/types';
 
 const moscowToday = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -69,6 +69,7 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
   const [other, setOther] = useState<Range>(() => { const first = defaultRange(); return { start: addDays(first.start, -7), end: addDays(first.start, -1) }; });
   const [responsible, setResponsible] = useState('');
   const [responsibles, setResponsibles] = useState<{ user_id: number; name: string }[]>([]);
+  const [byResponsible, setByResponsible] = useState<ResponsibleSummary[]>([]);
   const [selected, setSelected] = useState<Selected | null>(null);
 
   const [funnel, setFunnel] = useState<{ key: string; data?: OfferFunnelData; error?: string }>();
@@ -84,7 +85,7 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
   useEffect(() => {
     const control = new AbortController();
     fetchActionQueue(companyId, {}, control.signal).then(
-      (queue) => { if (!control.signal.aborted) setResponsibles(queue.responsibles); },
+      (queue) => { if (!control.signal.aborted) { setResponsibles(queue.responsibles); setByResponsible(queue.by_responsible ?? []); } },
       () => undefined,
     );
     return () => control.abort();
@@ -167,6 +168,8 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
       {current?.error && <p role="alert" className="text-sm font-medium text-[var(--crm-overdue-text,#b42318)]">{current.error}</p>}
       {!data && !current?.error && rangeValid(range) && <p className="text-sm">Загрузка…</p>}
 
+      {byResponsible.length > 0 && <ResponsibleOverdue rows={byResponsible} />}
+
       {data && <>
         <ul className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="Метрики воронки">
           {data.metrics.map((metric) => <MetricCard key={metric.id} metric={metric} period={period}
@@ -209,6 +212,28 @@ function OfferFunnelPanel({ companyId }: { companyId: string }) {
       </section>}
     </section>
   </div>;
+}
+
+/** «Менеджер × просрочки»: срез очереди действий на сейчас, без привязки к периоду воронки. Без вложенной прокрутки. */
+function ResponsibleOverdue({ rows }: { rows: ResponsibleSummary[] }) {
+  const columns: [keyof Omit<ResponsibleSummary, 'user_id' | 'name'>, string][] = [
+    ['overdue_callbacks', 'Просроченные перезвоны'], ['sent_without_contact', 'Отправлено без контакта'],
+    ['answers_without_offer', 'Ответ без КП'], ['offers_in_work', 'КП в работе'],
+  ];
+  return <section aria-label="Просрочки по менеджерам" className="grid min-w-0 gap-2">
+    <h3 className="text-sm font-semibold">Менеджеры и просрочки</h3>
+    <ul className="grid min-w-0 gap-2 lg:grid-cols-2">
+      {rows.map((row) => <li key={row.user_id} className="crm-panel grid min-w-0 gap-1 p-3">
+        <span className="min-w-0 break-words text-sm font-semibold">{row.name}</span>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)] sm:grid-cols-4">
+          {columns.map(([key, label]) => <div key={key} className="min-w-0">
+            <dt>{label}</dt>
+            <dd className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">{row[key]}</dd>
+          </div>)}
+        </dl>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function MetricCard({ metric, period, active, activeReason, onOpen }: {

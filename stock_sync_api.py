@@ -938,6 +938,7 @@ def _serialize_crm_client(
     primary_row_preference: dict[str, Any] | None = None,
     work_owners: list[dict[str, Any]] | None = None,
     contacts: list[dict[str, Any]] | None = None,
+    last_contact: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     region = (row.get("region") or "").strip()
     return {
@@ -967,6 +968,8 @@ def _serialize_crm_client(
         "primaryRowPreference": _serialize_crm_primary_row_preference(primary_row_preference) if primary_row_preference else None,
         "workOwners": work_owners or [],
         "contacts": [_serialize_crm_contact(contact) for contact in contacts or []],
+        "lastContactAt": (last_contact or {}).get("at") or None,
+        "lastContactOutcome": (last_contact or {}).get("outcome") or None,
     }
 
 
@@ -1590,6 +1593,7 @@ def _serialize_crm_event(row: dict[str, Any]) -> dict[str, Any]:
         "kind": row.get("kind") or "comment",
         "body": row.get("body") or "",
         "authorUserId": row.get("author_user_id"),
+        "authorName": row.get("author_name") or None,
         "createdAt": row.get("created_at") or "",
         "updatedAt": row.get("updated_at") or "",
     }
@@ -1841,10 +1845,18 @@ def list_crm_clients(
             client_ids=client_ids,
         )
         company_metadata = None
+        legacy_metadata = None
         if repo.db.crm_allocation_enabled:
             company_metadata = repo.list_company_workspace_metadata(
                 actor_id=actor_id, owner_id=resolved_owner_id, client_ids=client_ids,
             )
+        else:
+            legacy_metadata = repo.list_legacy_workspace_metadata_for_actor(
+                actor_id=actor_id, owner_id=resolved_owner_id, client_ids=client_ids, primary_only=primary_only,
+            )
+        last_contacts = repo.list_last_contacts_for_client_ids(
+            client_ids, owner_id=None if repo.db.crm_allocation_enabled else resolved_owner_id,
+        )
         items = []
         primary_order_version = 0
         for card in cards:
@@ -1859,11 +1871,12 @@ def list_crm_clients(
                 preference = metadata if metadata["crm_client_id"] is not None else None
                 primary_preference = None
             else:
-                assignment = repo.get_assignment_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
-                tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"])) if assignment else None
-                version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id)
-                preference = repo.get_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, tab_id=int(assignment["tab_id"]), client_id=client_id) if assignment else None
-                primary_preference = repo.get_primary_row_preference_for_actor(actor_id=actor_id, owner_id=resolved_owner_id, client_id=client_id) if primary_only else None
+                metadata = legacy_metadata[client_id]
+                assignment = metadata["assignment"]
+                tab = metadata["tab"]
+                version = metadata["version"]
+                preference = metadata["row_preference"]
+                primary_preference = metadata["primary_row_preference"]
             if primary_preference:
                 primary_order_version = max(primary_order_version, int(primary_preference.get("order_version") or 0))
             items.append(_serialize_crm_client(
@@ -1875,6 +1888,7 @@ def list_crm_clients(
                 primary_row_preference=primary_preference,
                 work_owners=work_owners_by_client_id.get(int(card["id"])),
                 contacts=contacts_by_client_id.get(int(card["id"]), []),
+                last_contact=last_contacts.get(client_id),
             ))
         result: dict[str, Any] = {"ownerId": resolved_owner_id, "items": items}
         if primary_only:

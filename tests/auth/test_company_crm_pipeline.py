@@ -43,8 +43,9 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     assert http.get(report_url, headers=legacy_headers).status_code == 404
     for payload in [
         {"outcome": "no_answer"},
-        {"outcome": "reached", "comment": "Обещали КП", "followUpAt": "2022-01-02T10:00:00Z"},
         {"outcome": "refused", "reason": "Цена", "comment": "Дороже бюджета"},
+        # Last: a later saved result closes earlier due reminders of the client.
+        {"outcome": "reached", "comment": "Обещали КП", "followUpAt": "2022-01-02T10:00:00Z"},
     ]:
         response = http.post(calls, headers=first_headers, json=payload)
         assert response.status_code == 201, response.text
@@ -131,3 +132,84 @@ def test_pipeline_counts_attempts_refusals_and_preserves_authorship(auth_api, mo
     assert http.put(f"{path}/allocation", headers=admin_headers,
                     json={"managerId": None, "expectedManagerId": second}).status_code == 200
     assert funnel() == after
+
+
+def _iso(moment):
+    return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def test_saving_a_call_closes_stale_reminders_without_duplicates_or_touching_offer_callbacks(auth_api, monkeypatch):
+    from datetime import datetime, timezone
+    from tests.test_crm_import import workbook
+
+    http = auth_api.client
+    owner, legacy_headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key="test-call-reminders")
+    tenant = {"X-Company-Id": company["id"]}
+    admin_headers = {**legacy_headers, **tenant}
+    ids = []
+    for username in ("call-manager", "call-other"):
+        auth_api.service.create_user(username=username, password="synthetic-test-password", role="user", full_name=username)
+        user = auth_api.service.db.get_user_by_username(username)
+        registry.set_membership(owner, company["id"], user["id"], "manager")
+        ids.append((user["id"], {**auth_api.bearer(auth_api.login(username, "synthetic-test-password")), **tenant}))
+    (manager, headers), (other, _) = ids
+    data = workbook([{"Компания": "Клиент перезвонов", "Город": "Казань", "Телефон": "555-0102"}],
+                    [{"Компания": "Клиент перезвонов", "Контактное лицо": "Мария", "Телефон": "555-0102"}])
+    upload = {"file": ("sample.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    assert http.post("/api/crm/import", headers=admin_headers, files=upload).status_code == 200
+    client_id = http.get("/api/crm/queue", headers=admin_headers).json()["items"][0]["id"]
+    path = f"/api/crm/clients/{client_id}"
+    assert http.put(f"{path}/allocation", headers=admin_headers,
+                    json={"managerId": manager, "expectedManagerId": None}).status_code == 200
+
+    now = datetime.now(timezone.utc)
+    db = registry._service(company["id"]).db
+    offer = db.create_commercial_offer(
+        number="SRN-CALL-1", client_source="local", counterparty_id=None, crm_client_id=client_id,
+        client_name="Клиент перезвонов", offer_date="2026-12-10", source_filename=None, source_path=None,
+        output_path="synthetic.xlsx", notes="",
+        lines=[{"row_no": 1, "name": "Позиция", "qty": 1, "price_vat": 100, "amount_vat": 100}],
+        created_by_user_id=manager)
+    stamp = "2026-12-10T08:00:00"
+    with db.transaction() as conn:
+        def reminder(owner_id, due, offer_id=None):
+            return conn.execute(
+                """INSERT INTO crm_reminders(owner_user_id,crm_client_id,due_at,offer_id,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?)""", (owner_id, client_id, due, offer_id, stamp, stamp)).lastrowid
+        overdue = reminder(manager, "2022-01-02T10:00:00Z")
+        due_today = reminder(manager, _iso(now))
+        future = reminder(manager, _iso(now + timedelta(days=5)))
+        foreign = reminder(other, "2022-01-02T10:00:00Z")
+        for_offer = reminder(manager, "2022-01-02T10:00:00Z", offer)
+
+    def states():
+        with db.connect() as conn:
+            return {row["id"]: row["status"] for row in conn.execute("SELECT id,status FROM crm_reminders")}
+
+    calls = f"{path}/calls"
+    assert http.post(calls, headers=headers, json={"outcome": "no_answer"}).status_code == 201
+    after_plain = states()
+    assert after_plain[overdue] == after_plain[due_today] == "completed"
+    assert after_plain[future] == "active"
+    assert after_plain[foreign] == after_plain[for_offer] == "active"
+    assert len(after_plain) == 5
+
+    follow_up = _iso(now + timedelta(days=2))
+    for _ in range(2):
+        assert http.post(calls, headers=headers, json={"outcome": "no_answer", "followUpAt": follow_up}).status_code == 201
+    final = states()
+    assert final[future] == "cancelled"
+    assert final[foreign] == final[for_offer] == "active"
+    with db.connect() as conn:
+        active = conn.execute(
+            "SELECT due_at FROM crm_reminders WHERE owner_user_id=? AND offer_id IS NULL AND status='active'", (manager,)
+        ).fetchall()
+    assert [row["due_at"] for row in active] == [follow_up]
+    events = http.get(f"{path}/events", headers=headers).json()["items"]
+    assert events and {event["authorName"] for event in events} == {"call-manager"}
+    assert http.get(f"{path}/events", headers=admin_headers).json()["items"][0]["authorName"] == "call-manager"
+    listed = {row["id"]: row for row in http.get("/api/crm/clients", headers=headers).json()["items"]}
+    assert listed[client_id]["lastContactOutcome"] == "no_answer"
+    assert listed[client_id]["lastContactAt"] == max(event["createdAt"] for event in events)

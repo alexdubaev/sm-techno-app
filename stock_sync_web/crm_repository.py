@@ -41,6 +41,9 @@ def canonical_utc_instant(value: str) -> str:
     return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+_EVENT_AUTHOR_NAME = "COALESCE(NULLIF(TRIM(u.full_name), ''), u.username)"
+
+
 class CrmRepository:
     """Transactional storage for a user's CRM-only data.
 
@@ -605,6 +608,87 @@ class CrmRepository:
         # Missing versions are initialized by the write path when a card is edited.
         return {int(row["client_id"]): dict(row) for row in rows}
 
+    def list_legacy_workspace_metadata_for_actor(
+        self, *, actor_id: int, owner_id: int, client_ids: list[int], primary_only: bool = False
+    ) -> dict[int, dict[str, Any]]:
+        """Assignment, tab, version and row preferences of listed rows, read in a few batched queries.
+
+        Same data and the same access rules as the per-client getters, without a write transaction.
+        """
+        self._require_owner_access(actor_id, owner_id)
+        ids = list(dict.fromkeys(int(client_id) for client_id in client_ids))
+        if not ids:
+            return {}
+        marks = ", ".join("?" for _ in ids)
+        with self.db.connect() as conn:
+            admin_reader = self._can_view_admin_data(conn, actor_id)
+            clients = {int(row["id"]): row for row in conn.execute(
+                "SELECT id, linked_counterparty_id, crm_owner_user_id, crm_archived_at, is_inactive "
+                f"FROM crm_clients WHERE id IN ({marks})", ids)}
+            for client_id in ids:
+                client = clients.get(client_id)
+                if client is None or client["crm_archived_at"] is not None:
+                    raise ValueError("Клиент не найден.")
+                if client["linked_counterparty_id"] is None and client["crm_owner_user_id"] != actor_id and not admin_reader:
+                    raise PermissionError("Нет доступа к личному клиенту.")
+                if primary_only and (client["linked_counterparty_id"] is None or client["is_inactive"]):
+                    raise ValueError("В основной вкладке доступен только связанный с 1С клиент.")
+            assignments = {int(row["crm_client_id"]): dict(row) for row in conn.execute(
+                "SELECT * FROM crm_assignments WHERE owner_user_id = ? AND archived_at IS NULL "
+                f"AND crm_client_id IN ({marks})", (owner_id, *ids))}
+            tab_ids = sorted({int(row["tab_id"]) for row in assignments.values()})
+            tabs = {int(row["id"]): dict(row) for row in conn.execute(
+                "SELECT * FROM crm_tabs WHERE owner_user_id = ? AND id IN (%s)" % ", ".join("?" for _ in tab_ids),
+                (owner_id, *tab_ids))} if tab_ids else {}
+            versions = {int(row["crm_client_id"]): int(row["version"]) for row in conn.execute(
+                f"SELECT crm_client_id, version FROM crm_sync_state WHERE crm_client_id IN ({marks})", ids)}
+            preferences: dict[tuple[int, int], dict[str, Any]] = {(int(row["tab_id"]), int(row["crm_client_id"])): dict(row)
+                for row in conn.execute(
+                    f"SELECT * FROM crm_row_preferences WHERE owner_user_id = ? AND crm_client_id IN ({marks})",
+                    (owner_id, *ids))}
+            primary = {int(row["crm_client_id"]): dict(row) for row in conn.execute(
+                "SELECT * FROM crm_primary_row_preferences WHERE owner_user_id = ? "
+                f"AND crm_client_id IN ({marks})", (owner_id, *ids))} if primary_only else {}
+        result: dict[int, dict[str, Any]] = {}
+        for client_id in ids:
+            assignment = assignments.get(client_id)
+            result[client_id] = {
+                "assignment": assignment,
+                "tab": tabs.get(int(assignment["tab_id"])) if assignment else None,
+                "version": versions.get(client_id, 1),
+                "row_preference": preferences.get((int(assignment["tab_id"]), client_id)) if assignment else None,
+                "primary_row_preference": primary.get(client_id),
+            }
+        return result
+
+    def list_last_contacts_for_client_ids(
+        self, client_ids: list[int], *, owner_id: int | None = None
+    ) -> dict[int, dict[str, Any]]:
+        """Latest call event per client: its time and, where results are structured, its outcome.
+
+        Callers pass ids already filtered by access. With ``owner_id`` only that owner's calls count.
+        """
+        ids = list(dict.fromkeys(int(client_id) for client_id in client_ids))
+        if not ids:
+            return {}
+        marks = ", ".join("?" for _ in ids)
+        structured = bool(self.db.crm_allocation_enabled)
+        owner_filter = "" if owner_id is None else " AND {alias}.owner_user_id = ?"
+        params: list[Any] = [*ids]
+        if owner_id is not None:
+            params.append(owner_id)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT e.crm_client_id AS client_id, e.created_at AS at"
+                f"{', r.outcome AS outcome' if structured else ''} FROM crm_events e "
+                f"{'LEFT JOIN crm_call_results r ON r.event_id = e.id ' if structured else ''}"
+                f"WHERE e.kind = 'call' AND e.crm_client_id IN ({marks}){owner_filter.format(alias='e')} "
+                "AND e.id = (SELECT e2.id FROM crm_events e2 WHERE e2.crm_client_id = e.crm_client_id "
+                f"AND e2.kind = 'call'{owner_filter.format(alias='e2')} ORDER BY e2.created_at DESC, e2.id DESC LIMIT 1)",
+                [*params, *([owner_id] if owner_id is not None else [])],
+            ).fetchall()
+        return {int(row["client_id"]): {"at": row["at"], "outcome": row["outcome"] if structured else None} for row in rows}
+
     def list_active_work_owners_for_client_ids(self, client_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
         """Return public work-owner details for active assignments in one query."""
         normalized_ids = [int(client_id) for client_id in client_ids]
@@ -1116,7 +1200,9 @@ class CrmRepository:
 
     def _list_events(self, owner_id: int, client_id: int) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
-            rows = conn.execute("SELECT * FROM crm_events WHERE owner_user_id = ? AND crm_client_id = ? AND kind = 'call' ORDER BY created_at, id", (owner_id, client_id)).fetchall()
+            rows = conn.execute(
+                f"SELECT e.*, {_EVENT_AUTHOR_NAME} AS author_name FROM crm_events e LEFT JOIN users u ON u.id = e.author_user_id"
+                " WHERE e.owner_user_id = ? AND e.crm_client_id = ? AND e.kind = 'call' ORDER BY e.created_at, e.id", (owner_id, client_id)).fetchall()
         return [dict(row) for row in rows]
 
     def list_events_for_actor(self, *, actor_id: int, owner_id: int, client_id: int) -> list[dict[str, Any]]:
@@ -1125,7 +1211,8 @@ class CrmRepository:
             if self.db.crm_allocation_enabled:
                 scope, params = CrmAllocationRepository.client_scope(conn, actor_id, "e.crm_client_id")
                 return [dict(row) for row in conn.execute(
-                    f"""SELECT e.* FROM crm_events e WHERE e.crm_client_id=? AND e.kind='call' AND ({scope})
+                    f"""SELECT e.*, {_EVENT_AUTHOR_NAME} AS author_name FROM crm_events e
+                    LEFT JOIN users u ON u.id = e.author_user_id WHERE e.crm_client_id=? AND e.kind='call' AND ({scope})
                     ORDER BY e.created_at,e.id""", (client_id, *params))]
         return self._list_events(owner_id, client_id)
 

@@ -47,6 +47,11 @@ $config['login_lc'] = 1;
 $config['imap_conn_options'] = $config['smtp_conn_options'] = [
     'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false],
 ];
+// Message headers are cached in the Roundcube database (volume mail_roundcube_state) to avoid IMAP round trips.
+$config['imap_cache'] = 'db';
+$config['messages_cache'] = true;
+$config['imap_cache_ttl'] = '10d';
+$config['messages_cache_ttl'] = '10d';
 $config['imap_timeout'] = $config['smtp_timeout'] = 6;
 $config['smtp_user'] = '%u';
 $config['smtp_pass'] = '%p';

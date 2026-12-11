@@ -49,7 +49,7 @@ export function OfferJournalCards({ offers, companyId, onDownload }: {
         <OfferStageBadge offer={offer} />
       </div>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="min-w-0 break-words text-sm font-bold underline">
+        <Link href={withCompanyNavigation(`/commercial-offers/${offer.id}`)} className="inline-flex min-h-11 min-w-0 items-center break-words text-sm font-bold underline">
           {offer.number}
         </Link>
         <span className="text-sm font-semibold tabular-nums">{formatOfferMoney(offer.totalAmount)}</span>

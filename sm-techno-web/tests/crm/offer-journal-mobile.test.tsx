@@ -248,3 +248,32 @@ it('shows the «not sent» banner after saving only while the offer is a draft',
     view.unmount();
   }
 });
+
+it('counts closed offers that were once sent in «Отправлено», counter and filter agree', async () => {
+  viewport(false);
+  const closedSent = offer(4, { stage: 'closed', firstSentAt: '2026-12-04T10:00:00', clientName: 'ООО Мак',
+    closure: { reason: 'won', note: '', closedAt: '2026-12-05T11:00:00', closedByName: 'М' } });
+  server.use(http.get('/api/commercial-offers', () => HttpResponse.json({ items: [...journal, closedSent] })));
+  const user = userEvent.setup();
+  render(<CommercialOffersPage />);
+  await screen.findByText('ООО Мак');
+  const chip = screen.getAllByText('Отправлено', { selector: 'span.text-\\[9px\\]' })[0].parentElement as HTMLElement;
+  expect(chip).toHaveTextContent('Отправлено2');
+  await user.click(screen.getByRole('button', { name: 'Отправлено' }));
+  expect(screen.getByText('ООО Мак')).toBeInTheDocument();
+  expect(screen.getByText('ИП Василёк')).toBeInTheDocument();
+  expect(screen.queryByText('ООО Ландыш')).not.toBeInTheDocument();
+});
+
+it('desktop table: widths key v5 and a layout that fits 1280 with «Создано» and «Действия» visible; tap targets >= 40px', async () => {
+  viewport(false);
+  render(<CommercialOffersPage />);
+  await screen.findByText('ООО Ромашка');
+  const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent);
+  expect(headers).toEqual(expect.arrayContaining(['Статус', 'Создано', 'Действия']));
+  const { OFFERS_TABLE_COLUMNS } = await import('@/app/commercial-offers/columns');
+  expect(OFFERS_TABLE_COLUMNS.reduce((sum, column) => sum + column.width, 0)).toBeLessThanOrEqual(966);
+  expect(OFFERS_TABLE_COLUMNS.reduce((sum, column) => sum + (column.minWidth ?? 0), 0)).toBeLessThanOrEqual(966);
+  expect(OFFERS_TABLE_COLUMNS.find((column) => column.key === 'status')!.minWidth).toBeGreaterThanOrEqual(150);
+  expect(screen.getAllByRole('link', { name: 'Открыть' })[0].className).toMatch(/min-h-10/);
+});

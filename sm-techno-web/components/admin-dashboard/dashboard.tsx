@@ -82,7 +82,7 @@ export function Dashboard() {
     fetchAdminBalance(forceRefresh).then(data => { if(active && generation === getApiCacheGeneration()) { writeSalesSnapshot(balanceKey,data,generation); setBalance({data,error:false,key:balanceKey,savedAt:Date.now()}); } }).catch(error => { if(active) { const denied = error?.status === 401 || error?.status === 403; if (denied) { clearSalesSnapshot(balanceKey); setBalance({data:null,error:true,key:balanceKey,savedAt:null}); } else setBalance(current => current.key === balanceKey && current.data && current.savedAt !== null && isSalesSnapshotUsable(current.savedAt) ? current : {data:null,error:true,key:balanceKey,savedAt:null}); } });
     return () => {active=false; };
   }, [canViewAdminData,canViewBalance,user.id,balanceRetry,balanceKey]);
-  if (!canViewAdminData) return <div className={styles.root}><h1>Нет доступа</h1><Link href="/manager">Открыть мой кабинет</Link></div>;
+  if (!canViewAdminData) return <div className={styles.root}><h1>Нет доступа</h1><Link href="/manager" className="inline-flex min-h-11 items-center">Открыть мой кабинет</Link></div>;
   const cachedSales = readSalesSnapshot<SalesOverview>(salesKey)?.data;
   const cachedUsage = readSalesSnapshot<UsageOverview>(usageKey)?.data;
   const cachedBalance = readSalesSnapshot<Balance>(balanceKey)?.data;
@@ -186,7 +186,7 @@ function SalesTrend({ sales, title, glassy = false, animationKey }: { sales: Sal
 function SalesSources({ sales }: { sales: SalesOverview }) {
   return <>
     <details>
-      <summary>Данные графика и источники</summary>
+      <summary className="min-h-11 cursor-pointer py-2">Данные графика и источники</summary>
       {sales.series.map(row => <div key={row.date}>{row.date}: {money(row.amount)} · {row.count}</div>)}
       <p>Ручной учёт: {sales.sources.manualCount}; банковские поступления: {sales.sources.bankCount ?? 0}; записей 1С: {sales.sources.onecCount}. Подключение 1С пока не включено.</p>
     </details>

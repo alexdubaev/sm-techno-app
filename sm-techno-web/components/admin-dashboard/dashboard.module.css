@@ -13,7 +13,7 @@
 @media(max-width:700px){
 .root{padding:8px 10px 14px;gap:8px}.root h2{margin-bottom:5px}.toolbar{gap:4px}.bankActions{gap:4px;flex-wrap:nowrap}.bankActions .dates{flex:1;gap:2px;justify-content:space-between}.bankActions .dates strong{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bankActions .dates button{padding:7px;flex:0 0 44px}.bankActions>button,.bankActions>.link{padding:7px;min-width:44px;justify-content:center;flex:0 0 auto}.uploadLabel,.desktopOnly{display:none}.mobileOnly{display:inline}
 .controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}.tabs{gap:3px}.tabs button{flex:1;min-width:0;padding:7px 2px;font-size:12px}.controls .dates{gap:4px}.todayButton{font-size:12px;padding-inline:8px!important}.periodInfo{grid-column:1/-1;font-size:11px;margin:0!important;padding-left:4px}
-.panel{padding:10px 12px}.summary{gap:6px 9px;margin-bottom:6px}.summary span{font-size:12px}.salesLayout{grid-template-columns:1fr;padding-top:5px}.chartColumn{padding:0}.chart{height:152px;margin:4px 0}.chartHint{font-size:10px}.managerColumn{border:0;border-top:1px solid #e3e8f0;padding:7px 0 0}.managerHeading{margin-bottom:3px}.managerHeading .muted{font-size:10px;margin:0}.managerColumn .rows{max-height:180px}.managerColumn .row{grid-template-columns:minmax(0,1fr) auto;padding:5px 0;font-size:12px;gap:1px 8px}.managerColumn .row>:last-child{font-size:10px;line-height:14px}.managerColumn .bar{height:4px;margin-top:3px}.managerColumn .row small{font-size:10px}.root .muted{font-size:11px}.chartDialog{padding:16px;gap:10px}.largeChart{height:auto;min-height:300px}
+.panel{padding:10px 12px}.summary{gap:6px 9px;margin-bottom:6px}.summary span{font-size:12px}.salesLayout{grid-template-columns:1fr;padding-top:5px}.chartColumn{padding:0}.chart{height:152px;margin:4px 0}.chartHint{font-size:10px}.managerColumn{border:0;border-top:1px solid #e3e8f0;padding:7px 0 0}.managerHeading{margin-bottom:3px}.managerHeading .muted{font-size:10px;margin:0}.rows,.managerColumn .rows{max-height:none;overflow:visible}.root{padding-bottom:88px}.managerColumn .row{grid-template-columns:minmax(0,1fr) auto;padding:5px 0;font-size:12px;gap:1px 8px}.managerColumn .row>:last-child{font-size:10px;line-height:14px}.managerColumn .bar{height:4px;margin-top:3px}.managerColumn .row small{font-size:10px}.root .muted{font-size:11px}.chartDialog{padding:16px;gap:10px}.largeChart{height:auto;min-height:300px}
 }
 @media(min-width:390px) and (max-width:700px){.uploadLabel{display:inline;font-size:0}.uploadLabel:after{content:'Выписка';font-size:12px}}
 
@@ -50,7 +50,7 @@
 }
 
 :global(html[data-ui-theme='glassy']) .root .tabs button {
-  min-height: 36px;
+  min-height: 40px;
   background: transparent;
   border-color: transparent;
 }

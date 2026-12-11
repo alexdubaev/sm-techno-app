@@ -3,7 +3,7 @@
 import type { CrmExportScope } from "@/lib/types";
 import { openClientFromRow } from "@/components/crm/open-client-from-row";
 import { Table } from "@/components/ui/table";
-import { Pencil, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { NewClientRequestLink } from "@/components/requests/new-client-request-link";
 import { ClientRequestsPanel } from "@/components/crm/client-requests-panel";
@@ -34,7 +34,11 @@ import {
   type CrmSyncStatus,
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
-import { CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type CrmAllocationAction, type CrmAllocationQueue } from "@/components/crm/crm-allocation-actions";
+import { useDirectClientResponsible } from "@/components/crm/use-direct-client-responsible";
+import { ClientResponsibleLine, CrmAllocationDialogs, fetchCrmAllocationQueue, QueueClient, type ClientResponsible, type CrmAllocationAction, type CrmAllocationQueue } from "@/components/crm/crm-allocation-actions";
+import { REMINDER_PRESETS, reminderPresetDueAt } from "@/components/crm/reminder-presets";
+import { formatLastContact } from "@/components/crm/mobile/mobile-call-context";
+import { CallCompanyProvider, resolveCallCompany, useCallCompanyId, useCallReturn, useMarkCallStarted } from "@/components/crm/use-call-return";
 import { CrmClientPhoneActions } from "@/components/crm/crm-client-phone-actions";
 import { getCrmClientEmail, getCrmClientPhones } from "@/components/crm/crm-client-phones";
 import { withCompanyContext } from "@/lib/company-context";
@@ -67,7 +71,7 @@ import {
   type OwnerReminderState,
   type WorkspaceClientView,
 } from "@/components/crm/mobile/mobile-crm-workspace-state";
-import type { MobileDetailSection } from "@/components/crm/mobile/types";
+import type { ClientSiblingNav, MobileDetailSection } from "@/components/crm/mobile/types";
 import { useCrmClientDetailController, type CrmClientDetailControllerOptions } from "@/components/crm/use-crm-client-detail";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogBackdrop, DialogPortal, DialogPopup } from "@/components/ui/dialog";
@@ -153,9 +157,7 @@ function CrmWorkspaceEntry() {
 }
 
 function DocumentClientEntry({clientId,entrySection}: {clientId: number; entrySection: "sales" | "documents" | "overview"}) {
-  const {user,isAdmin,isObserver,company,companyId}=useAuth();
-  const router=useRouter();
-  const isMobile=useIsMobile();
+  const {user,isAdmin,company,companyId}=useAuth();
   const returnHref = withCompanyContext("/crm?view=clients", companyId);
   const [resolved,setResolved]=useState<{client:CrmWorkspaceClient | null} | null>(null);
   useEffect(() => {
@@ -166,10 +168,17 @@ function DocumentClientEntry({clientId,entrySection}: {clientId: number; entrySe
   if(!resolved) return <p>Проверяем доступ к карточке клиента…</p>;
   if(!resolved.client && company?.isLegacy === false) return <div className="grid gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><p role="alert">Карточка недоступна.</p></div>;
   if(!resolved.client) return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link><ClientDocumentsPanel clientId={clientId} isAdmin={isAdmin} /></div>;
-  const client=resolved.client;
-  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined};
+  return <DirectClientCard client={resolved.client} entrySection={entrySection} returnHref={returnHref} />;
+}
+
+function DirectClientCard({client,entrySection,returnHref}: {client: CrmWorkspaceClient; entrySection: "sales" | "documents" | "overview"; returnHref: string}) {
+  const {user,isAdmin,isObserver,canViewAdminData=isAdmin||isObserver,company}=useAuth();
+  const router=useRouter();
+  const isMobile=useIsMobile();
+  const responsible=useDirectClientResponsible({client,userId:user.id,userName:user.fullName || user.username,usesAllocation:company?.isLegacy === false,canViewAdminData,isAdmin});
+  const options={client,ownerId:user.id,activeTab:client.assignment?.tabId ?? 'primary' as const,ownerName:user.fullName || user.username,isAdmin,readOnly:isObserver,canEditWorkspace:!isObserver,canManageReminders:!isObserver,canResolveSyncConflicts:!isObserver,pipelineCompanyId:company && !company.capabilities.onec ? company.id : undefined,responsible};
   const close=() => router.push(returnHref);
-  return <div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail key={entrySection} {...options} initialSection={entrySection === "documents" ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog key={entrySection} {...options} initialSection={entrySection} onClose={close} onChanged={() => {}} />}</div>;
+  return <CallCompanyProvider companyId={company?.id}><div className="mx-auto grid w-full max-w-5xl gap-3"><Link href={returnHref} className="text-sm underline">К списку клиентов</Link>{isMobile ? <MobileClientDetail key={entrySection} {...options} initialSection={entrySection === "documents" ? "documents" : "overview"} onClose={close} onDetailChanged={() => {}} /> : <ClientDetailDialog key={entrySection} {...options} initialSection={entrySection} onClose={close} onChanged={() => {}} />}</div></CallCompanyProvider>;
 }
 
 function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
@@ -233,6 +242,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const [selectedClient, setSelectedClient] = useState<CrmWorkspaceClient | null>(null);
   const [selectedArchivedClient, setSelectedArchivedClient] = useState<CrmPrimaryArchiveClient | null>(null);
   const [mobileDetail, setMobileDetail] = useState<MobileDetailSelection | null>(null);
+  // Порядок клиентов на момент открытия карточки: «следующий» и стрелки идут по нему, а не по обновляемому списку.
+  const [siblingIds, setSiblingIds] = useState<number[] | null>(null);
+  const [callReturnClientId, setCallReturnClientId] = useState<number | null>(null);
   const [reminderState, setReminderState] = useState<OwnerReminderState>(null);
   const [reminderError, setReminderError] = useState<{ ownerId: number; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -707,16 +719,78 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
     }
   }
 
-  const openMobileClient = (client: CrmWorkspaceClient, initialSection: MobileDetailSection = "overview") => {
+  const rememberVisibleOrder = () => {
+    if (canViewAllocation && !allocationQueue) void refreshAllocationQueue();
+    setSiblingIds(visibleClients.map(({ id }) => id));
+  };
+
+  const openMobileClient = (client: CrmWorkspaceClient, initialSection: MobileDetailSection = "overview", { keepOrder = false }: { keepOrder?: boolean } = {}) => {
+    if (!keepOrder) rememberVisibleOrder();
     void loadCurrentClient(client).then((current) => {
-      if (current) setMobileDetail(createMobileDetailSelection(current, initialSection, { search, scrollTop: window.scrollY }));
+      if (current) setMobileDetail((previous) => createMobileDetailSelection(current, initialSection, previous && keepOrder ? previous.listContext : { search, scrollTop: window.scrollY }));
     });
   };
 
-  const openDesktopClient = (client: CrmWorkspaceClient) => {
+  const openDesktopClient = (client: CrmWorkspaceClient, { keepOrder = false }: { keepOrder?: boolean } = {}) => {
+    if (!keepOrder) rememberVisibleOrder();
     void loadCurrentClient(client).then((current) => {
       if (current) setSelectedClient(current);
     });
+  };
+
+  const openDetailId = isMobile ? mobileDetail?.client.id : selectedClient?.id;
+  const closeDetail = () => {
+    if (isMobile) closeMobileClient();
+    else setSelectedClient(null);
+  };
+  const goToSibling = (offset: 1 | -1) => {
+    const index = siblingIds && openDetailId !== undefined ? siblingIds.indexOf(openDetailId) : -1;
+    if (!siblingIds || index < 0) return;
+    // Клиента могло уже не быть в списке после фонового обновления: идём к ближайшему оставшемуся.
+    for (let position = index + offset; position >= 0 && position < siblingIds.length; position += offset) {
+      const target = clients.find(({ id }) => id === siblingIds[position]);
+      if (!target) continue;
+      if (isMobile) openMobileClient(target, "overview", { keepOrder: true });
+      else openDesktopClient(target, { keepOrder: true });
+      return;
+    }
+    if (offset === 1) {
+      closeDetail();
+      setNotice("Это был последний клиент в списке");
+    }
+  };
+  const siblingIndex = siblingIds && openDetailId !== undefined ? siblingIds.indexOf(openDetailId) : -1;
+  const siblingNav: ClientSiblingNav | undefined = siblingIds && siblingIndex >= 0 ? {
+    hasPrev: siblingIndex > 0,
+    hasNext: siblingIndex < siblingIds.length - 1,
+    goPrev: () => goToSibling(-1),
+    goNext: () => goToSibling(1),
+  } : undefined;
+
+  // Возврат из звонка: если карточка этого клиента ещё не открыта, открываем её сразу с итогом.
+  useCallReturn(resolveCallCompany(company?.id), (clientId) => {
+    if (isObserver || !canEditWorkspace || openDetailId === clientId) return;
+    setCallReturnClientId(clientId);
+    const open = (client: CrmWorkspaceClient) => (isMobile ? openMobileClient(client, "overview") : openDesktopClient(client));
+    const known = clients.find(({ id }) => id === clientId);
+    if (known) open(known);
+    else void fetchCrmClient(clientId, ownerId).then(open, () => setCallReturnClientId(null));
+  });
+
+  const getResponsible = (client: CrmWorkspaceClient): ClientResponsible | undefined => {
+    if (usesAllocation) {
+      if (!canViewAllocation) return { name: user.fullName || user.username };
+      const item = allocationById.get(client.id);
+      if (!allocationQueue || !item) return undefined;
+      return {
+        name: item.managerId === null ? (item.released ? "Откреплён" : "Не назначен") : allocationManagers.get(item.managerId) ?? `Сотрудник №${item.managerId}`,
+        reminderOwnerId: item.managerId ?? undefined,
+        transfer: isAllocationAdmin ? { managerId: item.managerId, managers: allocationQueue.managers, onChanged: refreshAfterAllocation } : undefined,
+      };
+    }
+    const owners = getVisibleWorkOwners(client);
+    if (owners.length) return { name: owners.map((owner) => owner.fullName || `Сотрудник №${owner.userId}`).join(", "), reminderOwnerId: canViewAdminData ? owners[0].userId : undefined };
+    return { name: activeTab !== "primary" && client.assignment ? ownerName : "Не назначен" };
   };
 
   const closeMobileClient = () => {
@@ -1080,10 +1154,15 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   };
 
   return (
+    <CallCompanyProvider companyId={company?.id}>
     <section className="min-w-0">
       <div className="md:hidden">
         <MobileCrmWorkspace
           pipelineCompanyId={pipelineCompanyId}
+          siblingNav={siblingNav}
+          getResponsible={getResponsible}
+          openCallResultClientId={callReturnClientId}
+          onCallResultOpened={() => setCallReturnClientId(null)}
           attentionHref={company ? withCompanyContext("/crm", company.id) : undefined}
           activeTab={activeTab}
           usesAllocation={usesAllocation}
@@ -1240,8 +1319,8 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
               {primaryArchiveError ? <Message tone="error">{primaryArchiveError}</Message> : null}
               {isPrimaryArchiveLoading && !primaryArchive ? <LoadingRows /> : <PrimaryArchiveList canRestore={isAdmin} clients={primaryArchive?.items ?? []} onOpenClient={setSelectedArchivedClient} />}
             </> : <>
-            <div className="flex flex-col gap-2 md:flex-row">
-              <label className="min-w-0 flex-1">
+            <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
+              <label className="min-w-0 flex-1 md:min-w-[16rem]">
                 <span className="sr-only">Поиск клиентов</span>
                 <input value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Поиск по компании, контакту, телефону, почте или ИНН" className="h-10 w-full rounded-[12px] border border-[var(--border-color)] bg-[#FBFCFE] px-3 text-[12px] outline-none transition placeholder:text-[#94A3B8] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.12)]" />
               </label>
@@ -1251,7 +1330,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
                   <option value="all">Все</option><option value="synced">Связанные с 1С</option><option value="local">Локальные</option><option value="pending">Ожидают отправки</option><option value="blocked_capability">Заблокировано</option><option value="blocked_credentials">Нужны учётные данные 1С</option><option value="conflict">Конфликт</option><option value="sync_error">С ошибкой</option>
                 </select>
               </label> : null}
-              <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Сортировка</span><select value={sortMode} onChange={(event) => setSortMode(event.target.value as CrmSortMode)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="manual">Ручной порядок</option><option value="name_asc">По названию: А–Я</option><option value="name_desc">По названию: Я–А</option><option value="newest">Сначала новые</option><option value="oldest">Сначала старые</option><option value="free_first">Сначала свободные</option><option value="busy_first">Сначала занятые</option></select></label>
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Сортировка</span><select value={sortMode} onChange={(event) => setSortMode(event.target.value as CrmSortMode)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="manual">Ручной порядок</option><option value="name_asc">По названию: А–Я</option><option value="name_desc">По названию: Я–А</option><option value="newest">Сначала новые</option><option value="oldest">Сначала старые</option><option value="free_first">Сначала свободные</option><option value="busy_first">Сначала занятые</option><option value="contact_oldest">Давно без звонка</option><option value="contact_newest">Недавно звонили</option></select></label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Телефон</span><select value={phoneFilter} onChange={(event) => setPhoneFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Почта</span><select value={emailFilter} onChange={(event) => setEmailFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
             </div>
@@ -1284,11 +1363,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
         </Dialog>
       ) : null}
       <AlertDialog open={tabPendingDelete !== null} onOpenChange={(open) => { if (!open) setTabPendingDelete(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Удалить вкладку</AlertDialogTitle><AlertDialogDescription>Карточки и история из вкладки «{tabPendingDelete?.name}» сохранятся. Выберите личную вкладку для переноса; по умолчанию выбрана «В работе».</AlertDialogDescription></AlertDialogHeader><label className="grid gap-1 text-[12px] font-medium"><span>Перенести карточки в</span><select value={replacementTabId ?? ""} onChange={(event) => setReplacementTabId(Number(event.target.value))} className="h-10 rounded-[9px] border border-[var(--border-color)] bg-white px-2">{tabs.filter((tab) => tab.id !== tabPendingDelete?.id).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select></label><AlertDialogFooter><AlertDialogCancel>Отмена</AlertDialogCancel><AlertDialogAction onClick={() => void removeTab()} disabled={isSavingTab || replacementTabId === null}>{isSavingTab ? "Удаляем…" : "Удалить вкладку"}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-      {selectedClient ? <ClientDetailDialog client={selectedClient} ownerId={ownerId} activeTab={activeTab} ownerName={ownerName} isAdmin={isAdmin} readOnly={isObserver} canEditWorkspace={canEditWorkspace} canManageReminders={canEditWorkspace} canResolveSyncConflicts={isAdmin || canEditWorkspace} pipelineCompanyId={pipelineCompanyId} onChanged={refreshAfterDetailChange} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedClient(null)} /> : null}
+      {selectedClient ? <ClientDetailDialog key={selectedClient.id} responsible={getResponsible(selectedClient)} siblingNav={siblingNav} openCallResult={callReturnClientId === selectedClient.id} onCallResultOpened={() => setCallReturnClientId(null)} client={selectedClient} ownerId={ownerId} activeTab={activeTab} ownerName={ownerName} isAdmin={isAdmin} readOnly={isObserver} canEditWorkspace={canEditWorkspace} canManageReminders={canEditWorkspace} canResolveSyncConflicts={isAdmin || canEditWorkspace} pipelineCompanyId={pipelineCompanyId} onChanged={refreshAfterDetailChange} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedClient(null)} /> : null}
       {selectedArchivedClient && !isMobile ? <ClientDetailDialog client={selectedArchivedClient} ownerId={ownerId} activeTab="primary" ownerName={ownerName} isAdmin={isAdmin} readOnly={isObserver} canEditWorkspace={false} canManageReminders={false} canResolveSyncConflicts={false} primaryArchiveMode onChanged={() => undefined} onPrimaryArchiveChanged={reloadPrimaryAfterArchiveMutation} onClose={() => setSelectedArchivedClient(null)} /> : null}
       </div>
       {isAllocationAdmin ? <CrmAllocationDialogs action={allocationAction} queue={allocationQueue} onClose={() => setAllocationAction(null)} onChanged={refreshAfterAllocation} finalFocus={isMobile ? mobileAllocationTrigger : desktopAllocationTrigger} /> : null}
     </section>
+    </CallCompanyProvider>
   );
 }
 
@@ -1361,7 +1441,7 @@ function ClientList({ readOnly, usesAllocation, activeTab, clients, tabs, canOrg
   if (!clients.length) return <div className="py-12 text-center"><p className="text-[14px] font-semibold">Клиентов пока нет</p><p className="mt-1 text-[12px] text-[var(--text-secondary)]">Добавьте локального клиента или выберите компанию из «Клиенты 1С».</p></div>;
   return <div className="@container/client-list">
     {manualOrderEnabled ? <p id="crm-manual-order-help" className="sr-only" aria-live="polite">{drag ? "Перемещение активно. Стрелки меняют позицию, Enter сохраняет, Escape отменяет." : "Для перемещения используйте кнопку у строки."}</p> : null}
-    <div role="presentation" onClick={openClientFromRow} className="mt-2 hidden @min-[900px]/client-list:block"><Table unstyled className="w-full min-w-0 table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[21%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[17%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canOrganizeClient(client)} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 8 : 7) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
+    <div role="presentation" onClick={openClientFromRow} className="mt-2 hidden @min-[900px]/client-list:block"><Table unstyled className="w-full min-w-0 table-fixed border-separate border-spacing-0"><thead><tr className="bg-[#FAFBFD] text-left text-[10px] text-[var(--text-secondary)]">{manualOrderEnabled ? <th className="w-10 border-b border-[var(--border-color)] px-3 py-2 font-semibold"><span className="sr-only">Порядок</span></th> : null}<th className="w-[19%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Компания</th><th className="w-[14%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Контактное лицо</th><th className="w-[11%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Должность</th><th className="w-[16%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Связь</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Последний контакт</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">{usesAllocation ? "Город / регион" : "Город"}</th><th className="w-[10%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Статус</th>{activeTab === "primary" ? <th className="w-[13%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">В работе</th> : null}<th className="w-[18%] border-b border-[var(--border-color)] px-3 py-2 font-semibold">Действия</th></tr></thead><tbody>{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionRow columns={(manualOrderEnabled ? 9 : 8) + (activeTab === "primary" ? 1 : 0)} /> : null}<ClientTableRow readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canOrganizeClient(client)} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionRow columns={(manualOrderEnabled ? 9 : 8) + (activeTab === "primary" ? 1 : 0)} /> : null}</tbody></Table></div>
     <div role="presentation" onClick={openClientFromRow} className="mt-2 grid gap-2 @min-[900px]/client-list:hidden">{clients.map((client, index) => <Fragment key={client.id}>{drag?.insertionIndex === index ? <InsertionMarker /> : null}<ClientCard readOnly={readOnly} usesAllocation={usesAllocation} activeTab={activeTab} client={client} color={activeTab === "primary" ? client.primaryRowPreference?.colorKey ?? null : client.rowPreference?.colorKey ?? null} tabs={tabs} canEditWorkspace={canOrganizeClient(client)} dragControls={dragControlsFor(client)} onColor={onColor} onMove={onMove} onOpenAssignment={onOpenAssignment} onOpenClient={onOpenClient} allocation={renderAllocation?.(client)} ownerLabel={ownership?.(client)} /></Fragment>)}{drag?.insertionIndex === clients.length ? <InsertionMarker /> : null}</div>
   </div>;
 }
@@ -1372,13 +1452,13 @@ function InsertionMarker() { return <div aria-hidden="true" className="h-1 round
 function ClientTableRow(props: RowProps) {
   const { client, color } = props;
   const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
-  return <tr data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="cursor-pointer text-[10px] text-[var(--text-primary)]">{props.dragControls ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><DragHandle client={client} controls={props.dragControls} /></td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Company client={client} onOpenClient={props.onOpenClient} onOpenAssignment={props.onOpenAssignment} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{contactSelection.selected?.position || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className={props.usesAllocation ? "block [overflow-wrap:anywhere]" : "block truncate"}>{(props.usesAllocation ? getCrmClientLocation(client) : client.city) || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Status status={client.syncStatus} /></td>{props.activeTab === "primary" ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]">{props.usesAllocation ? props.ownerLabel ?? "Назначен" : <WorkOwnersStatus owners={client.workOwners} variant="desktop" />}</td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Actions {...props} /></td></tr>;
+  return <tr data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="cursor-pointer text-[10px] text-[var(--text-primary)]">{props.dragControls ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><DragHandle client={client} controls={props.dragControls} /></td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Company client={client} onOpenClient={props.onOpenClient} onOpenAssignment={props.onOpenAssignment} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{contactSelection.selected?.position || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} clientId={client.id} /></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className="block [overflow-wrap:anywhere]">{formatLastContact(client) || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px] text-[var(--text-secondary)]"><span className={props.usesAllocation ? "block [overflow-wrap:anywhere]" : "block truncate"}>{(props.usesAllocation ? getCrmClientLocation(client) : client.city) || "—"}</span></td><td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Status status={client.syncStatus} /></td>{props.activeTab === "primary" ? <td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]">{props.usesAllocation ? props.ownerLabel ?? "Назначен" : <WorkOwnersStatus owners={client.workOwners} variant="desktop" />}</td> : null}<td className="border-t border-[var(--border-color)] px-3 py-1.5 align-middle text-[10px]"><Actions {...props} /></td></tr>;
 }
 
 function ClientCard(props: RowProps) {
   const { client, color } = props;
   const contactSelection = useWorkspaceContactSelection(client, props.usesAllocation);
-  return <article data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="cursor-pointer rounded-[14px] border border-[var(--border-color)] px-3 py-3"><div className="flex items-start justify-between gap-3">{props.dragControls ? <DragHandle client={client} controls={props.dragControls} /> : null}<Company client={client} onOpenClient={props.onOpenClient} onOpenAssignment={props.onOpenAssignment} location={props.usesAllocation ? getCrmClientLocation(client) || "Местоположение не указано" : undefined} /><Status status={client.syncStatus} /></div><div className="mt-2 grid gap-1.5 text-[11px] text-[var(--text-secondary)]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} />{contactSelection.selected?.position ? <span>{contactSelection.selected.position}</span> : null}<Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} />{!props.usesAllocation ? <span>{client.city || "Город не указан"}</span> : null}{props.ownerLabel ?? (props.activeTab === "primary" && !props.usesAllocation ? <WorkOwnersStatus owners={client.workOwners} variant="mobile" /> : null)}</div><div className="mt-3"><Actions {...props} /></div></article>;
+  return <article data-crm-row-id={client.id} style={color ? { backgroundColor: colorByKey.get(color) } : undefined} className="cursor-pointer rounded-[14px] border border-[var(--border-color)] px-3 py-3"><div className="flex items-start justify-between gap-3">{props.dragControls ? <DragHandle client={client} controls={props.dragControls} /> : null}<Company client={client} onOpenClient={props.onOpenClient} onOpenAssignment={props.onOpenAssignment} location={props.usesAllocation ? getCrmClientLocation(client) || "Местоположение не указано" : undefined} /><Status status={client.syncStatus} /></div><div className="mt-2 grid gap-1.5 text-[11px] text-[var(--text-secondary)]"><ContactPerson client={client} contacts={contactSelection.options} selected={contactSelection.selected} onSelect={contactSelection.select} />{contactSelection.selected?.position ? <span>{contactSelection.selected.position}</span> : null}<Contact readOnly={props.readOnly} contact={contactSelection.selected} client={props.usesAllocation ? client : undefined} clientId={client.id} />{!props.usesAllocation ? <span>{client.city || "Город не указан"}</span> : null}{formatLastContact(client) ? <span>Последний контакт: {formatLastContact(client)}</span> : null}{props.ownerLabel ?? (props.activeTab === "primary" && !props.usesAllocation ? <WorkOwnersStatus owners={client.workOwners} variant="mobile" /> : null)}</div><div className="mt-3"><Actions {...props} /></div></article>;
 }
 
 function useWorkspaceContactSelection(client: CrmWorkspaceClient, usesAllocation: boolean) {
@@ -1406,7 +1486,8 @@ function ContactPerson({ client, contacts, selected, onSelect }: { client: CrmWo
   if (contacts.length > 1) return <select aria-label={`Контактное лицо ${client.documentName || client.name}`} value={selected?.key ?? ""} onChange={(event) => onSelect(event.target.value)} className="h-8 w-full min-w-0 rounded-[7px] border border-[var(--border-color)] bg-white/85 px-1.5 text-[10px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]">{contacts.map((contact) => <option key={contact.key} value={contact.key}>{[contact.name, contact.position].filter(Boolean).join(" — ")}</option>)}</select>;
   return <span className={`block [overflow-wrap:anywhere] ${selected ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{selected?.name || "—"}</span>;
 }
-function Contact({ readOnly, contact, client }: { readOnly: boolean; contact: CrmDisplayContact | null; client?: CrmWorkspaceClient }) {
+function Contact({ readOnly, contact, client, clientId }: { readOnly: boolean; contact: CrmDisplayContact | null; client?: CrmWorkspaceClient; clientId?: number }) {
+  const markCall = useMarkCallStarted();
   if (client) {
     const phones = getCrmClientPhones(client, contact);
     const email = getCrmClientEmail(client, contact?.email);
@@ -1421,7 +1502,7 @@ function Contact({ readOnly, contact, client }: { readOnly: boolean; contact: Cr
   if (!contact) return <div className="text-[10px] text-[var(--text-secondary)]">Контакты не указаны</div>;
   const mailtoHref = getSafeMailtoHref(contact.email);
   if (!contact.phone && !mailtoHref) return <div className="text-[10px] text-[var(--text-secondary)]">Контакты не указаны</div>;
-  return <div className="grid min-w-0 gap-1 text-[10px]">{contact.phone ? <a href={`tel:${contact.phone}`} aria-label={`Позвонить: ${contact.phone}`} className="truncate text-[#174EA6] underline underline-offset-2">{contact.phone}</a> : null}{mailtoHref ? <a href={mailtoHref} aria-label={`Написать: ${contact.email}`} className="truncate text-[#174EA6] underline underline-offset-2">{contact.email}</a> : null}</div>;
+  return <div className="grid min-w-0 gap-1 text-[10px]">{contact.phone ? <a href={`tel:${contact.phone}`} aria-label={`Позвонить: ${contact.phone}`} onClick={() => { if (clientId !== undefined) markCall(clientId); }} className="truncate text-[#174EA6] underline underline-offset-2">{contact.phone}</a> : null}{mailtoHref ? <a href={mailtoHref} aria-label={`Написать: ${contact.email}`} className="truncate text-[#174EA6] underline underline-offset-2">{contact.email}</a> : null}</div>;
 }
 function Status({ status }: { status: CrmWorkspaceClient["syncStatus"] }) { const labels = { synced: "1С", local: "Локальный", pending: "Ожидает отправки", blocked_capability: "Отправка заблокирована", blocked_credentials: "Нужны учётные данные 1С", conflict: "Конфликт", sync_error: "Ошибка", archived: "В архиве" }; const tone = status === "synced" ? "bg-emerald-600 text-white" : status === "pending" ? "bg-amber-500 text-[#312000]" : status === "conflict" || status === "sync_error" || status === "blocked_capability" || status === "blocked_credentials" ? "bg-red-600 text-white" : "bg-slate-700 text-white"; return <span className={`inline-flex rounded-[6px] px-1.5 py-0.5 text-[9px] font-bold ${tone}`}>{labels[status]}</span>; }
 function Actions({ client, color, activeTab, usesAllocation, tabs, canEditWorkspace, onColor, onMove, allocation }: RowProps) { const tabActionLabel = client.assignment ? "Переместить…" : "Добавить во вкладку…"; return <div className={allocation ? "grid min-w-0 justify-items-start gap-1" : "flex min-w-max items-center gap-1"}>{canEditWorkspace ? <><select aria-label={`${client.assignment ? "Переместить" : "Добавить"} ${client.documentName || client.name} во вкладку`} value="" onChange={(event) => { const target = Number(event.target.value); if (target) onMove(client, target); }} className="h-7 max-w-[126px] rounded-[6px] border border-[var(--border-color)] bg-white/80 px-1.5 text-[10px] font-semibold"><option value="">{tabActionLabel}</option>{tabs.filter((tab) => tab.id !== client.assignment?.tabId).map((tab) => <option key={tab.id} value={tab.id}>{tab.name}</option>)}</select>{usesAllocation && activeTab === "primary" ? null : <details className="relative"><summary className="flex h-7 cursor-pointer list-none items-center rounded-[6px] border border-[var(--border-color)] bg-white/80 px-2 text-[10px] font-semibold">Цвет</summary><div className="absolute right-0 z-10 mt-1 grid w-[184px] grid-cols-4 gap-1 rounded-[10px] border border-[var(--border-color)] bg-white p-2 shadow-[0_12px_28px_rgba(7,22,46,0.16)]"><button type="button" onClick={() => onColor(client, null)} className={`col-span-4 rounded-[6px] px-2 py-1 text-left text-[10px] ${color === null ? "bg-[#F1F5F9] font-bold" : "hover:bg-[#F8FAFC]"}`}>Сбросить цвет</button>{ROW_COLORS.map(([key, label, swatch]) => <button key={key} type="button" onClick={() => onColor(client, key)} aria-label={`Цвет строки: ${label}`} aria-pressed={color === key} title={label} style={{ backgroundColor: swatch }} className="h-7 rounded-[6px] border border-black/5 outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)]" />)}</div></details>}</> : null}{allocation}</div>; }
@@ -1439,10 +1520,19 @@ const detailSections = [
 ] as const;
 type DetailSectionId = (typeof detailSections)[number][0];
 
-type ClientDetailDialogProps = CrmClientDetailControllerOptions & { onClose: () => void; initialSection?: DetailSectionId; pipelineCompanyId?: string };
+type ClientDetailDialogProps = CrmClientDetailControllerOptions & { onClose: () => void; initialSection?: DetailSectionId; pipelineCompanyId?: string; responsible?: ClientResponsible; siblingNav?: ClientSiblingNav; openCallResult?: boolean; onCallResultOpened?: () => void };
 
-function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompanyId, ...controllerOptions }: ClientDetailDialogProps) {
+const UNSAVED_CALL_MESSAGE = "Итог звонка не сохранён. Закрыть форму? Черновик останется на этом устройстве.";
+
+function ClientDetailDialog({ onClose: closeDialog, initialSection="overview", pipelineCompanyId, responsible, siblingNav, openCallResult = false, onCallResultOpened, ...controllerOptions }: ClientDetailDialogProps) {
   const [section, setSection] = useState<DetailSectionId>(initialSection);
+  const callDraftDirty = useRef(false);
+  const callNextIntent = useRef(false);
+  const [focusCallResult, setFocusCallResult] = useState(false);
+  const onClose = () => {
+    if (callDraftDirty.current && !window.confirm(UNSAVED_CALL_MESSAGE)) return;
+    closeDialog();
+  };
   const [visited, setVisited] = useState<DetailSectionId[]>([initialSection]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const contactEditorRef = useRef<HTMLDetailsElement>(null);
@@ -1514,7 +1604,34 @@ function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompan
     removeAssignment,
     confirmExistingLink,
     resolveSyncConflict,
-  } = useCrmClientDetailController({ ...controllerOptions, localCompany: Boolean(pipelineCompanyId) });
+  } = useCrmClientDetailController({ ...controllerOptions, localCompany: Boolean(pipelineCompanyId), reminderOwnerId: responsible?.reminderOwnerId });
+  const canRecordCall = canEditWorkspace && !controllerOptions.readOnly && !controllerOptions.primaryArchiveMode;
+  // Форма итога живёт в разделе звонков: открываем его и ставим фокус в первое поле.
+  const showCallResult = () => {
+    setSection("activity");
+    setVisited((previous) => previous.includes("activity") ? previous : [...previous, "activity"]);
+    setFocusCallResult(true);
+  };
+  useCallReturn(useCallCompanyId(), (clientId) => {
+    if (clientId === currentClient.id && canRecordCall) showCallResult();
+  });
+  const [callResultShown, setCallResultShown] = useState(false);
+  if (openCallResult && canRecordCall && !callResultShown) {
+    setCallResultShown(true);
+    showCallResult();
+  }
+  useEffect(() => {
+    if (openCallResult && canRecordCall) onCallResultOpened?.();
+  }, [canRecordCall, onCallResultOpened, openCallResult]);
+  useEffect(() => {
+    if (!focusCallResult || isLoading) return;
+    const frame = window.requestAnimationFrame(() => {
+      bodyRef.current?.querySelector<HTMLElement>("[data-call-focus]")?.focus();
+      setFocusCallResult(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusCallResult, isLoading]);
+  const callNext = siblingNav ? { label: siblingNav.hasNext ? "Сохранить и следующий" : "Сохранить и вернуться к списку", onNext: siblingNav.goNext } : undefined;
 
   if (controllerOptions.primaryArchiveMode) {
     const archivedClient = controllerOptions.client as CrmPrimaryArchiveClient;
@@ -1555,6 +1672,7 @@ function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompan
               {currentClient.documentName || currentClient.fullName || currentClient.name}
             </h2>
             <p>{[location, currentClient.inn && `ИНН ${currentClient.inn}`, currentClient.website].filter(Boolean).join(" · ") || "Реквизиты не указаны"}</p>
+            {responsible ? <ClientResponsibleLine clientId={currentClient.id} clientName={currentClient.documentName || currentClient.fullName || currentClient.name} responsible={responsible} /> : null}
           </div>
           <button type="button" onClick={onClose} className={detailStyles.close} aria-label="Закрыть"><X size={18} aria-hidden="true" /></button>
           <div className={detailStyles.actions}>
@@ -1564,6 +1682,10 @@ function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompan
             </> : null}
             {canEditWorkspace && <NewClientRequestLink clientId={currentClient.id} className="app-action-button inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold" />}
             <MessengerLinks telegram={currentClient.telegram} maxLink={currentClient.maxLink} />
+            {siblingNav ? <div className={detailStyles.siblings}>
+              <button type="button" aria-label="Предыдущий клиент" title="Предыдущий клиент в списке" disabled={!siblingNav.hasPrev} onClick={siblingNav.goPrev}><ChevronLeft size={18} aria-hidden="true" /></button>
+              <button type="button" aria-label="Следующий клиент" title="Следующий клиент в списке" disabled={!siblingNav.hasNext} onClick={siblingNav.goNext}><ChevronRight size={18} aria-hidden="true" /></button>
+            </div> : null}
           </div>
         </header>
         <nav className={detailStyles.navigation} aria-label="Разделы карточки клиента">
@@ -1651,14 +1773,16 @@ function ClientDetailDialog({ onClose, initialSection="overview", pipelineCompan
             <div hidden={section !== "activity"}>
               <div className={detailStyles.columns}>
                 <DetailSection title="История звонков">
-                  {canEditWorkspace ? pipelineCompanyId ? <CallResultForm key={`${pipelineCompanyId}:${currentClient.id}`} companyId={pipelineCompanyId} clientId={currentClient.id} onSaved={refreshCallHistory} /> : <form onSubmit={saveEvent} className="grid gap-2">
-                    <textarea value={eventForm.body} onChange={(event) => setEventForm((form) => ({ ...form, body: event.target.value }))} placeholder="Что обсудили и о чём договорились?" className="min-h-20 rounded-[9px] border border-[var(--border-color)] px-2 py-2 text-[11px] outline-none focus:border-[var(--brand-yellow)]" />
+                  {canEditWorkspace ? pipelineCompanyId ? <CallResultForm key={`${pipelineCompanyId}:${currentClient.id}`} companyId={pipelineCompanyId} clientId={currentClient.id} onSaved={refreshCallHistory} next={callNext} onDirtyChange={(dirty) => { callDraftDirty.current = dirty; }} /> : <form onSubmit={async (event) => { const wantsNext = callNextIntent.current; callNextIntent.current = false; if (await saveEvent(event) && wantsNext) callNext?.onNext(); }} className="grid gap-2">
+                    <textarea data-call-focus="" value={eventForm.body} onChange={(event) => { callDraftDirty.current = event.target.value.trim().length > 0; setEventForm((form) => ({ ...form, body: event.target.value })); }} placeholder="Что обсудили и о чём договорились?" className="min-h-20 rounded-[9px] border border-[var(--border-color)] px-2 py-2 text-[11px] outline-none focus:border-[var(--brand-yellow)]" />
                     <button type="submit" disabled={isSaving !== null} className="app-action-button h-9 rounded-[9px] px-3 text-[11px]">{isSaving === "event" ? "Сохраняем…" : "Сохранить результат звонка"}</button>
+                    {callNext ? <button data-app-action="secondary" type="submit" onClick={() => { callNextIntent.current = true; }} disabled={isSaving !== null || !eventForm.body.trim()} className="h-9 rounded-[9px] border border-[var(--border-color)] bg-white px-3 text-[11px] font-semibold">{callNext.label}</button> : null}
                   </form> : <p className="text-[11px] text-[var(--text-secondary)]">История звонков доступна только для просмотра.</p>}
-                  <DetailEmpty items={events} empty="Звонков пока нет." render={(item) => <div key={item.id} className="rounded-[9px] bg-[#F7F9FC] px-2.5 py-2 text-[11px]"><div className="font-semibold">Звонок · {formatDate(item.createdAt)}</div><div className="mt-0.5 text-[var(--text-secondary)]">{item.body}</div></div>} />
+                  <DetailEmpty items={events} empty="Звонков пока нет." render={(item) => <div key={item.id} className="rounded-[9px] bg-[#F7F9FC] px-2.5 py-2 text-[11px]"><div className="font-semibold">Звонок · {formatDate(item.createdAt)}{item.authorName ? ` · ${item.authorName}` : ""}</div><div className="mt-0.5 text-[var(--text-secondary)]">{item.body}</div></div>} />
                 </DetailSection>
                 <DetailSection title="Напоминания">
                   {canManageReminders ? <form onSubmit={saveReminder} className="grid gap-2">
+                    <div className="flex flex-wrap gap-1.5">{REMINDER_PRESETS.map(({ key, label }) => <button data-app-action="secondary" type="button" key={key} onClick={() => setReminderDueAt(utcToMoscowInput(reminderPresetDueAt(key, new Date())))} className="min-h-9 rounded-[9px] border border-[var(--border-color)] bg-white px-2.5 text-[11px] font-semibold">{label}</button>)}</div>
                     <label className="flex flex-col gap-1 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Дата и время (МСК)</span><input type="datetime-local" value={reminderDueAt} onChange={(event) => setReminderDueAt(event.target.value)} className="h-9 rounded-[9px] border border-[var(--border-color)] px-2 text-[11px] font-normal" /></label>
                     <button type="submit" disabled={isSaving !== null} className="app-action-button h-9 rounded-[9px] px-3 text-[11px]">{isSaving === "reminder" ? "Сохраняем…" : "Добавить напоминание"}</button>
                   </form> : <p className="text-[11px] text-[var(--text-secondary)]">Напоминания доступны только для просмотра.</p>}

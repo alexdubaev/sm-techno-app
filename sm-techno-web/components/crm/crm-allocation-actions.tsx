@@ -19,7 +19,7 @@ type AllocationPreview = {
 type AllocationResult = AllocationPreview & { allocations: { managerId: number; clientIds: number[] }[] };
 type History = { managerId: number | null; actorId: number; assignedAt: string; endedAt: string | null };
 
-const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm";
+const field = "min-h-11 min-w-0 rounded-xl border border-[var(--border-color)] bg-white px-3 text-base md:text-sm";
 const button = "app-action-button min-h-11 rounded-xl px-4 text-sm disabled:opacity-50";
 const secondary = "min-h-11 rounded-xl border border-[var(--border-color)] bg-white px-3 text-sm font-semibold disabled:opacity-50";
 
@@ -253,4 +253,71 @@ export function QueueClient({ client, managers, onChanged, readOnly = false }: {
       {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     </div>
   </details>;
+}
+
+/** Ответственный за клиента в шапке карточки; «Передать» есть только там, где его даёт распределение. */
+export type ClientResponsible = {
+  name: string;
+  /** Пользователь, чьи напоминания нужно показать в карточке админа или наблюдателя. */
+  reminderOwnerId?: number;
+  transfer?: {
+    managerId: number | null;
+    managers: Manager[];
+    onChanged: () => Promise<void>;
+  };
+};
+
+export function ClientResponsibleLine({ clientId, clientName, responsible, className = "" }: {
+  clientId: number;
+  clientName: string;
+  responsible: ClientResponsible;
+  className?: string;
+}) {
+  const { transfer } = responsible;
+  const [choosing, setChoosing] = useState(false);
+  const [target, setTarget] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const targetName = transfer?.managers.find((manager) => String(manager.id) === target)?.name ?? "";
+  async function confirm() {
+    if (!transfer || !target) return;
+    setBusy(true);
+    setError("");
+    try {
+      await allocationRequest(`/api/crm/clients/${clientId}/allocation`, "PUT", {
+        managerId: Number(target),
+        expectedManagerId: transfer.managerId,
+      });
+      setChoosing(false);
+      setConfirming(false);
+      await transfer.onChanged();
+    } catch (cause) {
+      setError(message(cause));
+      if (cause instanceof ApiRequestError && cause.status === 409) await transfer.onChanged();
+    } finally { setBusy(false); }
+  }
+  return <div className={`min-w-0 text-xs ${className}`}>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">Ответственный: <strong>{responsible.name}</strong></span>
+      {transfer && !choosing ? <button type="button" className="min-h-11 rounded-lg px-2 font-semibold text-[#174EA6] underline underline-offset-2" onClick={() => setChoosing(true)}>Передать</button> : null}
+    </div>
+    {transfer && choosing ? <div className="grid min-w-0 gap-2 pb-2">
+      <select aria-label={`Новый ответственный за «${clientName}»`} className={`${field} w-full`} disabled={busy} value={target}
+        onChange={(event) => { setTarget(event.target.value); setConfirming(false); }}>
+        <option value="">Выберите менеджера</option>
+        {transfer.managers.filter((manager) => manager.id !== transfer.managerId).map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
+      </select>
+      {confirming && target ? <p role="alert" className="break-words text-sm">
+        Передать «{clientName}» менеджеру {targetName}? Прежний менеджер потеряет доступ к карточке.
+      </p> : null}
+      <div className="flex flex-wrap gap-2">
+        {confirming && target
+          ? <button type="button" className={button} disabled={busy} onClick={() => void confirm()}>{busy ? "Передаём…" : "Подтвердить передачу"}</button>
+          : <button type="button" className={button} disabled={!target || busy} onClick={() => setConfirming(true)}>Передать клиента</button>}
+        <button type="button" className={secondary} disabled={busy} onClick={() => { setChoosing(false); setConfirming(false); setTarget(""); setError(""); }}>Отмена</button>
+      </div>
+    </div> : null}
+    {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+  </div>;
 }

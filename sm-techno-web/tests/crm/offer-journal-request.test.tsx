@@ -69,3 +69,42 @@ it('does not show request links or the saved notice for an offer without a reque
   expect(screen.queryByRole('link', { name: /Заявка/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Вернуться к заявке' })).not.toBeInTheDocument();
 });
+
+it('from=crm adds «К очереди» and keeps the mark on the request links', async () => {
+  nav.search = 'saved=1&from=crm';
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({
+    offer: offer(5, { requestId: 10, requestNumber: 'SRN-0010' }), lines: [],
+  })));
+  render(<CommercialOfferDetailsPage />);
+  const queue = await screen.findByRole('link', { name: 'К очереди' });
+  expect(queue).toHaveAttribute('href', '/crm?queue=all&companyId=company-b');
+  expect(screen.getByRole('link', { name: 'Вернуться к заявке' })).toHaveAttribute('href', '/requests?request=10&from=crm&companyId=company-b');
+  expect(screen.getByRole('link', { name: 'Заявка SRN-0010' })).toHaveAttribute('href', '/requests?request=10&from=crm&companyId=company-b');
+});
+
+it('without from=crm there is no «К очереди»', async () => {
+  server.use(http.get('/api/commercial-offers/5', () => HttpResponse.json({ offer: offer(5), lines: [] })));
+  render(<CommercialOfferDetailsPage />);
+  expect(await screen.findByText('КП КП-5')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'К очереди' })).not.toBeInTheDocument();
+});
+
+it('closes an accepted offer as won and offers no «Выиграно» for a sent one', async () => {
+  const user = (await import('@testing-library/user-event')).default.setup();
+  const posted: unknown[] = [];
+  server.use(
+    http.get('/api/commercial-offers/5', () => HttpResponse.json({
+      offer: offer(5, { stage: 'accepted', status: 'Отправлено', sentAt: '2026-12-05T10:00:00', canWrite: true, closure: null }), lines: [],
+    })),
+    http.post('/api/commercial-offers/5/close', async ({ request }) => {
+      posted.push(await request.json());
+      return HttpResponse.json({ offer: offer(5, { stage: 'closed', closure: { reason: 'won', note: '', closedAt: '2026-12-06T10:00:00', closedByName: 'М' } }) });
+    }),
+    http.get('/api/commercial-offers/5/acceptance', () => HttpResponse.json({ acceptance: null, check: null, payment: { state: 'unverified', reason: '', source: '', expectedAmount: null, paidAmount: null, unmatchedReceipts: [] } })),
+  );
+  render(<CommercialOfferDetailsPage />);
+  await user.click(await screen.findByRole('button', { name: 'Закрыть КП' }));
+  await user.click(screen.getByRole('button', { name: 'Выиграно / счёт выставлен' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Закрыть КП' }));
+  await vi.waitFor(() => expect(posted).toEqual([{ reason: 'won', note: '' }]));
+});

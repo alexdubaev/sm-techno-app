@@ -20,6 +20,7 @@ import { sortByUrgency, type SupplyKey } from './request-status';
 import { RequestsToolbar, StageSettings } from './requests-toolbar';
 import { matchesPreset, requestListQuery, useRequestFilters, type RequestPreset } from './use-request-filters';
 import { isAccessLoss, useRequestData } from './use-request-data';
+import type { OfferStage } from '@/lib/types';
 import type { OfferCreateBlocker } from './request-lines-api';
 
 export type Stage = { id: number; name: string };
@@ -60,7 +61,7 @@ export type RequestRecord = {
   line_count?: number;
   lines_need_supply?: number;
   offer_count?: number;
-  latest_offer?: { id: number; number: string; status: string; sent_at: string | null } | null;
+  latest_offer?: { id: number; number: string; status: string; sent_at: string | null; stage?: OfferStage } | null;
   /** Только в карточке заявки (не в списке и не у снабженца): почему «Создать КП» не пройдёт. */
   offer_create_blocker?: OfferCreateBlocker | null;
 };

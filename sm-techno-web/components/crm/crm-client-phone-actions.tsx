@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/dialog';
 import { requestJsonWithInit } from '@/lib/api';
 import type { CrmPhone } from '@/components/crm/crm-client-phones';
+import { useMarkCallStarted } from '@/components/crm/use-call-return';
 
 const choices = [
   ['unmarked', 'Без отметки', 'bg-slate-100 text-slate-700'],
@@ -26,7 +27,20 @@ export function CrmClientPhoneActions({ clientId, phones, className, readOnly = 
   onCall?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const markCall = useMarkCallStarted();
   if (!phones.length) return null;
+  // Один номер звонит сразу; выбор номера и отметки нужны, только когда номеров несколько.
+  if (phones.length === 1 && !readOnly) {
+    return (
+      <a href={phones[0].href} className={className} title={phones[0].number} onClick={() => {
+        markCall(clientId);
+        onCall?.();
+      }}>
+        <Phone aria-hidden="true" className="size-4 shrink-0" />
+        <span>Позвонить</span>
+      </a>
+    );
+  }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger className={className} title={phones[0].number}>
@@ -43,10 +57,11 @@ export function CrmClientPhoneActions({ clientId, phones, className, readOnly = 
         </div>
         <DialogDescription className="sr-only">{readOnly ? 'Номера телефонов и их отметки.' : 'Выберите номер для звонка или измените его отметку.'}</DialogDescription>
         {open ? (
-          <CrmPhoneList key={clientId} clientId={clientId} phones={phones} readOnly={readOnly} onCall={onCall && (() => {
+          <CrmPhoneList key={clientId} clientId={clientId} phones={phones} readOnly={readOnly} onCall={() => {
+            markCall(clientId);
             setOpen(false);
-            onCall();
-          })} />
+            onCall?.();
+          }} />
         ) : null}
       </DialogContent>
     </Dialog>

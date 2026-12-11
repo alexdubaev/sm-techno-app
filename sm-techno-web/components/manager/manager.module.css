@@ -510,6 +510,9 @@
   border-top: 1px solid var(--border-color);
   font-size: 11px;
 }
+.pagination button {
+  min-height: 40px;
+}
 .pagination > span:first-child {
   margin-right: auto;
 }

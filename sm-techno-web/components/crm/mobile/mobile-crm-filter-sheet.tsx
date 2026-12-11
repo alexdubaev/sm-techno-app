@@ -45,6 +45,8 @@ const sortChoices: { value: CrmSortMode; label: string }[] = [
   { value: 'oldest', label: 'Сначала старые' },
   { value: 'free_first', label: 'Сначала свободные' },
   { value: 'busy_first', label: 'Сначала занятые' },
+  { value: 'contact_oldest', label: 'Давно без звонка' },
+  { value: 'contact_newest', label: 'Недавно звонили' },
 ];
 const presenceChoices: { value: PresenceFilter; label: string }[] = [
   { value: 'all', label: 'Все' },

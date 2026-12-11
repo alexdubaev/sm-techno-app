@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   BellPlus,
@@ -9,6 +9,9 @@ import {
   MoreHorizontal,
   Phone,
 } from 'lucide-react';
+import { MobileCallContext } from '@/components/crm/mobile/mobile-call-context';
+import { ClientResponsibleLine, type ClientResponsible } from '@/components/crm/crm-allocation-actions';
+import { useCallCompanyId, useCallReturn, useMarkCallStarted } from '@/components/crm/use-call-return';
 import {
   Sheet,
   SheetContent,
@@ -45,7 +48,7 @@ import { MessengerLinks } from '@/components/crm/messenger-links';
 import { NewClientRequestLink } from '@/components/requests/new-client-request-link';
 import { CrmClientPhoneActions } from '@/components/crm/crm-client-phone-actions';
 import { getCrmClientEmail, getCrmClientPhones } from '@/components/crm/crm-client-phones';
-import type { MobileDetailSection } from '@/components/crm/mobile/types';
+import type { ClientSiblingNav, MobileDetailSection } from '@/components/crm/mobile/types';
 import type {
   CrmPrimaryArchiveClient,
   CrmReminder,
@@ -63,6 +66,11 @@ type MobileClientDetailProps = Omit<
   onDetailChanged: CrmClientDetailControllerOptions['onChanged'];
   renderMore?: (controller: DetailController) => ReactNode;
   pipelineCompanyId?: string;
+  responsible?: ClientResponsible;
+  siblingNav?: ClientSiblingNav;
+  /** Открыть итог звонка сразу после появления карточки (возврат из звонка). */
+  openCallResult?: boolean;
+  onCallResultOpened?: () => void;
 };
 type ActiveSheet =
   | { kind: 'contact' | 'event' | 'requisites' }
@@ -305,11 +313,16 @@ function MobileClientDetailContent({
   onDetailChanged,
   renderMore,
   pipelineCompanyId,
+  responsible,
+  siblingNav,
+  openCallResult = false,
+  onCallResultOpened,
   ...options
 }: MobileClientDetailProps) {
   const controller = useCrmClientDetailController({
     ...options,
     localCompany: Boolean(pipelineCompanyId),
+    reminderOwnerId: responsible?.reminderOwnerId,
     onChanged: onDetailChanged,
   });
   const {
@@ -326,7 +339,7 @@ function MobileClientDetailContent({
     : client.city || 'Город не указан';
   const [section, setSection] = useState<MobileDetailSection>(initialSection);
   const [sheet, setSheet] = useState<ActiveSheet>(null);
-  const callResultAfterReturn = useRef(false);
+  const markCall = useMarkCallStarted();
   const closeSheet = () => setSheet(null);
   const primaryContact = controller.contacts.find(
     (contact) => contact.isPrimary,
@@ -336,24 +349,29 @@ function MobileClientDetailContent({
   const email = pipelineCompanyId ? getCrmClientEmail(contactClient, primaryContact?.email) : primaryContact?.email || client.email;
   const mailtoHref = getSafeMailtoHref(email);
   const busy = isLoading || isSaving !== null;
-  const openEvent = () => {
-    callResultAfterReturn.current = false;
-    setSheet({ kind: 'event' });
-  };
+  const openEvent = () => setSheet({ kind: 'event' });
   const openReminder = () => setSheet({ kind: 'reminder' });
   const title = client.documentName || client.fullName || client.name;
 
+  const canRecordCall = canEditWorkspace && !options.readOnly;
+  // Возврат из звонка этому клиенту: форма итога открывается сама.
+  useCallReturn(useCallCompanyId(), (clientId) => {
+    if (clientId === client.id && canRecordCall) setSheet({ kind: 'event' });
+  });
+  const [callResultShown, setCallResultShown] = useState(false);
+  if (openCallResult && canRecordCall && !callResultShown) {
+    setCallResultShown(true);
+    setSheet({ kind: 'event' });
+  }
   useEffect(() => {
-    if (options.readOnly) return;
-    const openResultAfterCall = () => {
-      if (callResultAfterReturn.current && document.visibilityState === 'visible') {
-        callResultAfterReturn.current = false;
-        setSheet({ kind: 'event' });
+    if (openCallResult && canRecordCall) onCallResultOpened?.();
+  }, [canRecordCall, onCallResultOpened, openCallResult]);
+  const resultNext = siblingNav
+    ? {
+        label: siblingNav.hasNext ? 'Сохранить и следующий' : 'Сохранить и вернуться к списку',
+        onNext: siblingNav.goNext,
       }
-    };
-    document.addEventListener('visibilitychange', openResultAfterCall);
-    return () => document.removeEventListener('visibilitychange', openResultAfterCall);
-  }, [options.readOnly]);
+    : undefined;
 
   return (
     <Sheet
@@ -395,54 +413,41 @@ function MobileClientDetailContent({
             </button>
           </div>
           <SheetDescription className="break-words text-xs text-[var(--text-secondary)] [overflow-wrap:anywhere]">
-            {location} · ИНН {client.inn || 'не указан'}
+            {location} · ИНН {client.inn || 'не указан'} · {statusLabels[client.syncStatus]}
           </SheetDescription>
-          <p className="mt-2 inline-block app-crm-client-inset rounded-md bg-[#EEF2F7] px-2 py-1 text-xs font-medium text-[#334155]">
-            {statusLabels[client.syncStatus]}
-          </p>
+          {responsible ? (
+            <ClientResponsibleLine clientId={client.id} clientName={title} responsible={responsible} className="mt-1" />
+          ) : null}
           {!canEditWorkspace ? (
-            <p className="mt-2 break-words text-xs text-[var(--text-secondary)]">
+            <p className="mt-1 break-words text-xs text-[var(--text-secondary)]">
               Рабочее пространство: {options.ownerName} · Только просмотр
             </p>
           ) : null}
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            {canEditWorkspace && <NewClientRequestLink clientId={client.id} className={`${mobileButton} flex min-h-11 items-center justify-center`} />}
+          {canEditWorkspace ? (
+            <MobileCallContext client={client} events={controller.events} reminders={controller.reminders} />
+          ) : null}
+          <div className="mt-2 grid grid-cols-3 gap-2">
             {pipelineCompanyId ? <CrmClientPhoneActions
               clientId={client.id}
               phones={getCrmClientPhones(contactClient, primaryContact)}
               readOnly={options.readOnly}
-              className={`${mobileButton} flex items-center justify-center gap-2`}
-              onCall={() => { callResultAfterReturn.current = true; }}
+              className={`${mobileButton} flex items-center justify-center gap-1 px-2`}
             /> : phone && !options.readOnly ? (
               <a
                 href={`tel:${phone}`}
-                onClick={() => { callResultAfterReturn.current = true; }}
-                className={`${mobileButton} flex items-center justify-center gap-2`}
+                onClick={() => markCall(client.id)}
+                className={`${mobileButton} flex items-center justify-center gap-1 px-2`}
               >
                 <Phone aria-hidden="true" className="size-4 shrink-0" />
                 Позвонить
               </a>
             ) : null}
-            {mailtoHref ? (
-              <a
-                href={mailtoHref}
-                className={`${mobileButton} flex items-center justify-center gap-2`}
-              >
-                <Mail aria-hidden="true" className="size-4 shrink-0" />
-                Написать
-              </a>
-            ) : null}
-            <MessengerLinks
-              telegram={client.telegram}
-              maxLink={client.maxLink}
-              className="col-span-2 justify-center"
-            />
             {canEditWorkspace ? (
               <button data-app-action="secondary"
                 type="button"
                 onClick={openEvent}
                 disabled={busy}
-                className={`${mobileButton} flex items-center justify-center gap-2`}
+                className={`${mobileButton} flex items-center justify-center gap-1 px-2`}
               >
                 <MessageSquarePlus
                   aria-hidden="true"
@@ -458,7 +463,7 @@ function MobileClientDetailContent({
                 disabled={busy}
                 className={cn(
                   mobileButton,
-                  'flex items-center justify-center gap-2 bg-[var(--brand-yellow)]',
+                  'flex items-center justify-center gap-1 bg-[var(--brand-yellow)] px-2',
                 )}
               >
                 <BellPlus aria-hidden="true" className="size-4 shrink-0" />
@@ -470,7 +475,7 @@ function MobileClientDetailContent({
         <div
           role="tablist"
           aria-label="Разделы карточки клиента"
-          className="app-segmented flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-color)] bg-white px-2"
+          className="app-segmented flex shrink-0 flex-nowrap gap-0.5 overflow-x-auto border-b border-[var(--border-color)] bg-white px-1"
         >
           {sections.map(([key, label], index) => (
             <button
@@ -502,7 +507,7 @@ function MobileClientDetailContent({
                     | undefined
                 )?.focus();
               }}
-              className={`app-crm-tab min-h-11 min-w-0 grow border-b-[3px] px-2 text-sm font-semibold outline-offset-[-4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)] ${section === key ? 'border-[var(--brand-yellow)] text-[var(--brand-dark)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+              className={`app-crm-tab min-h-11 shrink grow basis-auto whitespace-nowrap border-b-[3px] px-1.5 text-xs font-semibold outline-offset-[-4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand-dark)] ${section === key ? 'border-[var(--brand-yellow)] text-[var(--brand-dark)]' : 'border-transparent text-[var(--text-secondary)]'}`}
             >
               {label}
             </button>
@@ -574,6 +579,25 @@ function MobileClientDetailContent({
                 }
               />
             ) : null}
+            {section === 'more' ? (
+              <div className="mb-3 grid grid-cols-2 gap-2">
+                {canEditWorkspace && <NewClientRequestLink clientId={client.id} className={`${mobileButton} flex min-h-11 items-center justify-center`} />}
+                {mailtoHref ? (
+                  <a
+                    href={mailtoHref}
+                    className={`${mobileButton} flex items-center justify-center gap-2`}
+                  >
+                    <Mail aria-hidden="true" className="size-4 shrink-0" />
+                    Написать
+                  </a>
+                ) : null}
+                <MessengerLinks
+                  telegram={client.telegram}
+                  maxLink={client.maxLink}
+                  className="col-span-2 justify-center"
+                />
+              </div>
+            ) : null}
             {section === 'more'
               ? (renderMore?.(controller) ?? (
                   <p className="rounded-2xl bg-white p-4 text-sm text-[var(--text-secondary)]">
@@ -590,7 +614,7 @@ function MobileClientDetailContent({
           <MobileRequisitesSheet controller={controller} onClose={closeSheet} />
         ) : null}
         {sheet?.kind === 'event' ? (
-          <MobileEventSheet controller={controller} onClose={closeSheet} companyId={pipelineCompanyId} />
+          <MobileEventSheet controller={controller} onClose={closeSheet} companyId={pipelineCompanyId} next={resultNext} />
         ) : null}
         {sheet?.kind === 'reminder' ? (
           <MobileReminderSheet

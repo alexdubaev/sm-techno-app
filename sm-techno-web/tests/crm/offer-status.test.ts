@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUCKET_LABELS, CLOSE_REASON_LABELS, NO_CALLBACK_LABEL, OFFER_STAGE_LABELS, callbackDueView, callbackIsDue,
   callbackMoveLabel, callbackResultLabel, completedCallbackLabel, formatMoscowDateTime, sinceLabel, offerNextStep,
-  offerStageView,
+  offerStageView, closeReasonsFor,
 } from '@/components/offers/offer-status';
 
 describe('offerStageView', () => {
@@ -58,6 +58,7 @@ describe('подписи', () => {
   it('причины закрытия и группы очереди', () => {
     expect(CLOSE_REASON_LABELS).toEqual({
       price: 'Цена', deadline: 'Срок', no_part: 'Нет детали', no_answer: 'Нет ответа', not_fit: 'Не подошло',
+      won: 'Выиграно / счёт выставлен',
     });
     expect(BUCKET_LABELS).toEqual({
       answer_no_offer: 'Ответ есть, КП нет', offer_not_sent: 'КП готово, не отправлено',
@@ -122,5 +123,18 @@ describe('история перезвона', () => {
   it('перенос: с какого срока на какой и когда', () => {
     expect(callbackMoveLabel({ oldDueAt: '2026-12-18T07:00:00Z', newDueAt: '2026-12-20T07:00:00Z', createdAt: '2026-12-06T08:30:00' }))
       .toBe('С 18.12 10:00 на 20.12 10:00 · перенесён 06.12 11:30');
+  });
+});
+
+describe('closeReasonsFor', () => {
+  it('«Выиграно» предлагается только для согласованного КП и стоит последним', () => {
+    expect(closeReasonsFor('accepted')).toEqual(['price', 'deadline', 'no_part', 'no_answer', 'not_fit', 'won']);
+    for (const stage of ['draft', 'sent', undefined] as const) {
+      expect(closeReasonsFor(stage)).toEqual(['price', 'deadline', 'no_part', 'no_answer', 'not_fit']);
+    }
+  });
+
+  it('подпись закрытого выигрышем КП', () => {
+    expect(offerStageView({ stage: 'closed', closure: { reason: 'won' } }).label).toBe('Закрыто: Выиграно / счёт выставлен');
   });
 });

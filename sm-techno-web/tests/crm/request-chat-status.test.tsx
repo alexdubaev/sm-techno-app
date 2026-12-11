@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Thread } from '@/components/supply/supply-api';
 
 // Десктопная переписка подписывает статус снабжения только словарём request-status.ts.
-const auth = vi.hoisted(() => ({ role: 'manager' as 'manager' | 'supplier', userId: 1 }));
+const auth = vi.hoisted(() => ({ role: 'manager' as 'manager' | 'supplier' | 'admin', userId: 1 }));
 const thread = vi.hoisted(() => ({ value: undefined as unknown }));
 
 vi.mock('@/components/auth-provider', () => ({
@@ -60,4 +60,16 @@ test('supplier who owns the request sees «В работе · у меня»', as
   );
   render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => undefined} />);
   expect(await screen.findByText('В работе · у меня')).toBeInTheDocument();
+});
+
+test('admin in someone else\'s supply request sees the assignee name, not «у меня»', async () => {
+  auth.role = 'admin';
+  auth.userId = 9;
+  thread.value = makeThread(
+    { sent_at: date, claimed_at: date, answered_at: null, due_at: null, assignee_name: 'Пётр' },
+    { can_chat: true, can_answer: true },
+  );
+  render(<RequestChat companyId="company" requestId={7} scope="supply" reload={() => undefined} />);
+  expect(await screen.findByText('В работе · Пётр')).toBeInTheDocument();
+  expect(screen.queryByText('В работе · у меня')).toBeNull();
 });

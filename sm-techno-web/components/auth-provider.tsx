@@ -174,15 +174,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         const isCurrent = () => isActive && sessionRevisionRef.current === revision;
-        await bootstrapAuthSession({
-          fetchCurrentUser,
-          isActive: isCurrent,
-          resetSession,
-          savedSession,
-          saveAuthSession: saveAuthSessionToStorage,
-          setSession,
-        });
-        if (isCurrent()) await loadCompanies(savedSession.user.id, isCurrent);
+        // Список компаний зависит только от сохранённого пользователя: запрашиваем вместе с проверкой сессии.
+        // Если проверка завершит сессию, ревизия изменится и результат списка будет отброшен.
+        await Promise.all([
+          bootstrapAuthSession({
+            fetchCurrentUser,
+            isActive: isCurrent,
+            resetSession,
+            savedSession,
+            saveAuthSession: saveAuthSessionToStorage,
+            setSession,
+          }),
+          loadCompanies(savedSession.user.id, isCurrent),
+        ]);
       } finally {
         if (isActive && sessionRevisionRef.current === revision) {
           setIsBooting(false);
@@ -228,16 +232,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsBooting(true);
       setLoginError(null);
       const isCurrent = () => isActive && sessionRevisionRef.current === revision;
-      void bootstrapAuthSession({
-        fetchCurrentUser,
-        isActive: isCurrent,
-        resetSession,
-        savedSession,
-        saveAuthSession: saveAuthSessionToStorage,
-        setSession,
-      }).then(async () => {
-        if (isCurrent()) await loadCompanies(savedSession.user.id, isCurrent);
-      }).finally(() => {
+      void Promise.all([
+        bootstrapAuthSession({
+          fetchCurrentUser,
+          isActive: isCurrent,
+          resetSession,
+          savedSession,
+          saveAuthSession: saveAuthSessionToStorage,
+          setSession,
+        }),
+        loadCompanies(savedSession.user.id, isCurrent),
+      ]).finally(() => {
         if (isActive && sessionRevisionRef.current === revision) {
           setIsBooting(false);
         }
@@ -443,7 +448,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return (
       <main className="mx-auto max-w-lg space-y-4 p-6 text-[var(--text-primary)]">
         <h1 className="text-xl font-semibold">Доска снабжения недоступна</h1>
-        <a className="app-action-button app-action-button--secondary" href={withCompanyContext('/requests', company.id)}>
+        <a className="app-action-button app-action-button--secondary min-h-11" href={withCompanyContext('/requests', company.id)}>
           К заявкам
         </a>
       </main>

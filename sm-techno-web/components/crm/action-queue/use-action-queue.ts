@@ -14,7 +14,7 @@ export type ActionQueueOptions = {
   onlyStuck?: boolean;
 };
 
-/** Очередь «Требует действия»: опрос раз в 30 с и ручной reload после каждого действия. */
+/** Очередь «Требует действия»: опрос раз в 30 с только в видимой вкладке и ручной reload после каждого действия. */
 export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: ActionQueueOptions) {
   const [queue, setQueue] = useState<ActionQueue | null>(null);
   const [error, setError] = useState('');
@@ -37,8 +37,23 @@ export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: 
   }, [companyId, bucket, responsibleId, onlyStuck, revision]);
 
   useEffect(() => {
-    const timer = window.setInterval(reload, POLL_MS);
-    return () => window.clearInterval(timer);
+    // Скрытая вкладка не опрашивает; пропущенный тик догоняется одним запросом при возврате.
+    let missed = false;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') missed = true;
+      else reload();
+    }, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && missed) {
+        missed = false;
+        reload();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [reload]);
 
   return { data: queue, loading, error, reload };

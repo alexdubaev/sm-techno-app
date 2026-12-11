@@ -7,7 +7,9 @@ export type CrmSortMode =
   | 'newest'
   | 'oldest'
   | 'free_first'
-  | 'busy_first';
+  | 'busy_first'
+  | 'contact_oldest'
+  | 'contact_newest';
 
 export type PresenceFilter = 'all' | 'present' | 'missing';
 
@@ -80,6 +82,32 @@ function createdAtValue(client: CrmWorkspaceClient) {
   return Number.isFinite(value) ? value : 0;
 }
 
+const MIN_PHONE_DIGITS = 4;
+
+function digitsOf(value: string) {
+  return value.replace(/\D/g, '');
+}
+
+/** Российский номер с 8 в начале сравнивается как 7XXXXXXXXXX. */
+function normalizePhoneDigits(digits: string) {
+  return digits.startsWith('8') ? `7${digits.slice(1)}` : digits;
+}
+
+function matchesPhoneDigits(client: CrmWorkspaceClient, needle: string) {
+  const query = digitsOf(needle);
+  if (query.length < MIN_PHONE_DIGITS) return false;
+  const queries = [query, normalizePhoneDigits(query)];
+  return [client.phone, ...(client.contacts ?? []).map((contact) => contact.phone)].some((phone) => {
+    const digits = normalizePhoneDigits(digitsOf(phone));
+    return queries.some((candidate) => digits.includes(candidate));
+  });
+}
+
+function lastContactValue(client: CrmWorkspaceClient) {
+  const value = client.lastContactAt ? Date.parse(client.lastContactAt) : Number.NaN;
+  return Number.isFinite(value) ? value : null;
+}
+
 export function filterAndSortCrmClients(
   clients: readonly CrmWorkspaceClient[],
   {
@@ -107,6 +135,7 @@ export function filterAndSortCrmClients(
     if (!matchesPresenceFilter(contactValues(client, 'phone'), phoneFilter)) return false;
     if (!matchesPresenceFilter(contactValues(client, 'email'), emailFilter)) return false;
     if (!needle) return true;
+    if (matchesPhoneDigits(client, needle)) return true;
     return [
       client.name,
       client.documentName,
@@ -152,6 +181,16 @@ export function filterAndSortCrmClients(
         if (comparison !== 0)
           return sortMode === 'newest' ? -comparison : comparison;
         return left.client.id - right.client.id || left.index - right.index;
+      }
+
+      if (sortMode === 'contact_oldest' || sortMode === 'contact_newest') {
+        // Клиенты без звонков — в начале списка «давно без контакта» и в конце «недавно».
+        const leftAt = lastContactValue(left.client);
+        const rightAt = lastContactValue(right.client);
+        if (leftAt === rightAt) return left.index - right.index;
+        if (leftAt === null) return sortMode === 'contact_oldest' ? -1 : 1;
+        if (rightAt === null) return sortMode === 'contact_oldest' ? 1 : -1;
+        return sortMode === 'contact_oldest' ? leftAt - rightAt : rightAt - leftAt;
       }
 
       const leftIsBusy = getManagerIds(left.client).length > 0;

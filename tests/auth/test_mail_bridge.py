@@ -49,6 +49,33 @@ def test_private_single_redemption_and_live_lease(mailbox):
                            json={"password": secrets.token_urlsafe(24)}).status_code == 200
     assert check().status_code == 403
 
+def test_successful_check_slides_the_lease_deadline_and_revocation_still_wins(mailbox, monkeypatch):
+    from stock_sync_web import mail_bridge
+
+    auth, headers, key, _ = mailbox
+    private = TestClient(auth.api.MAIL_BRIDGE.private_app)
+    clock = [100.0]
+    monkeypatch.setattr(mail_bridge, "monotonic", lambda: clock[0])
+    ticket = auth.client.post("/api/mail/launch", headers=headers).json()["ticket"]
+    lease = private.post("/_internal/mail/redeem", headers=key, json={"ticket": ticket}).json()["lease"]
+    check = lambda: private.post("/_internal/mail/check", headers=key, json={"lease": lease}).status_code
+    # Each check lands inside the window of the previous one, so the lease outlives the first 30 minutes.
+    for _ in range(4):
+        clock[0] += 1500
+        assert check() == 200
+    # Without a check for longer than the window the lease is gone.
+    clock[0] += 1801
+    assert check() == 403
+    ticket = auth.client.post("/api/mail/launch", headers=headers).json()["ticket"]
+    lease = private.post("/_internal/mail/redeem", headers=key, json={"ticket": ticket}).json()["lease"]
+    clock[0] += 1500
+    assert check() == 200
+    # A renewed lease is still closed at once when the mailbox access is withdrawn.
+    assert auth.client.delete("/api/mail/account", headers=headers).status_code == 200
+    clock[0] += 10
+    assert check() == 403
+
+
 @pytest.mark.parametrize("event", ["switch", "logout", "delete", "role", "expired_session", "expired_lease"])
 def test_open_lease_revalidates_current_company_session(mailbox, monkeypatch, event):
     from stock_sync_web import mail_bridge

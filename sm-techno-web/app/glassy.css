@@ -67,6 +67,11 @@ html[data-ui-theme='glassy'] .app-crm-sheet-header {
   border-color: var(--glass-edge);
 }
 
+/* Прилипающая шапка шторки не должна просвечивать: под ней прокручивается текст. */
+html[data-ui-theme='glassy'] .app-crm-sheet-header.sticky {
+  background: #eef3fa;
+}
+
 html[data-ui-theme='glassy'] :is(.app-crm-tab, .app-crm-control:not([data-app-action])) {
   background: var(--glass-control);
   border-color: var(--glass-edge);

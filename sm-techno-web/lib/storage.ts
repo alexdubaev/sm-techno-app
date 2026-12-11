@@ -1,6 +1,6 @@
 ﻿import type { AppUser, CommercialOfferDraftLine, DraftLine } from "@/lib/types";
 
-import { getActiveCompanyId, LEGACY_COMPANY_ID } from "@/lib/company-context";
+import { clearRememberedCompanies, getActiveCompanyId, LEGACY_COMPANY_ID } from "@/lib/company-context";
 
 export const DRAFT_STORAGE_KEY = "sm-techno-current-invoice";
 export const STOCK_DRAFT_STORAGE_KEY = "sm-techno-stock-invoice-draft";
@@ -277,5 +277,6 @@ export function saveInvoiceFormStateToStorage(state: InvoiceFormState) {
 }
 
 export function clearCurrentUserSessionData() {
-  // Reserved for user-scoped volatile data if it appears later.
+  if (!canUseStorage()) return;
+  clearRememberedCompanies();
 }

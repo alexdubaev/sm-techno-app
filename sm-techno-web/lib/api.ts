@@ -43,7 +43,7 @@ import type {
   Warehouse,
 } from "@/lib/types";
 import { loadAuthTokenFromStorage } from "@/lib/storage";
-import { getActiveCompanyId, LEGACY_COMPANY_ID, type CompanyAccess } from "@/lib/company-context";
+import { getActiveCompanyId, type CompanyAccess } from "@/lib/company-context";
 
 
 export class ApiRequestError extends Error {
@@ -135,6 +135,9 @@ async function fetchWithRetry(
         context.authorization = headers.get("Authorization");
       }
       responseContexts.set(response, context);
+      if (!isSafeGet && response.ok && !["HEAD", "OPTIONS"].includes((init?.method ?? "").toUpperCase())) {
+        invalidateApiCache('data', input);
+      }
       return response;
     } catch (error: unknown) {
       if (timedOut) {
@@ -181,17 +184,51 @@ export function subscribeApiCacheInvalidation(listener: ApiCacheInvalidationList
   return () => { apiCacheInvalidationListeners.delete(listener); };
 }
 
-export function invalidateApiCache(reason: 'data' | 'session' = 'session') {
+// Семейства путей для точечного сброса: запись в одном семействе не трогает кэш остальных.
+// extra: запись в семействе меняет и чужие данные (КП меняют очередь действий CRM и блок КП в заявке).
+const CACHE_FAMILIES: { prefixes: string[]; extra?: string[] }[] = [
+  { prefixes: ['/api/crm', '/api/clients'] },
+  { prefixes: ['/api/commercial-offers'], extra: ['/api/crm', '/api/clients', '/api/requests'] },
+  { prefixes: ['/api/requests'] },
+  { prefixes: ['/api/supply'] },
+];
+
+function pathnameOf(path: string) {
+  return path.split(/[?#]/, 1)[0];
+}
+
+function matchesPrefix(pathname: string, prefix: string) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function cacheKeyPathname(key: string) {
+  return pathnameOf(key.slice(key.indexOf(':') + 1));
+}
+
+// path: путь выполненной записи. Без него (или для путей вне семейств) сбрасывается весь кэш.
+export function invalidateApiCache(reason: 'data' | 'session' = 'session', path?: string) {
   cacheGeneration += 1;
-  getCache.clear();
-  inflightGetRequests.clear();
+  const pathname = path === undefined || reason === 'session' ? undefined : pathnameOf(path);
+  const family = pathname === undefined
+    ? undefined
+    : CACHE_FAMILIES.find(({ prefixes }) => prefixes.some((prefix) => matchesPrefix(pathname, prefix)));
+  if (!family) {
+    getCache.clear();
+    inflightGetRequests.clear();
+  } else {
+    const dropped = [...family.prefixes, ...(family.extra ?? [])];
+    const inFamily = (key: string) => dropped.some((prefix) => matchesPrefix(cacheKeyPathname(key), prefix));
+    for (const key of getCache.keys()) if (inFamily(key)) getCache.delete(key);
+    for (const key of inflightGetRequests.keys()) if (inFamily(key)) inflightGetRequests.delete(key);
+  }
   for (const listener of apiCacheInvalidationListeners) listener(reason);
 }
 
-function canCacheGet(path: string) {
-  const companyId = getActiveCompanyId();
-  if (companyId && companyId !== LEGACY_COMPANY_ID) return false;
-  return typeof window !== "undefined" && !path.startsWith("/api/auth/");
+// SIRNICE кэшируется как СМ ТЕХНО, кроме назначений и распределения клиентов: их свежесть важнее скорости.
+const UNCACHED_PATH = /^\/api\/(auth|crm\/(queue|allocation|distribution))(\/|$)|^\/api\/crm\/clients\/[^/]+\/(allocation|distribution)(\/|$)/;
+
+export function canCacheGet(path: string) {
+  return typeof window !== "undefined" && !UNCACHED_PATH.test(pathnameOf(path));
 }
 
 function readGetCache<T>(url: string): T | undefined {
@@ -493,10 +530,6 @@ export async function requestJsonWithInit<T>(
   }, options);
 
   const data = await parseJsonResponse<T>(response, fallbackMessage);
-
-  if ((init.method ?? "GET").toUpperCase() !== "GET") {
-    invalidateApiCache('data');
-  }
 
   return data;
 }

@@ -61,10 +61,12 @@ function OfferEditorEntry() {
   const search = useSearchParams();
   const raw = search.get("request") ?? "";
   const fromExcel = search.get("source") === "supply-excel";
+  // Открыто из очереди: метка from=crm сохраняется в ссылках на заявку (подпись «К ближайшим событиям»).
+  const fromCrm = search.get("from") === "crm";
   const requestId = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
   const state = useOfferRequest(requestId, companyId, fromExcel);
   if (requestId === null) return <CommercialOfferEditor source={null} />;
-  const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>;
+  const back = <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}${fromCrm ? "&from=crm" : ""}`, companyId)}>Вернуться к заявке</Link>;
   if (state.status !== "ready") {
     return (
       <AppShell>
@@ -101,6 +103,7 @@ function OfferEditorEntry() {
 function ExcelNeedsReview({ excel, requestId, companyId }: {
   excel: Exclude<ExcelOffer, { status: "ready" }>; requestId: number; companyId: string | null;
 }) {
+  const fromCrm = useSearchParams().get("from") === "crm";
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
@@ -137,13 +140,14 @@ function ExcelNeedsReview({ excel, requestId, companyId }: {
           Вернуть на уточнение в снабжение
         </button>}
       </>}
-      <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}`, companyId)}>Вернуться к заявке</Link>
+      <Link className="underline" href={withCompanyNavigation(`/requests?request=${requestId}${fromCrm ? "&from=crm" : ""}`, companyId)}>Вернуться к заявке</Link>
     </section>
   </AppShell>;
 }
 
 function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }) {
   const router = useRouter();
+  const fromCrm = useSearchParams().get("from") === "crm";
   const { companyId, isAdmin } = useAuth();
   const request = source?.request ?? null;
   const companyCatalog = Boolean(companyId && companyId !== LEGACY_COMPANY_ID);
@@ -258,7 +262,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
         result = await createCommercialOfferFromExcel({ ...offer, file: excelFile! });
       }
 
-      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? "?saved=1" : ""}`, companyId));
+      router.push(withCompanyNavigation(`/commercial-offers/${result.offer.id}${request ? `?saved=1${fromCrm ? "&from=crm" : ""}` : ""}`, companyId));
     } catch (requestError: unknown) {
       if (isCatalog && requestError instanceof ApiRequestError && requestError.status === 409 && operationKey.current) {
         // Прежняя отправка уже сохранила КП (ответ сервера потерялся), а форму с тех пор изменили. Новый ключ:
@@ -378,20 +382,21 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
           </div>
           <div className="flex gap-1">
             {request ? (
-              <Link href={withCompanyNavigation(`/requests?request=${request.id}`, companyId)} className="app-action-button app-action-button--xs">
+              <Link href={withCompanyNavigation(`/requests?request=${request.id}${fromCrm ? "&from=crm" : ""}`, companyId)}
+                className="app-action-button app-action-button--xs max-sm:min-h-11">
                 Вернуться к заявке
               </Link>
             ) : null}
             <Link
               href={withCompanyNavigation("/commercial-offers", companyId)}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               Журнал КП
             </Link>
             <button
               type="submit"
               disabled={isSubmitting || isMatching || (request !== null && !canSaveFromRequest)}
-              className="app-action-button app-action-button--xs"
+              className="app-action-button app-action-button--xs max-sm:min-h-11"
             >
               {isSubmitting ? "Формируем..." : request ? "Сохранить КП" : "Сформировать"}
             </button>
@@ -445,14 +450,14 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
                     onFocus={() => setIsClientPickerOpen(true)}
                     disabled={isLoadingClients}
                     placeholder="Поиск по названию, ИНН или КПП"
-                    className="h-[34px] w-full rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 pr-8 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
+                    className="h-[34px] w-full max-sm:h-11 max-sm:text-base rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 pr-8 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
                   />
                   {clientSearch ? (
                     <button
                       type="button"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={handleClientSearchClear}
-                      className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-[14px] leading-none text-[var(--text-secondary)] transition hover:bg-[var(--page-bg)] hover:text-[var(--text-primary)]"
+                      className="absolute right-1 top-1/2 flex h-5 w-5 max-sm:h-10 max-sm:w-10 -translate-y-1/2 items-center justify-center rounded-full text-[14px] leading-none text-[var(--text-secondary)] transition hover:bg-[var(--page-bg)] hover:text-[var(--text-primary)]"
                       aria-label="Очистить клиента"
                     >
                       ×
@@ -521,7 +526,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
                     value={manualClientName}
                     onChange={(event) => setManualClientName(event.target.value)}
                     placeholder="Компания или контакт"
-                    className="h-[34px] w-full rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
+                    className="h-[34px] w-full max-sm:h-11 max-sm:text-base rounded-[10px] border border-[var(--border-color)] bg-white px-2.5 text-[11px] text-[var(--text-primary)] outline-none transition focus:border-[var(--brand-yellow)]"
                   />
                 </label>
               ) : null}
@@ -547,7 +552,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
                 ))}
               </section>}
               {request ? (
-                <label className="flex items-start gap-2 text-[11px] text-[var(--text-primary)]">
+                <label className="flex items-start gap-2 text-[11px] text-[var(--text-primary)] max-sm:min-h-11 max-sm:items-center">
                   <input type="checkbox" className="mt-0.5 h-4 w-4" checked={pricesChecked}
                     onChange={(event) => setPricesChecked(event.target.checked)} />
                   Клиентские цены проверены
@@ -583,7 +588,7 @@ function CommercialOfferEditor({ source }: { source: OfferRequestSource | null }
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="app-action-button app-action-button--xs mt-3"
+                className="app-action-button app-action-button--xs mt-3 max-sm:min-h-11"
               >
                 Выбрать файл
               </button>

@@ -21,6 +21,7 @@ const metrics: FunnelMetric[] = [
   metric({ id: 'supply_response', label: 'Заявка → ответ снабжения', unit: 'hours', value: 3.5, median_hours: 3.5, avg_hours: 4.2, count: 4, denominator: 5 }),
   metric({ id: 'answer_to_send', label: 'Ответ снабжения → первая отправка КП', unit: 'hours', value: 26, median_hours: 26, avg_hours: 30, count: 2, denominator: 4 }),
   metric({ id: 'sent_chains', label: 'Отправленные КП', value: 3, count: 3, sum: 45000 }),
+  metric({ id: 'accepted', label: 'Согласовано', value: 1, count: 1, denominator: 3, sum: 800 }),
   metric({ id: 'paid_conversion', label: 'Конверсия в сверенную оплату', unit: 'percent', value: null, count: 0, denominator: 3, state: 'unverified' }),
   metric({ id: 'no_next_step', label: 'Открытые КП без следующего шага', value: 2, count: 2, sum: 20000 }),
   metric({
@@ -90,6 +91,33 @@ it('asks for the last 7 days by Moscow dates by default and labels each metric w
   expect(within(card).getByText(/медиана 3,5 ч · среднее 4,2 ч/)).toBeInTheDocument();
   expect(within(card).getByText(/Период 30\.11\.2026 — 06\.12\.2026 \(МСК\) · знаменатель: 5 · источник: Источник supply_response/)).toBeInTheDocument();
   expect(within(card).getByText('Основа supply_response')).toBeInTheDocument();
+});
+
+it('shows the manager × overdue block from by_responsible, and nothing without the field', async () => {
+  server.use(http.get('/api/crm/action-queue', () => HttpResponse.json({
+    items: [], counts: {}, stuck_count: 0, responsibles: [], can_filter_responsible: true, generated_at: '',
+    by_responsible: [{ user_id: 2, name: 'Анна Петрова', overdue_callbacks: 3, sent_without_contact: 1, answers_without_offer: 0, offers_in_work: 5 }],
+  })));
+  const first = render(<OfferFunnel />);
+  const block = await screen.findByRole('region', { name: 'Просрочки по менеджерам' });
+  const row = within(block).getByText('Анна Петрова').closest('li') as HTMLElement;
+  expect(within(row).getByText('Просроченные перезвоны').nextElementSibling).toHaveTextContent('3');
+  expect(within(row).getByText('КП в работе').nextElementSibling).toHaveTextContent('5');
+  first.unmount();
+  server.use(http.get('/api/crm/action-queue', () => HttpResponse.json({
+    items: [], counts: {}, stuck_count: 0, responsibles: [], can_filter_responsible: false, generated_at: '',
+  })));
+  render(<OfferFunnel />);
+  await screen.findByText('Заявка → ответ снабжения');
+  expect(screen.queryByRole('region', { name: 'Просрочки по менеджерам' })).toBeNull();
+});
+
+it('shows the «Согласовано» metric with its denominator and opens its list', async () => {
+  render(<OfferFunnel />);
+  const card = (await screen.findByText('Согласовано')).closest('li') as HTMLElement;
+  expect(within(card).getByText(/знаменатель: 3/)).toBeInTheDocument();
+  await userEvent.setup().click(within(card).getByRole('button', { name: /1/ }));
+  await waitFor(() => expect(calls.some((query) => query.get('metric') === 'accepted' && query.get('items'))).toBe(true));
 });
 
 it('shows «Не сверено» instead of a conversion number and a «Нет данных» state', async () => {

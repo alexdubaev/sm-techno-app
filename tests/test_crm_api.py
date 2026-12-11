@@ -608,6 +608,89 @@ class CrmApiTest(unittest.TestCase):
         self.assertEqual(owner_items[shared_id]["workOwners"], other_items[shared_id]["workOwners"])
         self.assertNotIn("username", owner_items[shared_id]["workOwners"][0])
 
+    def reference_client_rows(self, query: dict[str, str]) -> list[dict]:
+        """Per-client assembly that predates the batched list, used as the expected shape."""
+        repo = CrmRepository(self.service.db)
+        actor_id = self.owner_id
+        primary_only = query.get("primaryOnly") == "true"
+        tab_id = int(query["tabId"]) if "tabId" in query else None
+        cards = [card for card in repo.list_cards_for_actor(
+            actor_id=actor_id, owner_id=actor_id, tab_id=tab_id, primary_only=primary_only) if bool(card.get("is_buyer"))]
+        ids = [int(card["id"]) for card in cards]
+        work_owners = repo.list_active_work_owners_for_client_ids(ids) if primary_only else {}
+        contacts = repo.list_contacts_for_client_ids_for_actor(actor_id=actor_id, owner_id=actor_id, client_ids=ids)
+        rows = []
+        for card in cards:
+            client_id = int(card["id"])
+            assignment = repo.get_assignment_for_actor(actor_id=actor_id, owner_id=actor_id, client_id=client_id)
+            tab = repo.get_tab_for_actor(actor_id=actor_id, owner_id=actor_id, tab_id=int(assignment["tab_id"])) if assignment else None
+            version = repo.get_card_version_for_actor(actor_id=actor_id, owner_id=actor_id, client_id=client_id)
+            preference = repo.get_row_preference_for_actor(
+                actor_id=actor_id, owner_id=actor_id, tab_id=int(assignment["tab_id"]), client_id=client_id) if assignment else None
+            primary = repo.get_primary_row_preference_for_actor(
+                actor_id=actor_id, owner_id=actor_id, client_id=client_id) if primary_only else None
+            rows.append(stock_sync_api._serialize_crm_client(
+                card, assignment, tab, version=version, row_preference=preference, primary_row_preference=primary,
+                work_owners=work_owners.get(client_id), contacts=contacts.get(client_id, [])))
+        return rows
+
+    def test_client_list_is_assembled_in_batches_with_the_same_json_as_before(self) -> None:
+        tab = self.client.post("/api/crm/tabs", json={"name": "Вторая"}).json()["tab"]
+        created = []
+        for index in range(4):
+            created.append(self.client.post("/api/crm/clients", json={
+                "documentName": f"Пакетный {index}", "contactPerson": f"Контакт {index}", "phone": f"+7 900 000 00 0{index}",
+            }).json()["client"]["id"])
+        for index, client_id in enumerate(created[:3]):
+            self.link_primary_client(client_id, 1300 + index)
+        self.assertEqual(200, self.client.post(f"/api/crm/clients/{created[1]}/move", json={"tabId": tab["id"]}).status_code)
+        work_tab = self.client.get("/api/crm/tabs").json()["items"][0]["id"]
+        self.assertEqual(200, self.client.put(
+            f"/api/crm/clients/{created[0]}/row-preference",
+            json={"tabId": work_tab, "colorKey": "blue", "expectedOrderVersion": self.client.get(
+                f"/api/crm/clients?tabId={work_tab}").json()["items"][0]["rowPreference"]["orderVersion"]}).status_code)
+        new_fields = ("lastContactAt", "lastContactOutcome")
+        per_client = ("get_assignment_for_actor", "get_tab_for_actor", "get_card_version_for_actor",
+                      "get_row_preference_for_actor", "get_primary_row_preference_for_actor")
+        for query in ({}, {"tabId": str(work_tab)}, {"tabId": str(tab["id"])}, {"primaryOnly": "true"}):
+            with self.subTest(query=query):
+                guards = [patch.object(CrmRepository, name, side_effect=AssertionError(name)) for name in per_client]
+                for guard in guards:
+                    guard.start()
+                try:
+                    response = self.client.get("/api/crm/clients", params=query)
+                finally:
+                    for guard in guards:
+                        guard.stop()
+                self.assertEqual(200, response.status_code, response.text)
+                strip = lambda item: {key: value for key, value in item.items() if key not in new_fields}
+                actual = [strip(item) for item in response.json()["items"]]
+                self.assertEqual([strip(item) for item in self.reference_client_rows(query)], actual)
+                self.assertTrue(actual)
+
+    def test_client_list_reads_do_not_open_write_transactions_or_create_version_rows(self) -> None:
+        client_id = self.client.post("/api/crm/clients", json={"documentName": "Без версии"}).json()["client"]["id"]
+        with self.service.db.transaction() as conn:
+            conn.execute("DELETE FROM crm_sync_state WHERE crm_client_id = ?", (client_id,))
+        listed = self.client.get("/api/crm/clients")
+        self.assertEqual(200, listed.status_code)
+        self.assertEqual([1], [item["version"] for item in listed.json()["items"] if item["id"] == client_id])
+        with self.service.db.connect() as conn:
+            self.assertEqual(0, conn.execute("SELECT COUNT(*) FROM crm_sync_state WHERE crm_client_id = ?", (client_id,)).fetchone()[0])
+
+    def test_client_list_reports_last_contact_date_without_outcome_for_the_legacy_company(self) -> None:
+        silent, called = (self.client.post("/api/crm/clients", json={"documentName": name}).json()["client"]["id"]
+                          for name in ("Без звонков", "Со звонком"))
+        self.assertEqual(201, self.client.post(
+            f"/api/crm/clients/{called}/events", json={"kind": "call", "body": "Согласовали сроки."}).status_code)
+        listed = {item["id"]: item for item in self.client.get("/api/crm/clients").json()["items"]}
+        self.assertIsNone(listed[silent]["lastContactAt"])
+        self.assertIsNone(listed[silent]["lastContactOutcome"])
+        events = self.client.get(f"/api/crm/clients/{called}/events").json()["items"]
+        self.assertEqual(events[-1]["createdAt"], listed[called]["lastContactAt"])
+        self.assertIsNone(listed[called]["lastContactOutcome"])
+        self.assertEqual("owner", events[-1]["authorName"])
+
     def test_primary_work_owner_survives_move_and_disappears_after_archive_or_admin_deletion(self) -> None:
         moved_id = self.client.post("/api/crm/clients", json={"documentName": "Перемещённый"}).json()["client"]["id"]
         archived_id = self.client.post("/api/crm/clients", json={"documentName": "Архивный"}).json()["client"]["id"]

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ComponentProps } from 'react';
+import { usePathname } from 'next/navigation';
 import { ApiRequestError } from '@/lib/api';
 import { useAuth } from '@/components/auth-provider';
 import { MAIL_CHANGED_EVENT, mailRequest, type MailUnread } from '@/lib/mail';
@@ -15,8 +16,11 @@ export function CrmCountBadge(props: ComponentProps<'span'>) {
 export function MailUnreadBadge() {
   const { companyId, user } = useAuth();
   const [display, setDisplay] = useState<DisplayCount | null>(null);
+  // Пока открыт раздел почты, счётчик знает сама почта: бейдж не опрашивает backend.
+  const pathname = usePathname();
+  const inMail = pathname === '/crm/mail' || Boolean(pathname?.startsWith('/crm/mail/'));
   useEffect(() => {
-    if (!companyId || !user?.id) return;
+    if (!companyId || !user?.id || inMail) return;
     const currentCompany = companyId;
     const currentUser = user.id;
     const key = storageKey(currentCompany, currentUser);
@@ -92,7 +96,7 @@ export function MailUnreadBadge() {
       channel?.close();
       window.removeEventListener(MAIL_CHANGED_EVENT, onVisibility);
     };
-  }, [companyId, user?.id]);
+  }, [companyId, user?.id, inMail]);
 
   if (!companyId || !user?.id || !display || display.companyId !== companyId || display.userId !== user.id) return null;
   return <CrmCountBadge aria-label={display.stale ? display.count === null ? 'Связь с почтой недоступна' : `Непрочитанных писем: ${display.count}, данные устарели` : `Непрочитанных писем: ${display.count}`}

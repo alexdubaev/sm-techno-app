@@ -9,6 +9,8 @@ export type AppNavItem = {
   adminOnly?: boolean;
   requiresWrite?: boolean;
   supplyBoard?: boolean;
+  // Работает только с 1С: в компании без 1С (SIRNICE) пункт скрыт.
+  requiresOnec?: boolean;
   isActive?: (pathname: string) => boolean;
   Icon: (props: SVGProps<SVGSVGElement>) => ReactNode;
 };
@@ -38,6 +40,7 @@ export const navigationGroups: AppNavGroup[] = [
       },
       {
         href: '/work-with-invoice',
+        requiresOnec: true,
         requiresWrite: true,
         label: 'Работа со счетом',
         mobileIcon: '/mobile-icons/invoice-work.webp',
@@ -45,6 +48,7 @@ export const navigationGroups: AppNavGroup[] = [
       },
       {
         href: '/orders',
+        requiresOnec: true,
         label: 'Заказы',
         mobileIcon: '/mobile-icons/orders.webp',
         Icon: ClipboardIcon,
@@ -117,6 +121,7 @@ export const navigationGroups: AppNavGroup[] = [
     items: [
       {
         href: '/references',
+        requiresOnec: true,
         label: 'Справочники',
         mobileIcon: '/mobile-icons/references.webp',
         Icon: BookIcon,

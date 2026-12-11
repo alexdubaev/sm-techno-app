@@ -11,9 +11,18 @@ export const CLOSE_REASON_LABELS: Record<CloseReason, string> = {
   no_part: 'Нет детали',
   no_answer: 'Нет ответа',
   not_fit: 'Не подошло',
+  won: 'Выиграно / счёт выставлен',
 };
 
 export const CLOSE_REASONS = Object.keys(CLOSE_REASON_LABELS) as CloseReason[];
+
+/** Причины закрытия для шторки: «Выиграно» — только у согласованного КП (сервер проверяет то же самое). */
+export function closeReasonsFor(stage: OfferStage | undefined): CloseReason[] {
+  return CLOSE_REASONS.filter((reason) => reason !== 'won' || stage === 'accepted');
+}
+
+/** Причины потери: «Выиграно» потерей не считается. */
+export const LOSS_REASONS = CLOSE_REASONS.filter((reason) => reason !== 'won');
 
 export const BUCKET_LABELS: Record<ActionBucket, string> = {
   answer_no_offer: 'Ответ есть, КП нет',

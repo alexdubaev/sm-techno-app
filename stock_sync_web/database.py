@@ -528,6 +528,7 @@ class WebDatabase(Database):
         ("2026-12-08-incoming-mail-draft-workflow-v1", "_add_incoming_mail_draft_workflow"),
         ("2026-12-08-incoming-mail-activation-v1", "_add_incoming_mail_activation"),
         ("2026-12-08-incoming-mail-reply-v1", "_add_incoming_mail_reply"),
+        ("2026-12-11-offer-close-won-v1", "_add_offer_close_won"),
     )
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH, *, initialize: bool = True) -> None:
@@ -625,6 +626,11 @@ class WebDatabase(Database):
         from stock_sync_web.offer_actions import migrate
         migrate(conn)
 
+    @staticmethod
+    def _add_offer_close_won(conn: sqlite3.Connection) -> None:
+        from stock_sync_web.offer_actions import migrate_close_won
+        migrate_close_won(conn)
+
     def initialize(self) -> None:
         super().initialize()
         conn = self.connect()
@@ -714,6 +720,9 @@ class WebDatabase(Database):
 
     @staticmethod
     def _migration_target_is_present(conn: sqlite3.Connection, version: str) -> bool:
+        if version == "2026-12-11-offer-close-won-v1":
+            from stock_sync_web.offer_actions import close_won_present
+            return close_won_present(conn)
         if version == "2026-12-08-incoming-mail-reply-v1":
             from stock_sync_web.incoming_mail_reply import migration_present
             return migration_present(conn)
