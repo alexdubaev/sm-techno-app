@@ -567,6 +567,17 @@ export type ActionQueue = {
   generated_at: string;
 };
 
+/** Сводка главной CRM: ответ /api/crm/home-summary. Даты недели — московские, YYYY-MM-DD, от старой к сегодняшней. */
+export type CrmHomeSummary = {
+  scope: "mine" | "company";
+  generated_at: string;
+  today: {
+    calls: number; reminders_done: number; offers_sent: number; done: number; reminders_due: number; reminders_overdue: number;
+  };
+  week: { calls: number; calls_by_day: { date: string; count: number }[] };
+  clients: { total: number; stale_30d: number; never_contacted: number };
+};
+
 export type GeneratedDocument = {
   id: number;
   documentType: "contract" | "specification";

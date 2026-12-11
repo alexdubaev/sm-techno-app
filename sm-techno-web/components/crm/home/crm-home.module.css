@@ -1,0 +1,390 @@
+/* Главная CRM. Цвета берутся из переменных CRM (--crm-*) и общей темы, глянцевая тема подхватывается через них. */
+.home {
+  --home-danger: var(--crm-overdue-mark, #d33c3c);
+  --home-danger-text: var(--crm-overdue-text, #8f1d1d);
+  --home-today: var(--crm-today, #a15c07);
+  --home-ok: #1f8a5b;
+  --home-track: var(--crm-track, color-mix(in srgb, var(--brand-dark, #07162e) 14%, transparent));
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
+.header {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  padding: 0.25rem 0.25rem 0;
+}
+
+.title {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.375rem;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.chip {
+  display: inline-flex;
+  min-height: 1.5rem;
+  max-width: 100%;
+  align-items: center;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.liveDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--home-ok);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--home-ok) 50%, transparent);
+  animation: pulse 2.4s ease-out infinite;
+}
+
+.liveDotStale { background: var(--home-today); animation: none; }
+
+.quickLink {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.quickRequest { display: none; }
+
+.tiles {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Плитки одной строки одной высоты, даже когда у одной подпись длиннее. */
+.tiles > li { display: grid; min-width: 0; }
+
+.tile {
+  position: relative;
+  display: grid;
+  height: 100%;
+  min-width: 0;
+  min-height: 6.5rem;
+  align-content: start;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tile:hover { transform: translateY(-1px); }
+.tile:focus-visible { outline: 3px solid var(--brand-yellow); outline-offset: 2px; }
+
+.tileDanger { border-color: color-mix(in srgb, var(--home-danger) 45%, transparent) !important; }
+.tileDanger::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--home-danger);
+}
+
+.tileLabel {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.tileValue {
+  min-height: 2rem;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.tileValueDanger { color: var(--home-danger-text); }
+.tileValueMoney { font-size: 1.375rem; }
+
+.pop { display: inline-block; animation: pop 0.45s ease-out; }
+
+.tileSub {
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.progress {
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--home-track);
+}
+
+.progressFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--home-ok);
+  transition: width 0.6s ease;
+}
+
+.skeleton {
+  display: block;
+  height: 1.75rem;
+  width: 4rem;
+  border-radius: 0.5rem;
+  background: linear-gradient(90deg, var(--home-track), color-mix(in srgb, var(--home-track) 40%, transparent), var(--home-track));
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+.skeletonLine { height: 0.875rem; width: 70%; }
+
+.columns {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.panelHead {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.panelTitle {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.125rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.panelNote { font-size: 0.8125rem; color: var(--text-secondary); }
+
+.segments {
+  margin: 0;
+  display: flex;
+  height: 0.75rem;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--home-track);
+}
+
+.segment {
+  min-width: 0;
+  flex-basis: 0;
+  transition: flex-grow 0.6s ease;
+}
+
+.segmentOverdue { background: var(--home-danger); }
+.segmentToday { background: var(--brand-yellow, #ffc400); }
+.segmentAnswers { background: #3b82f6; }
+.segmentInvoice { background: var(--home-ok); }
+.segmentOther { background: color-mix(in srgb, var(--text-secondary) 45%, transparent); }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+
+.legendItem { display: inline-flex; align-items: center; gap: 0.375rem; }
+.legendDot { width: 0.625rem; height: 0.625rem; border-radius: 50%; }
+.legendCount { font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.list {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.listItem { min-width: 0; animation: enter 0.35s ease-out; }
+
+.eventLink {
+  display: flex;
+  min-height: 4rem;
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.eventIcon {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  place-items: center;
+  border-radius: var(--app-control-radius, 12px);
+}
+
+.eventText { display: grid; min-width: 0; flex: 1; }
+.eventLabel { overflow: hidden; font-size: 0.875rem; font-weight: 700; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.eventSub { overflow: hidden; font-size: 0.8125rem; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+
+.more {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.empty {
+  padding: 1rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.alert { margin: 0; font-size: 0.875rem; color: var(--home-danger-text); }
+
+.side { display: grid; min-width: 0; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+
+.stat {
+  display: flex;
+  min-height: 2.75rem;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.statText { display: grid; min-width: 0; }
+.statLabel { font-size: 0.875rem; font-weight: 700; line-height: 1.25; }
+.statHint { font-size: 0.8125rem; color: var(--text-secondary); }
+.statValue { flex: none; font-size: 1.375rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.statValueDanger { color: var(--home-danger-text); }
+
+.week {
+  margin: 0;
+  display: grid;
+  height: 7rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: end;
+  gap: 0.375rem;
+}
+
+.weekDay { display: grid; height: 100%; min-width: 0; grid-template-rows: auto 1fr auto; justify-items: center; gap: 0.125rem; }
+.weekCount { font-size: 0.75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.weekBarBox { display: flex; width: 100%; align-items: flex-end; justify-content: center; }
+
+.weekBar {
+  width: min(100%, 1.75rem);
+  min-height: 3px;
+  border-radius: 6px 6px 2px 2px;
+  background: color-mix(in srgb, var(--text-secondary) 38%, transparent);
+  transition: height 0.6s ease;
+}
+
+.weekBarToday { background: var(--brand-yellow, #ffc400); }
+.weekLabel { font-size: 0.75rem; color: var(--text-secondary); text-transform: lowercase; }
+.weekLabelToday { color: var(--text-primary); font-weight: 800; }
+
+.bars { display: grid; gap: 0.625rem; margin: 0; padding: 0; list-style: none; }
+.barRow { display: grid; min-width: 0; gap: 0.25rem; color: inherit; text-decoration: none; }
+.barHead { display: flex; min-width: 0; justify-content: space-between; gap: 0.5rem; font-size: 0.875rem; }
+.barName { min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.barValue { flex: none; font-weight: 800; font-variant-numeric: tabular-nums; }
+.barTrack { height: 0.5rem; overflow: hidden; border-radius: 999px; background: var(--home-track); }
+.barFill { display: block; height: 100%; border-radius: inherit; background: var(--brand-yellow, #ffc400); transition: width 0.6s ease; }
+.barFillDanger { background: var(--home-danger); }
+.teamTrack { display: block; height: 0.5rem; overflow: hidden; border-radius: 999px; background: var(--home-track); transition: width 0.6s ease; }
+.barNote { font-size: 0.8125rem; color: var(--text-secondary); }
+.rowLink { min-height: 2.75rem; align-content: center; }
+
+@keyframes pop { from { opacity: 0.2; transform: translateY(4px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--home-ok) 50%, transparent); }
+  70% { box-shadow: 0 0 0 0.4rem transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+@media (min-width: 48rem) {
+  .home { gap: 1rem; padding-bottom: 1rem; }
+  .header { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.5rem 1rem; }
+  .title { font-size: 1.75rem; }
+  .quickRequest { display: inline-flex; }
+  .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
+  .tile { padding: 1rem; min-height: 7.25rem; }
+  .tileValue { font-size: 2rem; }
+  .tileValueMoney { font-size: 1.625rem; }
+  .panel { padding: 1rem; }
+}
+
+@media (min-width: 64rem) {
+  .columns { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1rem; }
+  .side { position: sticky; top: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop, .listItem, .liveDot, .skeleton { animation: none; }
+  .segment, .progressFill, .weekBar, .barFill, .teamTrack, .tile { transition: none; }
+}

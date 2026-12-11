@@ -43,6 +43,7 @@ OBSERVER_READ_ROUTES = frozenset({
     "/api/crm/manager-activity",
     "/api/crm/action-queue",
     "/api/crm/offer-funnel",
+    "/api/crm/home-summary",
     "/api/crm/reminders",
     "/api/crm/reminders/due",
     "/api/crm/export",

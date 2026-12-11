@@ -72,6 +72,7 @@ from stock_sync_web.request_offers import RequestOfferLink, create_request_offer
 from stock_sync_web.offer_actions import OfferActions, default_offer_state
 from stock_sync_web.action_queue import ACTION_BUCKETS, ActionQueue
 from stock_sync_web.offer_acceptance import OfferAcceptance
+from stock_sync_web.crm_home_summary import CrmHomeSummary
 from stock_sync_web.offer_funnel import OfferFunnel
 from stock_sync_web.database import CommercialOfferDeleteBlocked
 from stock_sync_web.crm_repository import CrmRepository
@@ -2908,6 +2909,11 @@ def get_crm_action_queue(
     if bucket is not None and bucket not in ACTION_BUCKETS:
         raise HTTPException(status_code=422, detail="Неизвестная группа очереди.")
     return ActionQueue(context).build(bucket=bucket, responsible_id=responsible_id, only_stuck=only_stuck)
+
+
+@app.get("/api/crm/home-summary")
+def get_crm_home_summary(context: CompanyContext = Depends(_get_company_context)) -> dict[str, Any]:
+    return CrmHomeSummary(context).build()
 
 
 @app.delete("/api/commercial-offers/{offer_id}")

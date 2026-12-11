@@ -62,7 +62,8 @@ test('both companies keep CRM actions reachable at the available width', async (
 
   for (const company of [items.find(company => company.isLegacy)!, items.find(company => company.name === 'SIRNICE')!]) {
     await page.goto(`/crm?companyId=${company.id}`);
-    const attention = main.getByRole('region', { name: 'Требуют внимания' });
+    // Плитки занимают всю ширину главной: их правый край совпадает с краем навигации.
+    const attention = main.getByRole('list', { name: 'Ключевые показатели' });
     await expect(attention).toBeVisible();
     const [panelBox, navBox] = await Promise.all([attention.boundingBox(), nav.boundingBox()]);
     expect(Math.abs(panelBox!.x + panelBox!.width - navBox!.x - navBox!.width)).toBeLessThanOrEqual(1);
