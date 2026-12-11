@@ -3,6 +3,7 @@ import type {
   AppUser,
   ActionBucket,
   ActionQueue,
+  CrmHomeSummary,
   CloseReason,
   FunnelMetricId,
   OfferAcceptanceState,
@@ -1689,6 +1690,15 @@ export async function fetchActionQueue(
     `/api/crm/action-queue${suffix}`,
     { headers: { "X-Company-Id": companyId }, signal },
     "Не удалось загрузить очередь действий.",
+  );
+}
+
+/** Сводка главной CRM: числа за сегодня и неделю, клиенты без звонка. Компания — заголовком. */
+export async function fetchCrmHomeSummary(companyId: string, signal?: AbortSignal): Promise<CrmHomeSummary> {
+  return requestJsonWithInit<CrmHomeSummary>(
+    "/api/crm/home-summary",
+    { headers: { "X-Company-Id": companyId }, signal },
+    "Не удалось загрузить сводку CRM.",
   );
 }
 

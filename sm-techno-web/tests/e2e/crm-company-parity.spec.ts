@@ -116,6 +116,25 @@ async function installCrmFixture(page: Page, user: { id: number }) {
         return respond({ statuses: [] });
       case `/api/crm/clients/${local.id}/deals`:
         return respond({ items: [], offers: [], invoices: [], payments: [] });
+      case '/api/crm/home-summary': {
+        const day = (offset: number) => new Date(Date.UTC(2026, 11, 5 + offset)).toISOString().slice(0, 10);
+        return respond({
+          scope: 'company', generated_at: created,
+          today: { calls: 0, reminders_done: 0, offers_sent: 0, done: 0, reminders_due: 0, reminders_overdue: 0 },
+          week: { calls: 0, calls_by_day: [0, 1, 2, 3, 4, 5, 6].map((offset) => ({ date: day(offset), count: 0 })) },
+          clients: { total: 0, stale_30d: 0, never_contacted: 0 },
+        });
+      }
+      case '/api/crm/action-queue':
+        return respond({
+          items: [], counts: { answer_no_offer: 0, offer_not_sent: 0, contact_due: 0, accepted_no_invoice: 0, contact_due_urgent: 0 },
+          stuck_count: 0, responsibles: [], can_filter_responsible: false, generated_at: created, by_responsible: [],
+        });
+      case '/api/crm/offer-funnel':
+        return respond({
+          company_name: '', start: '2026-12-01', end: '2026-12-11', metrics: [],
+          coverage: { requests_since: null, request_offer_links_since: null, sent_offers: 0, legacy_first_sent: 0, note: '' },
+        });
       case '/api/crm/reminders':
       case '/api/crm/reminders/due':
       case `/api/crm/clients/${local.id}/audit`:
@@ -126,6 +145,21 @@ async function installCrmFixture(page: Page, user: { id: number }) {
         return route.fallback();
     }
   });
+}
+
+/** Главная CRM одинакова в обеих компаниях: заголовок дня, четыре плитки, «План дня», воронка и команда. */
+async function expectHome(page: Page) {
+  await expect(page.getByRole('heading', { level: 1, name: /^Сегодня,/ })).toBeVisible();
+  const tiles = page.getByRole('list', { name: 'Ключевые показатели' });
+  for (const name of ['Просрочено', 'На сегодня', 'Заявки', 'КП в работе']) {
+    await expect(tiles.getByRole('link', { name: new RegExp(`^${name}:`) })).toBeVisible();
+  }
+  const plan = page.getByRole('region', { name: 'План дня' });
+  await expect(plan).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Воронка КП/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Команда · просрочки' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  return plan;
 }
 
 function listSelector(workspace: Locator) {
@@ -197,17 +231,21 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
     if (/\/api\/crm\/(clients|tabs)(?:\?|$)/.test(request.url())) clientDataRequests += 1;
   });
   await page.goto(`/crm?companyId=${legacyId}`);
-  const attention = page.getByRole('region', { name: 'Требуют внимания' });
-  await expect(attention.getByRole('link', { name: /Новое сообщение.*1042/ }))
+  const plan = await expectHome(page);
+  const events = plan.getByRole('list', { name: 'Дела по срочности' });
+  await expect(events.getByRole('link', { name: /Новое сообщение.*1042/ }))
     .toHaveAttribute('href', `/requests?request=1042&tab=chat&message=17&from=crm&companyId=${legacyId}`);
-  await expect(attention.getByRole('link', { name: /Ответ готов.*1038/ })).toBeVisible();
-  await expect(attention.getByRole('link', { name: /Просрочено.*Коронки ковша/ })).toHaveAttribute('href', /tab=card/);
-  await expect(attention.getByRole('link', { name: /Прочитанный ответ/ })).toHaveCount(0);
-  await expect(attention.getByRole('link')).toHaveCount(3);
+  await expect(events.getByRole('link', { name: /Ответ готов.*1038/ })).toBeVisible();
+  await expect(events.getByRole('link', { name: /Просрочено.*Коронки ковша/ })).toHaveAttribute('href', /tab=card/);
+  await expect(events.getByRole('link', { name: /Прочитанный ответ/ })).toHaveCount(0);
+  await expect(events.getByRole('link')).toHaveCount(3);
+  // Просроченная заявка идёт первой, и она же попадает в плитку «Просрочено».
+  await expect(events.getByRole('link').first()).toHaveAccessibleName(/Просрочено.*Коронки ковша/);
+  await expect(page.getByRole('list', { name: 'Ключевые показатели' }).getByRole('link', { name: /^Просрочено: 1\. 1 заявка/ })).toBeVisible();
   const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
   await expect(fab).toHaveAttribute('href', `/requests?new=1&from=crm&companyId=${legacyId}`);
   await expect(fab).toBeInViewport();
-  const overflow = await attention.getByRole('link').evaluateAll((links) => links.map((link) => {
+  const overflow = await events.getByRole('link').evaluateAll((links) => links.map((link) => {
     const panel = link.closest('section')!.getBoundingClientRect();
     return link.getBoundingClientRect().right - panel.right;
   }));
@@ -219,6 +257,10 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
     .toHaveAttribute('href', `/requests?companyId=${legacyId}`);
   await expect(sections.getByRole('link', { name: 'Снабжение', exact: true }))
     .toHaveAttribute('href', `/supply?companyId=${legacyId}`);
+  // Полная очередь `queue=all` остаётся прежним экраном с лентой «Требуют внимания» и её фильтрами.
+  await page.goto(`/crm?companyId=${legacyId}&queue=all`);
+  const attention = page.getByRole('region', { name: 'Требуют внимания' });
+  await expect(attention.getByRole('link')).toHaveCount(3);
   await page.getByRole('button', { name: 'Фильтры событий' }).click();
   await page.getByRole('button', { name: 'Сообщения', exact: true }).click();
   await expect(attention.getByRole('link')).toHaveCount(1);
@@ -243,7 +285,8 @@ test('company admins share the mobile CRM and SIRNICE can add, archive and resto
   await form.getByRole('button', { name: 'Закрыть форму' }).click();
 
   await page.goto(`/crm?companyId=${sirniceId}`);
-  await expect(attention.getByText('Нет событий, требующих внимания.')).toBeVisible();
+  const sirnicePlan = await expectHome(page);
+  await expect(sirnicePlan.getByText('На сегодня всё сделано')).toBeVisible();
   await sections.getByRole('link', { name: 'Клиенты', exact: true }).click();
   await expect(selector).toHaveText('Клиенты · Активные');
   await checkSearch(workspace, localClient);

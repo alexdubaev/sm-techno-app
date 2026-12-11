@@ -405,19 +405,18 @@ for (const company of companies) {
       for (const index of [1, 2, 3]) await stockOffer(manager, company, `FAB ${company.slug} ${index}`);
       await login(page, 'operator', 'operator-e2e-password');
 
-      // Общая CRM и старая ссылка очереди используют одну главную; нижний safe space выводит крайние действия над доком.
+      // Главная CRM: заголовок дня, четыре плитки и «План дня» с карточками очереди и их действиями.
       await page.goto(`/crm?companyId=${manager.companyId}`);
-      const panel = page.getByRole('region', { name: 'Требует действия' });
+      await expect(page.getByRole('heading', { level: 1, name: /^Сегодня,/ })).toBeVisible();
+      const tiles = page.getByRole('list', { name: 'Ключевые показатели' });
+      for (const name of ['Просрочено', 'На сегодня', 'Заявки', 'КП в работе']) {
+        await expect(tiles.getByRole('link', { name: new RegExp(`^${name}:`) })).toBeVisible();
+      }
+      const panel = page.getByRole('region', { name: 'План дня' });
       const fab = page.getByRole('link', { name: 'Новая заявка', exact: true });
       await expect(panel.getByRole('article').first()).toBeVisible();
-      const taskTypes = panel.getByRole('group', { name: 'Тип задачи' });
-      const taskButtons = taskTypes.getByRole('button');
-      await expect(taskButtons).toHaveCount(5);
-      await expect(taskTypes.getByRole('button', { name: /^КП готово, не отправлено ·/ })
-        .getByText(/^Не отправлено ·/)).toBeVisible();
-      const taskRows = () => taskButtons.evaluateAll((buttons) =>
-        new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top))).size);
-      await expect.poll(taskRows).toBe(2);
+      await expect(panel.getByRole('article').first().locator('[data-action-row]')).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await expect(fab).toBeVisible();
       await expect(fab).toHaveCSS('border-radius', '12px');
       const dockGap = (button: Locator) => button.evaluate((element) => {
@@ -431,8 +430,7 @@ for (const company of companies) {
       const originalViewport = page.viewportSize()!;
       await page.setViewportSize({ width: 320, height: originalViewport.height });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-      await expect.poll(taskRows).toBe(2);
-      await expect(panel.getByRole('heading', { name: 'Требует действия' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /^Сегодня,/ })).toBeVisible();
       await expect(fab).toBeVisible();
       await page.setViewportSize(originalViewport);
       // Конец очереди: крайние действия остаются над зоной FAB и нижним доком.
@@ -441,7 +439,7 @@ for (const company of companies) {
       await expect(fab).toBeVisible();
       await expect.poll(() => onTop(fab)).toBe(true);
 
-      // Старый адрес оставляет FAB доступной и открывает полный список на той же главной.
+      // Полная очередь (`queue=all`) остаётся прежним экраном: FAB доступна, список раскрыт.
       await page.goto(queuePath(manager));
       const cards = page.getByRole('article');
       await expect(cards.first()).toBeVisible();
@@ -469,10 +467,11 @@ for (const company of companies) {
         await page.goto(route);
         await expect(ready).toBeVisible();
         await page.waitForLoadState('networkidle');
-        await page.screenshot({ path: path.join(screenshotDir, `${company.slug}-${name}-${width}.png`), fullPage: true });
+        await page.screenshot({ path: path.join(screenshotDir, `${company.slug}-${name}-${width}.png`), fullPage: true, animations: 'disabled' });
       };
       await shot(queuePath(manager), 'actions', card(page, record.request_number));
-      await shot(`/crm?companyId=${manager.companyId}`, 'crm-panel', page.getByRole('heading', { name: 'Требует действия' }));
+      // Главная готова, когда у плиток появились числа, а не заглушки загрузки.
+      await shot(`/crm?companyId=${manager.companyId}`, 'crm-panel', page.getByRole('link', { name: /^КП в работе: \d/ }));
       await shot(`/commercial-offers?companyId=${manager.companyId}`, 'journal', page.getByRole('link', { name: /^КП-/ }).first());
     });
   });

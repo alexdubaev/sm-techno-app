@@ -19,6 +19,7 @@ export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: 
   const [queue, setQueue] = useState<ActionQueue | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
 
@@ -27,6 +28,7 @@ export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: 
     fetchActionQueue(companyId, { bucket, responsibleId, onlyStuck }, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setQueue(result);
+      setLoadedAt(Date.now());
       setError('');
     }, (failure: unknown) => {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Не удалось загрузить очередь действий.');
@@ -56,5 +58,5 @@ export function useActionQueue({ companyId, bucket, responsibleId, onlyStuck }: 
     };
   }, [reload]);
 
-  return { data: queue, loading, error, reload };
+  return { data: queue, loading, error, reload, loadedAt };
 }

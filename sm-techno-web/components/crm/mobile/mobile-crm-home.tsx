@@ -7,15 +7,12 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ActionQueuePanel } from '@/components/crm/action-queue/action-queue-panel';
 import { CrmFab } from '@/components/crm/crm-fab';
+import { eventHref, getEvents, type EventKind } from '@/components/crm/home/attention-events';
 import type { RequestRecord } from '@/components/requests/request-board';
-import { dueView, managerStatus, sortByUrgency, urgencyRank } from '@/components/requests/request-status';
-import { readObservedRequest } from '@/components/supply/supply-api';
 import { requestJsonWithInit } from '@/lib/api';
 import { withCompanyContext } from '@/lib/company-context';
 
 type Listing = { requests: RequestRecord[]; can_create: boolean };
-type EventKind = 'overdue' | 'answer' | 'message' | 'soon';
-type AttentionEvent = { kind: EventKind; request: RequestRecord; unread: number; label: string };
 type FilterValue = 'all' | 'message' | 'answer' | 'deadline';
 
 const filters: { value: FilterValue; label: string }[] = [
@@ -29,51 +26,7 @@ const eventIcons = { overdue: AlarmClock, soon: Clock, message: MessageCircle, a
 const eventBadges: Record<EventKind, string> = {
   overdue: 'crm-badge--overdue', soon: 'crm-badge--due', answer: 'crm-badge--ready', message: '',
 };
-// Ранг срочности (request-status.ts) → событие строки. Ранг 4 внимания не требует.
-const kindOfRank: Partial<Record<number, EventKind>> = { 0: 'overdue', 1: 'answer', 2: 'message', 3: 'soon' };
 const control = 'app-action-button app-action-button--secondary';
-
-function messagesLabel(count: number) {
-  if (count <= 1) return 'Новое сообщение';
-  const tail = count % 100;
-  const last = count % 10;
-  const word = tail >= 11 && tail <= 14 ? 'новых сообщений'
-    : last === 1 ? 'новое сообщение'
-      : last >= 2 && last <= 4 ? 'новых сообщения' : 'новых сообщений';
-  return `${count} ${word}`;
-}
-
-/** Одна строка на заявку: её самое срочное событие, порядок из sortByUrgency. */
-function getEvents(requests: RequestRecord[], companyId: string, userId: number, isObserver: boolean, now: Date): AttentionEvent[] {
-  const counted = requests.map((request) => ({
-    ...request,
-    unread_count: isObserver
-      ? Math.max(0, (request.personal_message_count ?? 0) - readObservedRequest(companyId, userId, request.id))
-      : request.unread_count ?? 0,
-  }));
-  const events: AttentionEvent[] = [];
-  for (const request of sortByUrgency(counted, now)) {
-    const kind = kindOfRank[urgencyRank(request, now)];
-    if (!kind) continue;
-    const unread = request.unread_count;
-    const due = dueView(request.due_at, request.supply_status === 'answered', now);
-    const label = kind === 'answer' ? managerStatus(request).label : kind === 'message' ? messagesLabel(unread) : due?.label ?? '';
-    events.push({ kind, request, unread, label });
-  }
-  return events;
-}
-
-function eventHref(event: AttentionEvent, companyId: string, isObserver: boolean) {
-  const { kind, request } = event;
-  const deadline = kind === 'overdue' || kind === 'soon';
-  const params = new URLSearchParams({ request: String(request.id), tab: deadline ? 'card' : 'chat' });
-  if (kind === 'answer') params.set('message', 'answer');
-  if (kind === 'message') {
-    params.set('message', String(isObserver ? 'unread' : request.first_unread_message_id ?? 'unread'));
-  }
-  params.set('from', 'crm');
-  return withCompanyContext(`/requests?${params}`, companyId);
-}
 
 export function MobileCrmHome({ companyId }: { companyId: string }) {
   const { company, isObserver, user } = useAuth();
