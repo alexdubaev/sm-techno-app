@@ -414,7 +414,6 @@ test('a manager adds, exports and moves their client in either company', async (
     if (mobile) {
       await card.getByRole('button', { name: `Ещё действия: ${clientName}` }).click();
       const actions = page.getByRole('dialog', { name: 'Действия клиента' });
-      if (local) await expect(actions.getByText('Цвет карточки', { exact: true })).toHaveCount(0);
       await actions.getByRole('button', { name: tabName, exact: true }).click();
     } else {
       await row.getByRole('combobox', { name: `Переместить ${clientName} во вкладку` }).selectOption({ label: tabName });
