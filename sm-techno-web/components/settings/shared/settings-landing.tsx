@@ -5,8 +5,8 @@ import Link from 'next/link';
 import type { MouseEventHandler, ReactNode } from 'react';
 
 export type SettingsLandingProps = {
-  totalUsersCount: number;
-  activeUsersCount: number;
+  totalUsersCount?: number;
+  activeUsersCount?: number;
   usersHref: string;
   onecHref?: string;
   onUsersNavigate?: MouseEventHandler<HTMLAnchorElement>;
@@ -37,33 +37,35 @@ export function SettingsLanding({
       className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-6"
     >
       <SettingsDestinationCard
-        description="Учетные записи, роли и доступ к 1С"
+        description={onecHref ? 'Учетные записи, роли и доступ к 1С' : 'Учетные записи и роли'}
         href={usersHref}
         imageAlt="Управление учетными записями пользователей"
         imageSrc="/mobile-icons/settings-users.webp"
         onNavigate={onUsersNavigate}
         title="Пользователи"
       >
-        <dl className="mt-5 grid grid-cols-2 border-t border-[#dce3ed] pt-4 text-sm">
-          <div>
-            <dt className="text-[#6b7890]">Всего</dt>
-            <dd
-              className="mt-0.5 text-lg font-bold text-[#07162e]"
-              aria-label={`Всего ${totalUsersCount}`}
-            >
-              {totalUsersCount}
-            </dd>
-          </div>
-          <div className="border-l border-[#dce3ed] pl-5">
-            <dt className="text-[#6b7890]">Активны</dt>
-            <dd
-              className="mt-0.5 text-lg font-bold text-[#07162e]"
-              aria-label={`Активны ${activeUsersCount}`}
-            >
-              {activeUsersCount}
-            </dd>
-          </div>
-        </dl>
+        {totalUsersCount !== undefined && activeUsersCount !== undefined && (
+          <dl className="mt-5 grid grid-cols-2 border-t border-[#dce3ed] pt-4 text-sm">
+            <div>
+              <dt className="text-[#6b7890]">Всего</dt>
+              <dd
+                className="mt-0.5 text-lg font-bold text-[#07162e]"
+                aria-label={`Всего ${totalUsersCount}`}
+              >
+                {totalUsersCount}
+              </dd>
+            </div>
+            <div className="border-l border-[#dce3ed] pl-5">
+              <dt className="text-[#6b7890]">Активны</dt>
+              <dd
+                className="mt-0.5 text-lg font-bold text-[#07162e]"
+                aria-label={`Активны ${activeUsersCount}`}
+              >
+                {activeUsersCount}
+              </dd>
+            </div>
+          </dl>
+        )}
       </SettingsDestinationCard>
 
       {onecHref && <SettingsDestinationCard

@@ -147,7 +147,6 @@ export type MobileNewClientForm = {
 
 export function MobileNewClientSheet({
   form,
-  localCompany = false,
   isSaving,
   error,
   onChange,
@@ -155,7 +154,6 @@ export function MobileNewClientSheet({
   onSubmit,
 }: {
   form: MobileNewClientForm;
-  localCompany?: boolean;
   isSaving: boolean;
   error: string | null;
   onChange: (form: MobileNewClientForm) => void;
@@ -169,7 +167,7 @@ export function MobileNewClientSheet({
   return (
     <MobileSheet
       title="Новый клиент"
-      description={localCompany ? 'Клиент появится в «Общей базе» и во вкладке «В работе».' : 'Клиент будет сохранён локально во вкладке «В работе» без отправки в 1С.'}
+      description="Клиент появится во вкладке «В работе»."
       error={error}
       busy={isSaving}
       fullScreen

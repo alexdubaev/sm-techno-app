@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { SettingsFeedback } from '@/components/settings/shared/settings-feedback';
+import { CompanyManagerForm } from '@/components/settings/users/company-manager-form';
 import { IncomingMailUserSettings } from '@/components/settings/users/incoming-mail-user-settings';
 import { requestJsonWithInit } from '@/lib/api';
 import type { Company, CompanyRole } from '@/lib/company-context';
@@ -13,8 +14,8 @@ type Accounts = { items: Account[] };
 const roleLabels = { admin: 'Администратор', manager: 'Менеджер', observer: 'Наблюдатель', supplier: 'Снабженец' };
 const accountsError = 'Не удалось загрузить список сотрудников.';
 
-export function CompanyMembers({ company, isOwner, activeCompanyId }: {
-  company: Company; isOwner: boolean; activeCompanyId?: string | null;
+export function CompanyMembers({ company, isOwner, activeCompanyId, canCreateManager = false }: {
+  company: Company; isOwner: boolean; activeCompanyId?: string | null; canCreateManager?: boolean;
 }) {
   const readOnly = company.role === 'observer';
   const canListCandidates = isOwner && !company.isLegacy && !readOnly;
@@ -30,6 +31,7 @@ export function CompanyMembers({ company, isOwner, activeCompanyId }: {
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
   const [mailUserId, setMailUserId] = useState<number | null>(null);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,9 +133,24 @@ export function CompanyMembers({ company, isOwner, activeCompanyId }: {
 
   return (
     <section aria-labelledby="team-heading" className="space-y-4">
-      <h2 id="team-heading" className="text-xl font-semibold">Сотрудники</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="team-heading" className="text-xl font-semibold">Сотрудники</h2>
+        {canCreateManager && company.role === 'admin' && !creating && (
+          <button type="button" className="app-action-button min-h-11" onClick={() => setCreating(true)}>
+            Новый пользователь
+          </button>
+        )}
+      </div>
       <SettingsFeedback tone="error" message={error} />
       <SettingsFeedback tone="success" message={notice} />
+      {canCreateManager && company.role === 'admin' && creating && (
+        <CompanyManagerForm company={company} onCancel={() => setCreating(false)} onCreated={() => {
+          setCreating(false);
+          setError('');
+          setNotice('Пользователь создан.');
+          setRevision((value) => value + 1);
+        }} />
+      )}
       {members === null && !error && <SettingsFeedback message="Загружаем сотрудников…" />}
       {members?.length === 0 && <p className="text-sm text-[var(--text-secondary)]">В компании пока нет сотрудников.</p>}
       {members && members.length > 0 && (
@@ -175,9 +192,9 @@ export function CompanyMembers({ company, isOwner, activeCompanyId }: {
                   )}
                   {canManageMail && (
                     <button className="app-action-button app-action-button--secondary min-h-11" type="button"
-                      aria-expanded={mailOpen} aria-label={`Обработка писем · ${member.username}`}
+                      aria-expanded={mailOpen} aria-label={`Обработка входящих писем · ${member.username}`}
                       onClick={() => setMailUserId(mailOpen ? null : member.userId)}>
-                      Обработка писем
+                      Обработка входящих писем
                     </button>
                   )}
                   {canRevoke && (

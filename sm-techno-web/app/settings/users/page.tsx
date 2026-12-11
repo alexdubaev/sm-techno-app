@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
+import { SettingsShell } from "@/components/settings/shared/settings-shell";
 import { UsersSettings } from "@/components/settings/users/users-settings";
 import {
   createAppUser,
@@ -15,6 +16,8 @@ import {
   updateAppUser,
   type AppUserUpdatePayload,
 } from "@/lib/api";
+import { LEGACY_COMPANY_ID, withCompanyContext } from "@/lib/company-context";
+import { CompanyMembers } from "../companies/company-members";
 import { SettingsAccessDenied } from "../settings-access";
 
 export default function UsersSettingsPage() {
@@ -31,11 +34,17 @@ export default function UsersSettingsPage() {
     },
     [refreshUser, user.id],
   );
-  const returnToSettings = useCallback(() => router.push("/settings"), [router]);
+  const settingsHref = withCompanyContext("/settings", companyId ?? null);
+  const returnToSettings = useCallback(() => router.push(settingsHref), [router, settingsHref]);
 
   return (
     <AppShell>
-      {(isAdmin && (company?.isLegacy ?? true) || isObserver) ? (
+      {isAdmin && company && !company.isLegacy ? (
+        <SettingsShell title="Пользователи" backHref={settingsHref}>
+          <CompanyMembers key={company.id} company={company} isOwner={isOwner} activeCompanyId={companyId}
+            canCreateManager={companies.some((item) => item.id === LEGACY_COMPANY_ID && item.role === 'admin')} />
+        </SettingsShell>
+      ) : isAdmin || isObserver ? (
         <UsersSettings
           loadUsers={fetchUsers}
           readOnly={isObserver}

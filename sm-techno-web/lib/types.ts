@@ -71,7 +71,7 @@ export type AppMeta = {
 
 export const appUserRoleLabels = {
   admin: "Администратор",
-  user: "Пользователь",
+  user: "Менеджер",
   observer: "Наблюдатель",
   supplier: "Снабженец",
 } as const;

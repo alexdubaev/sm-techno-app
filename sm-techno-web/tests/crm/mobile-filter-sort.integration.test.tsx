@@ -412,7 +412,7 @@ describe('shared desktop and mobile CRM list controls', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
     );
-    await selectList(user, 'Клиенты 1С');
+    await selectList(user, 'Клиенты');
     await waitFor(() => expect(cardNames()).toEqual(['Альфа', 'Вега', 'Бета']));
     expect(screen.getByLabelText('Сортировка')).toHaveValue('busy_first');
     expect(api.reorderPrimaryCrmClients).not.toHaveBeenCalled();

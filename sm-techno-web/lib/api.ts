@@ -781,13 +781,14 @@ export async function fetchUsers(): Promise<AppUser[]> {
   return result.items;
 }
 
-export async function createAppUser(payload: AppUserPayload): Promise<AppUser> {
+export async function createAppUser(payload: AppUserPayload, companyId?: string): Promise<AppUser> {
   const result = await requestJsonWithInit<{ user: AppUser }>(
     "/api/users",
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(companyId ? { "X-Company-Id": companyId } : {}),
       },
       body: JSON.stringify(payload),
     },

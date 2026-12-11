@@ -628,7 +628,7 @@ test("CRM page exposes the core workspace", async () => {
   ]);
 
   assert.match(page, /CrmWorkspace/);
-  assert.match(workspace, /Клиенты 1С/);
+  assert.match(workspace, /Клиенты/);
   assert.match(workspace, /В работе/);
   assert.match(workspace, /Добавить клиента/);
   assert.match(workspace, /Поиск по компании, контакту, телефону, почте или ИНН/);
@@ -726,7 +726,7 @@ test("administrator can leave a linked client only in the primary 1C tab", async
   assert.match(api, /method: "DELETE"/);
   assert.match(controller, /isAdmin && currentClient\.linkedCounterpartyId !== null && currentClient\.assignment !== null/);
   assert.match(controller, /currentClient\.assignment\.archivedAt === null/);
-  assert.match(workspace, /Карточка останется в основной вкладке «Клиенты 1С», а история и напоминания сохранятся\./);
+  assert.match(workspace, /Карточка останется в основной вкладке «Клиенты», а история и напоминания сохранятся\./);
   assert.match(workspace, /remove_assignment: "Оставлен только в основной вкладке"/);
 });
 

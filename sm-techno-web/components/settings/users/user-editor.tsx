@@ -37,12 +37,14 @@ export function UserEditor({
   creating = false,
   self = false,
   disabled = false,
+  managerOnly = false,
 }: {
   draft: UserDraft;
   onChange: (patch: Partial<UserDraft>) => void;
   creating?: boolean;
   self?: boolean;
   disabled?: boolean;
+  managerOnly?: boolean;
 }) {
   return (
     <section className={styles.section} aria-labelledby="user-basic-heading">
@@ -76,15 +78,17 @@ export function UserEditor({
           <select
             className={styles.input}
             value={draft.role}
-            disabled={disabled || self}
+            disabled={disabled || self || managerOnly}
             onChange={(event) =>
               onChange({ role: event.target.value as UserDraft['role'] })
             }
           >
             <option value="user">{appUserRoleLabels.user}</option>
-            <option value="admin">{appUserRoleLabels.admin}</option>
-            <option value="observer">{appUserRoleLabels.observer}</option>
-            <option value="supplier">{appUserRoleLabels.supplier}</option>
+            {!managerOnly && <>
+              <option value="admin">{appUserRoleLabels.admin}</option>
+              <option value="observer">{appUserRoleLabels.observer}</option>
+              <option value="supplier">{appUserRoleLabels.supplier}</option>
+            </>}
           </select>
         </label>
         {!creating ? (
@@ -145,11 +149,13 @@ export function CreateUserCredentials({
   onChange,
   disabled,
   sharedPasswordLabel = false,
+  showOneC = true,
 }: {
   draft: UserDraft;
   onChange: (patch: Partial<UserDraft>) => void;
   disabled: boolean;
   sharedPasswordLabel?: boolean;
+  showOneC?: boolean;
 }) {
   return (
     <>
@@ -186,7 +192,7 @@ export function CreateUserCredentials({
           </label>
         </div>
       </section>
-      {draft.role !== 'supplier' && <section className={styles.section}>
+      {showOneC && draft.role !== 'supplier' && <section className={styles.section}>
         <h3>Доступ к 1С</h3>
         <p className={styles.hint}>
           Индивидуальная учётная запись сотрудника. Можно заполнить позже.

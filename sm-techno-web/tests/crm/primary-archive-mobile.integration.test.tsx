@@ -169,7 +169,7 @@ describe('mobile primary client archive', () => {
 
     const user = userEvent.setup();
     const selector = screen.getByRole('combobox', { name: 'Список клиентов' });
-    expect(selector).toHaveTextContent('Клиенты 1С · Архив');
+    expect(selector).toHaveTextContent('Клиенты · Архив');
     await user.click(selector);
     expect(screen.getByRole('option', { name: 'Архив 1' })).toHaveAttribute('aria-selected', 'true');
     await user.click(screen.getByRole('option', { name: /Активные 1/ }));
@@ -191,15 +191,15 @@ describe('mobile primary client archive', () => {
   it.each([
     {
       role: 'менеджер СМ ТЕХНО', usesAllocation: false, readOnly: false, canAdd: true,
-      primaryLabel: 'Клиенты 1С', refresh: 'Обновить CRM из 1С',
+      primaryLabel: 'Клиенты', refresh: 'Обновить CRM',
     },
     {
-      role: 'менеджер SIRNICE', usesAllocation: true, readOnly: false, canAdd: false,
-      primaryLabel: 'Мои клиенты', refresh: 'Обновить CRM',
+      role: 'менеджер SIRNICE', usesAllocation: true, readOnly: false, canAdd: true,
+      primaryLabel: 'Клиенты', refresh: 'Обновить CRM',
     },
     {
       role: 'наблюдатель SIRNICE', usesAllocation: true, readOnly: true, canAdd: false,
-      primaryLabel: 'Общая база', refresh: 'Обновить CRM',
+      primaryLabel: 'Клиенты', refresh: 'Обновить CRM',
     },
   ])('сохраняет доступные действия для роли $role', async ({ usesAllocation, readOnly, canAdd, primaryLabel, refresh }) => {
     const user = userEvent.setup();
@@ -220,6 +220,7 @@ describe('mobile primary client archive', () => {
     expect(screen.getByRole('searchbox', { name: 'Поиск клиента' })).toBeVisible();
     expect(screen.queryAllByRole('button', { name: 'Добавить клиента' })).toHaveLength(canAdd ? 1 : 0);
     await user.click(screen.getByLabelText('Ещё действия CRM'));
+    expect(screen.queryAllByRole('button', { name: 'Загрузить клиентов' })).toHaveLength(canAdd ? 1 : 0);
     await user.click(screen.getByRole('button', { name: refresh }));
     expect(onRefresh).toHaveBeenCalledOnce();
   });

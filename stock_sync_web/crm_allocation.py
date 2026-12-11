@@ -206,6 +206,17 @@ class CrmAllocationRepository:
             self._change(conn, actor_id, client_id, manager_user_id, datetime.now(timezone.utc))
             return dict(clientId=client_id, managerId=manager_user_id)
 
+    def assign_new_client(self, conn, actor_id, client_id):
+        """Allocate a card inserted by this manager in the same transaction."""
+        eligible = conn.execute("""SELECT 1 FROM users u JOIN crm_clients c ON c.crm_owner_user_id=u.id
+            WHERE u.id=? AND u.is_active=1 AND u.role='user' AND c.id=? AND c.is_inactive=0
+              AND c.crm_archived_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM crm_client_allocations a WHERE a.client_id=c.id)""",
+            (actor_id, client_id)).fetchone()
+        if not eligible:
+            raise PermissionError("Только активный менеджер может закрепить за собой добавленного клиента.")
+        self._change(conn, actor_id, client_id, actor_id, datetime.now(timezone.utc))
+
     def commit(self, actor_id, payload, operation_key):
         if not isinstance(operation_key, str) or not operation_key.strip() or len(operation_key) > 128:
             raise ValueError("Укажите ключ операции распределения.")

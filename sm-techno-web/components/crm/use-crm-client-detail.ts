@@ -599,7 +599,7 @@ export function useCrmClientDetailController(options: CrmClientDetailControllerO
       setIsRemoveAssignmentConfirmationOpen(false);
       await refreshAudit();
       notifyChanged();
-      setNotice("Клиент оставлен только в основной вкладке «Клиенты 1С».");
+      setNotice("Клиент оставлен только в основной вкладке «Клиенты».");
     } catch (cause) {
       setError(errorMessage(cause, "Не удалось оставить клиента только в основной вкладке. Изменение отменено."));
     } finally {

@@ -1,6 +1,88 @@
 from tests.auth.test_company_context import _owner
 
 
+def test_manager_imports_to_personal_tabs_in_both_companies_with_current_access(auth_api, monkeypatch):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from stock_sync_web.crm_allocation import CrmAllocationRepository
+    from tests.test_crm_import import workbook
+
+    owner, _ = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(owner, name="SIRNICE", operation_key="manager-import")
+    db = registry._service(company["id"]).db
+    actors = []
+    password = "synthetic-import-password"
+    for username in ("manager-import-first", "manager-import-second"):
+        user_id = auth_api.service.create_user(username=username, password=password, role="user", full_name=username)
+        registry.set_membership(owner, company["id"], user_id, "manager")
+        actors.append((user_id, auth_api.bearer(auth_api.login(username, password))))
+    (first, legacy_headers), (second, second_legacy_headers) = actors
+    first_headers = {**legacy_headers, "X-Company-Id": company["id"]}
+    second_headers = {**second_legacy_headers, "X-Company-Id": company["id"]}
+    http = auth_api.client
+
+    def upload(headers, rows, *, preview=False, **target):
+        path = "/api/crm/import/preview" if preview else "/api/crm/import"
+        return http.post(path, headers=headers, data=target, files={"file": ("sample.xlsx", workbook(rows))})
+
+    title = "Новый клиент из файла"
+    initial = {"Компания": title, "ИНН": "9900100001", "Телефон": "555-0101"}
+    for headers in (legacy_headers, first_headers):
+        peek = upload(headers, [initial], preview=True, newTabName="Из файла")
+        assert peek.status_code == 200 and peek.json()["clientsToCreate"] == 1, peek.text
+        assert http.get("/api/crm/clients", headers=headers).json()["items"] == []
+        imported = upload(headers, [initial], newTabName="Из файла")
+        assert imported.status_code == 200, imported.text
+        tab_id = imported.json()["targetTab"]["id"]
+        rows = http.get(f"/api/crm/clients?tabId={tab_id}", headers=headers).json()["items"]
+        assert [row["documentName"] for row in rows] == [title]
+        exported = http.get(f"/api/crm/export?scope=tab&tabId={tab_id}", headers=headers)
+        assert exported.status_code == 200, exported.text
+        book = load_workbook(BytesIO(exported.content), read_only=True)
+        try:
+            assert list(book["Клиенты"].values)[1][0] == title
+        finally:
+            book.close()
+        repeat = upload(headers, [initial], targetTabId=tab_id)
+        assert repeat.status_code == 200 and repeat.json()["clientsToCreate"] == 0, repeat.text
+
+    client_id = rows[0]["id"]
+    assert http.get(f"/api/crm/clients/{client_id}", headers=second_headers).status_code == 403
+    wrong_company_row = {"__crm_client_id": client_id, "Компания": "Чужой экспорт", "ИНН": "9900100002"}
+    wrong_company = upload(first_headers, [wrong_company_row], preview=True, targetTabId=tab_id)
+    assert wrong_company.status_code == 200 and wrong_company.json()["clientsToCreate"] == 1
+
+    own_changes = {**initial, "Компания": "Уточнённые реквизиты"}
+    version = http.get(f"/api/crm/clients/{client_id}", headers=first_headers).json()["client"]["version"]
+    updated = upload(first_headers, [own_changes], targetTabId=tab_id)
+    assert updated.status_code == 200 and updated.json()["clientsToUpdate"] == 1
+    assert http.get(f"/api/crm/clients/{client_id}", headers=first_headers).json()["client"]["version"] == version + 1
+
+    next_edit = {**initial, "Компания": "Имя после передачи другому менеджеру"}
+    planned_update = upload(first_headers, [next_edit], preview=True, targetTabId=tab_id)
+    assert planned_update.status_code == 200 and planned_update.json()["clientsToUpdate"] == 1
+    allocation = CrmAllocationRepository(db)
+    allocation.change(owner["id"], client_id, second, first)
+
+    private_preview = upload(first_headers, [{**initial, "__crm_client_id": client_id}], preview=True, targetTabId=tab_id)
+    stale_preview = upload(first_headers, [{**initial, "__crm_client_id": client_id + 100}], preview=True, targetTabId=tab_id)
+    assert private_preview.status_code == stale_preview.status_code == 200
+    assert wrong_company.json() == private_preview.json() == stale_preview.json()
+    denied = upload(first_headers, [next_edit], targetTabId=tab_id)
+    assert denied.status_code == 409
+    assert denied.json() == {
+        "code": "conflict",
+        "detail": "Импорт нельзя завершить из-за конфликта данных. Сверьте файл с администратором компании.",
+    }
+    assert http.get(f"/api/crm/clients/{client_id}", headers=second_headers).json()["client"]["documentName"] == own_changes["Компания"]
+    assert http.get(f"/api/crm/clients/{client_id}", headers=legacy_headers).json()["client"]["documentName"] == title
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM crm_clients").fetchone()[0] == 1
+
+
 def test_assignment_controls_crm_pickers_documents_and_reminders(auth_api, monkeypatch):
     from tests.test_crm_import import workbook
 
@@ -263,7 +345,7 @@ def test_unassigned_client_contract_is_indistinguishable_from_no_accessible_matc
 
 
 def test_company_manager_cannot_edit_or_enumerate_linked_primary_rows(auth_api, monkeypatch):
-    db, _, headers = _unassigned_manager(auth_api, monkeypatch, "review-primary-permissions")
+    db, manager_id, headers = _unassigned_manager(auth_api, monkeypatch, "review-primary-permissions")
     with db.transaction() as conn:
         for index in range(2):
             counterparty_id = conn.execute("""INSERT INTO counterparties(onec_key,name,updated_at)
@@ -276,3 +358,11 @@ def test_company_manager_cannot_edit_or_enumerate_linked_primary_rows(auth_api, 
     reorder = http.post("/api/crm/primary/reorder", headers=headers,
                         json={"clientId": 2, "beforeClientId": 1, "expectedOrderVersion": 0})
     assert (preference.status_code, reorder.status_code) == (403, 403), (preference.text, reorder.text)
+
+    created = http.post("/api/crm/clients", headers=headers, json={"documentName": "Новый клиент менеджера"})
+    assert created.status_code == 201, created.text
+    data = created.json()
+    client_id = data["client"]["id"]
+    assert data["ownerId"] == manager_id and data["assignment"]["tabId"]
+    assert http.get(f"/api/crm/clients/{client_id}", headers=headers).status_code == 200
+    assert http.get("/api/crm/clients/1", headers=headers).status_code == 403

@@ -379,7 +379,8 @@ describe('числа очереди без «Фильтров»', () => {
     await screen.findAllByRole('article');
     // Панель «Фильтры» закрыта, а числа уже на месте.
     expect(screen.getByRole('button', { name: 'Все · 3' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'КП готово, не отправлено · 2' })).toBeInTheDocument();
+    const unsent = screen.getByRole('button', { name: 'КП готово, не отправлено · 2' });
+    expect(within(unsent).getByText('Не отправлено · 2')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Отправлено, пора связаться · 1' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ответ есть, КП нет · 0' })).toBeInTheDocument();
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Фильтры' }));

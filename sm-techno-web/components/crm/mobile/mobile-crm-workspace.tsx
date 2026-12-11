@@ -240,7 +240,7 @@ export function MobileCrmWorkspace({
   const reorderActionLabel = reorderMode ? 'Готово' : 'Изменить порядок';
   const isPrimaryArchiveView =
     (isAdmin || readOnly) && activeTab === 'primary' && primaryArchiveMode === 'archive';
-  const canAddClient = canEditWorkspace && (!usesAllocation || isAdmin);
+  const canAddClient = canEditWorkspace;
 
   const toggleReorder = () => {
     if (!reorderMode && !manualOrderAvailable) return;
@@ -424,7 +424,7 @@ export function MobileCrmWorkspace({
           header={
             <MobileCrmHeader
               attentionHref={attentionHref}
-              primaryLabel={primaryLabel ?? (usesAllocation ? 'Мои клиенты' : 'Клиенты 1С')}
+              primaryLabel={primaryLabel ?? 'Клиенты'}
               usesAllocation={usesAllocation}
               activeTab={activeTab}
               archive={isAdmin || readOnly ? {
@@ -463,7 +463,10 @@ export function MobileCrmWorkspace({
               onCreateTab={onCreateTab}
               onDeleteTab={onDeleteTab}
               onExport={onExport}
-              onImport={() => setIsImporting(true)}
+              onImport={() => {
+                if (usesAllocation && isAdmin && onAllocationAction) onAllocationAction('import');
+                else setIsImporting(true);
+              }}
               onAllocationAction={onAllocationAction}
               allocationReady={allocationReady}
               allocationActionTrigger={allocationActionTrigger}
@@ -597,9 +600,7 @@ export function MobileCrmWorkspace({
             <MobileEmptyState
               title="Клиентов пока нет"
               description={
-                usesAllocation && !isAdmin && !readOnly
-                  ? 'Здесь появятся клиенты, которых назначит администратор.'
-                  : canAddClient
+                canAddClient
                   ? 'Добавьте локального клиента — он появится во вкладке «В работе».'
                   : 'В выбранном рабочем пространстве пока нет клиентов.'
               }
@@ -624,7 +625,6 @@ export function MobileCrmWorkspace({
       ) : null}
       {isAdding && !isPrimaryArchiveView ? (
         <MobileNewClientSheet
-          localCompany={usesAllocation}
           form={newClientForm}
           isSaving={isSavingClient}
           error={newClientError}

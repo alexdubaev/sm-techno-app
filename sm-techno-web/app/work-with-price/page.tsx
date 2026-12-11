@@ -1065,7 +1065,7 @@ function WorkWithPriceAdminPage({ companyCatalog, isAdmin }: { companyCatalog: b
         <header className="app-feature-heading flex flex-wrap items-start justify-between gap-2">
           <div className="max-w-[42rem]">
             <h1 className="text-[var(--text-primary)]">
-              {companyCatalog ? "Каталог товаров" : "Работа с прайсом"}
+              Работа с прайсом
             </h1>
             <p className="mt-0.5 max-w-[62ch] text-[var(--text-secondary)]">
               {!isAdmin
