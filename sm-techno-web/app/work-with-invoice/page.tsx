@@ -56,12 +56,15 @@ const INVOICE_TABLE_COLUMNS: ResizableColumnConfig[] = [
 ];
 
 export default function WorkWithInvoicePage() {
-  const { isObserver } = useAuth();
-  if (isObserver) return (
+  const { isObserver, company } = useAuth();
+  const disconnected = company?.capabilities?.onec === false;
+  if (isObserver || disconnected) return (
     <AppShell>
       <section className="app-surface rounded-xl p-4">
         <h1>Работа со счетом</h1>
-        <p>Создание счета доступно сотрудникам с правом редактирования.</p>
+        <p>{disconnected
+          ? "Для создания счета нужно подключение к 1С. В этой компании оно не настроено."
+          : "Создание счета доступно сотрудникам с правом редактирования."}</p>
         <Link className="underline" href="/orders">Открыть историю заказов</Link>
       </section>
     </AppShell>

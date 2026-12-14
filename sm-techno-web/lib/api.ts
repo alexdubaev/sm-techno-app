@@ -777,8 +777,16 @@ export async function saveSystemSettings(payload: Partial<SystemSettings>): Prom
   );
 }
 
-export async function fetchUsers(): Promise<AppUser[]> {
-  const result = await requestJson<{ items: AppUser[] }>("/api/users");
+function accountHeaders(companyId?: string): Record<string, string> {
+  return companyId ? { "X-Company-Id": companyId } : {};
+}
+
+export async function fetchUsers(companyId?: string): Promise<AppUser[]> {
+  const result = companyId
+    ? await requestJsonWithInit<{ items: AppUser[] }>("/api/users", {
+        method: "GET", headers: accountHeaders(companyId),
+      }, "Не удалось загрузить пользователей.")
+    : await requestJson<{ items: AppUser[] }>("/api/users");
   return result.items;
 }
 
@@ -789,7 +797,7 @@ export async function createAppUser(payload: AppUserPayload, companyId?: string)
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(companyId ? { "X-Company-Id": companyId } : {}),
+        ...accountHeaders(companyId),
       },
       body: JSON.stringify(payload),
     },
@@ -798,12 +806,13 @@ export async function createAppUser(payload: AppUserPayload, companyId?: string)
   return result.user;
 }
 
-export async function updateAppUser(userId: number, payload: AppUserUpdatePayload): Promise<AppUser> {
+export async function updateAppUser(userId: number, payload: AppUserUpdatePayload, companyId?: string): Promise<AppUser> {
   const result = await requestJsonWithInit<{ user: AppUser }>(
     `/api/users/${userId}`,
     {
       method: "PATCH",
       headers: {
+        ...accountHeaders(companyId),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
@@ -813,28 +822,29 @@ export async function updateAppUser(userId: number, payload: AppUserUpdatePayloa
   return result.user;
 }
 
-export async function deleteAppUser(userId: number): Promise<{ ok: boolean }> {
+export async function deleteAppUser(userId: number, companyId?: string): Promise<{ ok: boolean }> {
   return requestJsonWithInit<{ ok: boolean }>(
     `/api/users/${userId}`,
     {
       method: "DELETE",
+      headers: accountHeaders(companyId),
     },
     "Не удалось удалить пользователя.",
   );
 }
 
-export async function revealAppPassword(userId: number): Promise<PasswordRevealResponse> {
+export async function revealAppPassword(userId: number, companyId?: string): Promise<PasswordRevealResponse> {
   return requestJsonWithInit<PasswordRevealResponse>(
     `/api/users/${userId}/reveal-app-password`,
-    { method: "POST" },
+    { method: "POST", headers: accountHeaders(companyId) },
     "Не удалось показать пароль СМ ТЕХНО.",
   );
 }
 
-export async function revealOneCPassword(userId: number): Promise<PasswordRevealResponse> {
+export async function revealOneCPassword(userId: number, companyId?: string): Promise<PasswordRevealResponse> {
   return requestJsonWithInit<PasswordRevealResponse>(
     `/api/users/${userId}/reveal-onec-password`,
-    { method: "POST" },
+    { method: "POST", headers: accountHeaders(companyId) },
     "Не удалось показать пароль 1С.",
   );
 }

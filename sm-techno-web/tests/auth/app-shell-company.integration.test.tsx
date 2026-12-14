@@ -80,22 +80,19 @@ describe('AppShell company awareness', () => {
     expect(document.title).toBe('SIRNICE — локальный прайс и заказы');
   });
 
-  it('hides 1C-only sections in a company without 1C and keeps the rest', () => {
+  it('keeps the same ordered menu with and without a 1C connection', () => {
+    const menu = () => screen.getAllByRole('link', { hidden: true }).map(
+      (link) => [link.textContent, link.getAttribute('href')?.split('?')[0]],
+    );
+    const main = render(<AppShell><p>страница</p></AppShell>);
+    const expected = menu();
+    for (const name of ['Работа со счетом', 'Заказы', 'Справочники']) {
+      expect(screen.getAllByRole('link', { name, hidden: true }).length).toBeGreaterThan(0);
+    }
+    main.unmount();
     state.onec = false;
     render(<AppShell><p>страница</p></AppShell>);
-    for (const name of ['Работа со счетом', 'Заказы', 'Справочники']) {
-      expect(screen.queryByRole('link', { name, hidden: true })).not.toBeInTheDocument();
-    }
-    for (const name of ['Работа с прайсом', 'Журнал КП', 'Документы']) {
-      expect(screen.getAllByRole('link', { name, hidden: true }).length).toBeGreaterThan(0);
-    }
-  });
-
-  it('keeps 1C sections in the main company', () => {
-    render(<AppShell><p>страница</p></AppShell>);
-    for (const name of ['Работа со счетом', 'Заказы', 'Справочники']) {
-      expect(screen.getAllByRole('link', { name, hidden: true }).length).toBeGreaterThan(0);
-    }
+    expect(menu()).toEqual(expected);
   });
 
   it('lets the user switch company from the mobile More menu when there are two', async () => {

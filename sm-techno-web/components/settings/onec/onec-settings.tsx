@@ -40,6 +40,8 @@ export type OneCSettingsValue = Pick<SystemSettings, OneCSettingsKey>;
 
 export type OneCSettingsProps = {
   readOnly?: boolean;
+  disconnected?: boolean;
+  backHref?: string;
   loadSettings: () => Promise<OneCSettingsValue>;
   loadOrganizations: () => Promise<Organization[]>;
   saveSettings: (settings: OneCSettingsValue) => Promise<unknown>;
@@ -131,6 +133,8 @@ const INPUT_CLASS =
 
 export function OneCSettings({
   readOnly = false,
+  disconnected = false,
+  backHref = '/settings',
   loadSettings,
   loadOrganizations,
   saveSettings,
@@ -266,7 +270,7 @@ export function OneCSettings({
     <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 pb-4 text-[var(--text-primary)]">
       <header className="flex items-center gap-3">
         <Link data-app-action="secondary"
-          href="/settings"
+          href={backHref}
           aria-label="Назад к настройкам"
           className="flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-[var(--border-color)] bg-white text-[var(--brand-dark)] shadow-[0_6px_18px_rgba(7,22,46,0.06)] outline-none transition hover:bg-[#F8FAFD] focus-visible:ring-3 focus-visible:ring-[rgba(255,196,0,0.35)]"
         >
@@ -282,6 +286,9 @@ export function OneCSettings({
         </div>
       </header>
 
+      {disconnected && <p className="app-surface rounded-xl p-4 text-sm">
+        В этой компании 1С не подключена. Настройки доступны только для просмотра.
+      </p>}
       {feedback ? (
         <output
           role={feedback.kind === 'success' ? 'status' : 'alert'}

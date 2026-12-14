@@ -10,10 +10,10 @@ import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import { SettingsFeedback } from "@/components/settings/shared/settings-feedback";
 import { SettingsLanding } from "@/components/settings/shared/settings-landing";
 import { SettingsShell } from "@/components/settings/shared/settings-shell";
-import { fetchUsers } from "@/lib/api";
+import { useAccountDirectory } from "@/components/settings/users/use-account-directory";
 import { StockShortcutsPanel } from "@/components/stock/stock-shortcuts-panel";
 import { CompanySwitcher } from "@/components/settings/company-switcher";
-import { withCompanyContext } from "@/lib/company-context";
+import { withCompanyContext, withCompanyNavigation } from "@/lib/company-context";
 
 type UserCounts = {
   total: number;
@@ -22,11 +22,10 @@ type UserCounts = {
 
 export default function SettingsPage() {
   const { isAdmin, isObserver, company, companyId } = useAuth();
-  const isLegacy = company?.isLegacy ?? true;
 
   return (
     <AppShell>
-      <SettingsShell title="Настройки" description={isAdmin && isLegacy ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
+      <SettingsShell title="Настройки" description={isAdmin ? "Личные настройки, учетные записи и параметры интеграции." : "Личные настройки."}>
         <div className="mb-6"><CompanySwitcher /></div>
         <AppearanceSettings />
         {(company?.role === "admin" || company?.role === "manager") && (
@@ -39,15 +38,16 @@ export default function SettingsPage() {
             <ChevronRight size={16} aria-hidden="true" />
           </Link>
         )}
-        {isLegacy && !isObserver && <StockShortcutsPanel />}
-        {(isAdmin && isLegacy || isObserver) && <AdminSettingsLanding showOneC={isLegacy} />}
-        {isAdmin && !isLegacy && <SettingsLanding usersHref={withCompanyContext("/settings/users", companyId)} />}
+        {!isObserver && <StockShortcutsPanel available={company?.isLegacy ?? true} />}
+        {(isAdmin || isObserver) && <AdminSettingsLanding />}
       </SettingsShell>
     </AppShell>
   );
 }
 
-function AdminSettingsLanding({ showOneC }: { showOneC: boolean }) {
+function AdminSettingsLanding() {
+  const { companyId } = useAuth();
+  const { loadUsers } = useAccountDirectory();
   const [counts, setCounts] = useState<UserCounts>({ total: 0, active: 0 });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +55,7 @@ function AdminSettingsLanding({ showOneC }: { showOneC: boolean }) {
   useEffect(() => {
     let isActive = true;
 
-    void fetchUsers()
+    void loadUsers()
       .then((users) => {
         if (!isActive) return;
         setCounts({
@@ -78,7 +78,7 @@ function AdminSettingsLanding({ showOneC }: { showOneC: boolean }) {
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [loadUsers]);
 
   return (
     <>
@@ -91,8 +91,8 @@ function AdminSettingsLanding({ showOneC }: { showOneC: boolean }) {
       <SettingsLanding
         totalUsersCount={counts.total}
         activeUsersCount={counts.active}
-        usersHref="/settings/users"
-        onecHref={showOneC ? "/settings/onec" : undefined}
+        usersHref={withCompanyNavigation("/settings/users", companyId ?? null)}
+        onecHref={withCompanyNavigation("/settings/onec", companyId ?? null)}
       />
     </>
   );

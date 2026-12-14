@@ -126,7 +126,6 @@ export function AppShell({ children }: ShellProps) {
         .filter((item) => {
           if (isSupplier) return item.supplyBoard;
           if (item.supplyBoard) return isSupplier;
-          if (item.requiresOnec && company && !company.capabilities.onec) return false;
           return (!item.adminOnly || canViewAdminData) && (!isObserver || !item.requiresWrite);
         })
         .map((item) => {
