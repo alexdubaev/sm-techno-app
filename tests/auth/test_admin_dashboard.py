@@ -165,7 +165,7 @@ def test_all_extraction_consumers_share_persistent_sink(auth_api, monkeypatch):
     service=DocumentAssistantService(auth_api.service,repository=object(),store=object())
     service.extractor.extract(ExtractionRequest('articles',[],[],[]))
     admin=auth_api.bearer(auth_api.login('admin','admin-test-password'))
-    upload={'file':('list.txt',b'00123','text/plain')}
+    upload={'file':('list.txt',b'Filter 00123','text/plain')}
     assert auth_api.client.post('/api/stock/valuation/intake',headers=admin,files=upload).status_code==200
     credential=auth_api.client.post('/api/stock/shortcut-devices',headers=admin,json={'label':'Synthetic'}).json()['credential']
     assert auth_api.client.post('/api/shortcuts/stock/intake',headers={'Authorization':'Shortcut '+credential},files=upload).status_code==200

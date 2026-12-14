@@ -201,7 +201,9 @@ async def extract_valuation_upload(file: UploadFile, *, limits: UploadLimits | N
                     if size > limits.max_bytes: raise HTTPException(413, 'Превышен допустимый размер файла.')
                     target.write(chunk)
             def extract_source():
-                from stock_sync_web.stock_table_reader import TABLE_FORMATS, StockTableError, StockTableSelectionRequired, read_stock_table
+                from stock_sync_web.stock_table_reader import (
+                    TABLE_FORMATS, StockTableError, StockTableSelectionRequired, read_stock_table, read_stock_text,
+                )
                 if not _extraction_slots.acquire(blocking=False):
                     raise HTTPException(429, 'Распознавание занято. Повторите попытку позже.')
                 try:
@@ -231,7 +233,22 @@ async def extract_valuation_upload(file: UploadFile, *, limits: UploadLimits | N
                     if table_selection is not None:
                         raise HTTPException(400, 'Выбор столбцов доступен только для Excel, CSV и TSV.')
                     texts, images = DocumentSourceReader(limits).read(source, workspace)
-                    return extractor().extract(ExtractionRequest('articles', texts, images, []), temp_root=workspace)
+                    is_stock_text = suffix == '.txt'
+                    if is_stock_text:
+                        try:
+                            parsed = read_stock_text(texts[0])
+                        except StockTableError as exc:
+                            raise HTTPException(400, str(exc)) from None
+                        if parsed is not None:
+                            return parsed
+                    request = ExtractionRequest('articles', texts, images, [], stock_text=is_stock_text)
+                    try:
+                        return extractor().extract(request, temp_root=workspace)
+                    except ExtractionError as exc:
+                        if not (is_stock_text and is_deepseek and exc.code == 'invalid_output'):
+                            raise
+                        # The second attempt uses the same deadline and strict schema.
+                        return extractor().extract(request, temp_root=workspace)
                 finally:
                     _extraction_slots.release()
             result = await run_in_threadpool(extract_source)
