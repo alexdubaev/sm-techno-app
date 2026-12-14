@@ -9,19 +9,23 @@ import {
   saveSystemSettings,
   testOneCAccess,
 } from '@/lib/api';
+import { withCompanyContext } from '@/lib/company-context';
 import { SettingsAccessDenied } from '../settings-access';
 
 const testSavedOneCConnection = () => testOneCAccess();
 
 export default function OneCSettingsPage() {
-  const { isAdmin, isObserver, company } = useAuth();
+  const { isAdmin, isObserver, company, companyId } = useAuth();
+  const disconnected = company?.capabilities?.onec === false;
 
   return (
     <AppShell>
-      {isAdmin || isObserver && (company?.capabilities.onec ?? true) ? (
+      {isAdmin || isObserver ? (
         <OneCSettings
           loadSettings={fetchSystemSettings}
-          readOnly={isObserver}
+          readOnly={isObserver || disconnected}
+          disconnected={disconnected}
+          backHref={withCompanyContext('/settings', companyId ?? null)}
           loadOrganizations={fetchOrganizations}
           saveSettings={saveSystemSettings}
           testConnection={testSavedOneCConnection}

@@ -160,8 +160,9 @@ for (const company of companies) {
       if (company.catalogOnly) {
         await expect(check.getByText('Нет данных', { exact: true })).toBeVisible();
         await expect(check.getByText(/Каталог \(SIRNICE, остатков по складам нет\)/)).toBeVisible();
-        await expect(check.getByText(/маршрута счёта в приложении нет/)).toBeVisible();
-        await expect(check.getByRole('link', { name: 'Открыть «Работу со счётом»' })).toHaveCount(0);
+        await expect(check.getByText(/В этой компании 1С не подключена/)).toBeVisible();
+        await expect(check.getByRole('link', { name: 'Открыть «Работу со счётом»' }))
+          .toHaveAttribute('href', '/work-with-invoice?companyId=' + manager.companyId);
       } else {
         await expect(check.getByText(/Импорт остатков, обновлено \d\d\.\d\d \d\d:\d\d/)).toBeVisible();
         await expect(check.getByText('Цена изменилась')).toHaveCount(0);

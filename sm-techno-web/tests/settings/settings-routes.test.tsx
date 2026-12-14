@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   isAdmin: true,
+  companyId: '00000000000000000000000000000001',
+  platformAdmin: true,
   refreshUser: vi.fn(async () => undefined),
   push: vi.fn(),
   usersProps: null as Record<string, unknown> | null,
@@ -35,10 +37,12 @@ vi.mock('@/components/auth-provider', () => ({
   useAuth: () => ({
     isAdmin: state.isAdmin,
     isOwner: false,
-    company: { id: 'legacy-company', isLegacy: true },
+    companyId: state.companyId,
+    company: { id: state.companyId, capabilities: { onec: state.companyId === primary } },
     companies: [
-      { id: 'legacy-company', name: 'СМ ТЕХНО', role: 'admin' },
-      { id: 'tenant-company', name: 'SIRNICE', role: 'observer' },
+      { id: primary, name: 'СМ ТЕХНО', role: state.platformAdmin ? 'admin' : 'observer' },
+      { id: 'tenant-company', name: 'SIRNICE', role: 'admin' },
+      { id: 'new-company', name: 'Новая компания', role: 'admin' },
     ],
     user: { id: 7 },
     refreshUser: state.refreshUser,
@@ -61,41 +65,66 @@ vi.mock('@/lib/api', () => api);
 import OneCSettingsPage from '@/app/settings/onec/page';
 import UsersSettingsPage from '@/app/settings/users/page';
 
+const primary = '00000000000000000000000000000001';
+
 describe('Settings route wiring', () => {
   beforeEach(() => {
     state.isAdmin = true;
+    state.companyId = primary;
+    state.platformAdmin = true;
     state.usersProps = null;
     state.onecProps = null;
     vi.clearAllMocks();
   });
 
-  test('wires Users callbacks and refreshes auth after editing the current account', async () => {
+  test.each([primary, 'tenant-company', 'new-company'])(
+    'keeps one editor, shared accounts and company-specific mail in %s', async (id) => {
+      state.companyId = id;
+      render(<UsersSettingsPage />);
+      expect(screen.getByText('users-screen')).toBeInTheDocument();
+      expect(state.usersProps).toMatchObject({
+        readOnly: false, defaultCompanyId: id, currentUserId: 7,
+        incomingMailScope: { activeCompanyId: id },
+        managedCompanies: [{ id: primary }, { id: 'tenant-company' }, { id: 'new-company' }],
+      });
+      const props = state.usersProps as unknown as import(
+        '@/components/settings/users/users-settings'
+      ).UsersSettingsProps;
+      await props.loadUsers();
+      expect(api.fetchUsers).toHaveBeenCalledWith(primary);
+      const update = { fullName: 'Администратор', isActive: true, onecUsername: '' };
+      await props.updateUser(7, update);
+      expect(api.updateAppUser).toHaveBeenCalledWith(7, update, primary);
+      expect(state.refreshUser).toHaveBeenCalledTimes(1);
+      await props.revealAppPassword(8);
+      await props.revealOnecPassword(8);
+      await props.deleteUser(8);
+      for (const call of [api.revealAppPassword, api.revealOneCPassword, api.deleteAppUser]) {
+        expect(call).toHaveBeenCalledWith(8, primary);
+      }
+      props.onBack?.();
+      expect(state.push).toHaveBeenCalledWith('/settings?companyId=' + id);
+    },
+  );
+
+  test('keeps a company-only admin in the local directory with access to membership management', async () => {
+    state.companyId = 'new-company';
+    state.platformAdmin = false;
     render(<UsersSettingsPage />);
-
-    expect(screen.getByText('users-screen')).toBeInTheDocument();
     expect(state.usersProps).toMatchObject({
-      loadUsers: api.fetchUsers,
-      createUser: api.createAppUser,
-      deleteUser: api.deleteAppUser,
-      revealAppPassword: api.revealAppPassword,
-      revealOnecPassword: api.revealOneCPassword,
-      currentUserId: 7,
-      managedCompanies: [{ id: 'legacy-company', name: 'СМ ТЕХНО', role: 'admin' }],
+      readOnly: true, membershipHref: '/settings/companies?companyId=new-company',
     });
+    const loadUsers = state.usersProps?.loadUsers as () => Promise<unknown>;
+    await loadUsers();
+    expect(api.fetchUsers).toHaveBeenCalledWith('new-company');
+  });
 
-    const updateUser = state.usersProps?.updateUser as (
-      id: number,
-      payload: Record<string, unknown>,
-    ) => Promise<unknown>;
-    await updateUser(7, { fullName: 'Администратор' });
-    expect(api.updateAppUser).toHaveBeenCalledWith(7, {
-      fullName: 'Администратор',
+  test('uses the same 1C screen without enabling edits when disconnected', () => {
+    state.companyId = 'new-company';
+    render(<OneCSettingsPage />);
+    expect(state.onecProps).toMatchObject({
+      readOnly: true, disconnected: true, backHref: '/settings?companyId=new-company',
     });
-    expect(state.refreshUser).toHaveBeenCalledTimes(1);
-
-    const onBack = state.usersProps?.onBack as () => void;
-    onBack();
-    expect(state.push).toHaveBeenCalledWith('/settings');
   });
 
   test('wires global 1C settings and tests the existing saved connection without a payload', async () => {

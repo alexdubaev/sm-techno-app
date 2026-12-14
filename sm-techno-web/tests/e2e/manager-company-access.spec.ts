@@ -20,6 +20,7 @@ async function apiSession(request: APIRequestContext, username: string, pass: st
 test("manager company selection and revocation take effect for an open session", async ({ page, browser, request }, info) => {
   test.setTimeout(120_000);
   await login(page, "/settings/users", "admin", "admin-e2e-password");
+  await expect(page.getByRole("button", { name: "Новый пользователь", exact: true })).toBeVisible();
   const admin = await apiSession(request, "admin", "admin-e2e-password");
   const companiesResponse = await request.get("/api/companies", { headers: admin.headers });
   const companies: { items: { id: string; name: string }[] } = await companiesResponse.json();
@@ -34,22 +35,33 @@ test("manager company selection and revocation take effect for an open session",
     const username = "company-" + info.project.name + "-" + person.suffix;
     if (person.suffix === "sirnice") {
       await page.goto("/settings?companyId=" + sirnice);
+      await expect(page.getByRole("link", { name: /Интеграция с 1С/ })).toHaveAttribute("href", "/settings/onec?companyId=" + sirnice);
+      await expect(page.getByRole("button", { name: "Команды iPhone" })).toBeVisible();
       await page.getByRole("link", { name: /Пользователи.*Учетные записи/ }).click();
       await expect(page).toHaveURL("/settings/users?companyId=" + sirnice);
     }
+    await expect(page.getByRole("searchbox", { name: "Поиск пользователей" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Управление участниками компании" })).toBeVisible();
     await page.getByRole("button", { name: "Новый пользователь", exact: true }).click();
     await page.getByLabel("ФИО").fill(username);
     await page.getByLabel("Логин", { exact: true }).fill(username);
     await page.getByLabel("Пароль CRM", { exact: true }).fill(password);
     await page.getByLabel("Повторите пароль", { exact: true }).fill(password);
-    if (person.suffix === "sirnice") {
-      await expect(page.getByText("Менеджер компании SIRNICE")).toBeVisible();
-    } else {
-      const group = page.getByRole("group", { name: groupName });
-      for (const name of person.names) await group.getByRole("checkbox", { name, exact: true }).check();
-    }
+    const group = page.getByRole("group", { name: groupName });
+    await expect(group.getByRole("checkbox", { checked: true })).toHaveCount(1);
+    const current = person.suffix === "sirnice" ? "SIRNICE" : "СМ ТЕХНО";
+    await expect(group.getByRole("checkbox", { name: current, exact: true })).toBeChecked();
+    for (const name of person.names) await group.getByRole("checkbox", { name, exact: true }).check();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: "Создать пользователя", exact: true }).click();
     await expect(page.getByText("Пользователь создан.")).toBeVisible();
+    if (person.suffix === "sirnice") {
+      await expect(page.getByRole("heading", { name: "Обработка входящих писем" })).toBeVisible();
+      await page.getByLabel("ФИО").fill(username + " updated");
+      await page.getByRole("button", { name: "Сохранить изменения" }).click();
+      await expect(page.getByText("Изменения сохранены.")).toBeVisible();
+      await expect(page).toHaveURL("/settings/users?companyId=" + sirnice);
+    }
     const actor = await apiSession(request, username, password);
     const access = await (await request.get("/api/companies", { headers: actor.headers })).json();
     expect(access.items.map((company: { id: string }) => company.id)).toEqual(person.ids);

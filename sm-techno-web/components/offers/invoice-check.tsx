@@ -86,13 +86,15 @@ export const InvoiceCheckBlock = forwardRef<HTMLElement, Props>(function Invoice
             })}
           </ul>
         </>}
-      {hasInvoiceRoute
-        ? <div className="grid gap-1">
-          <Link className="app-action-button app-action-button--wrap min-h-11 w-full px-3 py-2 sm:w-fit app-action-button--secondary"
-            href={withCompanyNavigation('/work-with-invoice', companyId)}>Открыть «Работу со счётом»</Link>
-          <p className="text-xs text-[var(--text-secondary)]">Обычный переход: строки и цены в счёт не переносятся, их нужно ввести там.</p>
-        </div>
-        : <p className="text-sm">В этой компании маршрута счёта в приложении нет. Согласие и проверка здесь фиксируются, счёт выставляется вне приложения.</p>}
+      <div className="grid gap-1">
+        <Link className="app-action-button app-action-button--wrap min-h-11 w-full px-3 py-2 sm:w-fit app-action-button--secondary"
+          href={withCompanyNavigation('/work-with-invoice', companyId)}>Открыть «Работу со счётом»</Link>
+        <p className="text-xs text-[var(--text-secondary)]">
+          {hasInvoiceRoute
+            ? 'Строки и цены в счёт не переносятся, их нужно ввести там.'
+            : 'В этой компании 1С не подключена. Согласие и проверка сохраняются здесь, счёт выставляется вне приложения.'}
+        </p>
+      </div>
     </div>}
   </section>;
 });

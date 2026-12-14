@@ -8,7 +8,7 @@ export type SettingsLandingProps = {
   totalUsersCount?: number;
   activeUsersCount?: number;
   usersHref: string;
-  onecHref?: string;
+  onecHref: string;
   onUsersNavigate?: MouseEventHandler<HTMLAnchorElement>;
   onOnecNavigate?: MouseEventHandler<HTMLAnchorElement>;
 };
@@ -37,7 +37,7 @@ export function SettingsLanding({
       className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-6"
     >
       <SettingsDestinationCard
-        description={onecHref ? 'Учетные записи, роли и доступ к 1С' : 'Учетные записи и роли'}
+        description="Учетные записи, роли и доступ к 1С"
         href={usersHref}
         imageAlt="Управление учетными записями пользователей"
         imageSrc="/mobile-icons/settings-users.webp"
@@ -68,14 +68,14 @@ export function SettingsLanding({
         )}
       </SettingsDestinationCard>
 
-      {onecHref && <SettingsDestinationCard
+      <SettingsDestinationCard
         description="Подключение, заказы, документы и НДС"
         href={onecHref}
         imageAlt="Обмен данными между СМ ТЕХНО и 1С"
         imageSrc="/mobile-icons/settings-onec.webp"
         onNavigate={onOnecNavigate}
         title="Интеграция с 1С"
-      />}
+      />
     </nav>
   );
 }

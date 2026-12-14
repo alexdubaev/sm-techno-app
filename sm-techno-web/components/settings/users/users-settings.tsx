@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import type { Company } from '../../../lib/company-context';
 import type { AppUser } from '../../../lib/types';
 import type { AppUserPayload, AppUserUpdatePayload } from '../../../lib/api';
@@ -36,6 +37,8 @@ export type UsersSettingsProps = {
   revealAppPassword: (id: number) => Promise<RevealedPassword>;
   revealOnecPassword: (id: number) => Promise<RevealedPassword>;
   currentUserId?: number;
+  defaultCompanyId?: string;
+  membershipHref?: string;
   managedCompanies?: readonly Pick<Company, 'id' | 'name'>[];
   incomingMailScope?: {
     activeCompanyId: string;
@@ -61,6 +64,8 @@ export function UsersSettings({
   revealAppPassword,
   revealOnecPassword,
   currentUserId,
+  defaultCompanyId,
+  membershipHref,
   managedCompanies,
   incomingMailScope,
   onBack,
@@ -85,8 +90,15 @@ export function UsersSettings({
   const [deleting, setDeleting] = useState(false);
   const mounted = useRef(true);
   const mutationPending = useRef(false);
+  function initialDraft(user: SettingsUser | null, create: boolean) {
+    const initial = buildUserDraft(user);
+    if (create && defaultCompanyId && managedCompanies?.some(({ id }) => id === defaultCompanyId)) {
+      initial.managerCompanyAccess = { [defaultCompanyId]: true };
+    }
+    return initial;
+  }
   const changed =
-    JSON.stringify(draft) !== JSON.stringify(buildUserDraft(selected));
+    JSON.stringify(draft) !== JSON.stringify(initialDraft(selected, creating));
   const dirty = useSettingsDirtyState(changed || passwordDirty);
   const busy = loading || saving;
   const canEditCompanyAccess = !readOnly && draft.role === 'user'
@@ -118,7 +130,7 @@ export function UsersSettings({
   function resetEditor(user: SettingsUser | null, create = false) {
     setSelected(user);
     setCreating(create);
-    setDraft(buildUserDraft(user));
+    setDraft(initialDraft(user, create));
     setPasswordKind(null);
     setPasswordDirty(false);
     setError('');
@@ -306,6 +318,14 @@ export function UsersSettings({
           </button>
         ) : null}
       </header>
+      {membershipHref && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 text-sm">
+          {!readOnly && <span>Изменения учётной записи действуют во всех компаниях.</span>}
+          <Link className="inline-flex min-h-11 items-center underline" href={membershipHref}>
+            Управление участниками компании
+          </Link>
+        </div>
+      )}
       {error ? (
         <div role="alert" className={styles.error}>
           {error}
@@ -355,6 +375,15 @@ export function UsersSettings({
                   disabled={busy}
                   onChange={changeDraft}
                 />
+                {draft.role === 'admin' && (
+                  <p className={styles.hint}>
+                    Администратор получит доступ к СМ ТЕХНО и общим учётным записям.
+                    Для других компаний назначьте доступ в разделе «Компании».
+                  </p>
+                )}
+                {draft.role === 'observer' && (
+                  <p className={styles.hint}>Назначьте доступ наблюдателю в разделе «Компании».</p>
+                )}
                 <CreateUserCredentials
                   draft={draft}
                   disabled={busy}

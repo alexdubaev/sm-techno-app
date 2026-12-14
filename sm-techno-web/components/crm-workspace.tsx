@@ -1268,9 +1268,9 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
             </div>
           </details> : null}
           {(canEditWorkspace || isAllocationAdmin) && !isPrimaryArchiveView ? <button data-app-action="secondary" type="button" onClick={() => isAllocationAdmin ? setAllocationAction("import") : setIsImportDialogOpen(true)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[#F8FAFD]">Загрузить клиентов</button> : null}
-          {isAllocationAdmin && !isPrimaryArchiveView ? (
+          {isAdmin && !isPrimaryArchiveView ? (
             <MobileCrmActionsMenu menuRef={desktopAllocationMenu} triggerRef={desktopAllocationTrigger}>
-              <CrmAllocationMenuActions ready={Boolean(allocationQueue)} onOpen={(action) => {
+              <CrmAllocationMenuActions supported={usesAllocation} ready={Boolean(allocationQueue)} onOpen={(action) => {
                 if (desktopAllocationMenu.current) desktopAllocationMenu.current.open = false;
                 setAllocationAction(action);
               }} />
@@ -1324,12 +1324,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
                 <span className="sr-only">Поиск клиентов</span>
                 <input value={search} onChange={(event) => updateSearch(event.target.value)} placeholder="Поиск по компании, контакту, телефону, почте или ИНН" className="h-10 w-full rounded-[12px] border border-[var(--border-color)] bg-[#FBFCFE] px-3 text-[12px] outline-none transition placeholder:text-[#94A3B8] focus:border-[var(--brand-yellow)] focus:ring-4 focus:ring-[rgba(255,196,0,0.12)]" />
               </label>
-              {!usesAllocation ? <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]">
                 <span>Синхронизация</span>
                 <select value={syncFilter} onChange={(event) => setSyncFilter(event.target.value as SyncFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]">
                   <option value="all">Все</option><option value="synced">Связанные с 1С</option><option value="local">Локальные</option><option value="pending">Ожидают отправки</option><option value="blocked_capability">Заблокировано</option><option value="blocked_credentials">Нужны учётные данные 1С</option><option value="conflict">Конфликт</option><option value="sync_error">С ошибкой</option>
                 </select>
-              </label> : null}
+              </label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Сортировка</span><select value={sortMode} onChange={(event) => setSortMode(event.target.value as CrmSortMode)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="manual">Ручной порядок</option><option value="name_asc">По названию: А–Я</option><option value="name_desc">По названию: Я–А</option><option value="newest">Сначала новые</option><option value="oldest">Сначала старые</option><option value="free_first">Сначала свободные</option><option value="busy_first">Сначала занятые</option><option value="contact_oldest">Давно без звонка</option><option value="contact_newest">Недавно звонили</option></select></label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Телефон</span><select value={phoneFilter} onChange={(event) => setPhoneFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[var(--text-secondary)]"><span>Почта</span><select value={emailFilter} onChange={(event) => setEmailFilter(event.target.value as PresenceFilter)} className="h-10 rounded-[12px] border border-[var(--border-color)] bg-white px-2 text-[12px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--brand-yellow)]"><option value="all">Все</option><option value="present">Есть</option><option value="missing">Нет</option></select></label>

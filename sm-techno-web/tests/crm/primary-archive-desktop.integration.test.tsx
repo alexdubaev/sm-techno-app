@@ -127,6 +127,14 @@ beforeEach(() => {
 });
 
 describe('desktop primary client archive', () => {
+  it('shows why bulk distribution is unavailable for an administrator with 1C', async () => {
+    const user = userEvent.setup();
+    render(<CrmWorkspace />);
+    await user.click(await screen.findByLabelText('Ещё действия CRM'));
+    expect(screen.getByRole('button', { name: 'Распределить клиентов' })).toBeDisabled();
+    expect(screen.getByText(/Массовое распределение недоступно/)).toBeVisible();
+  });
+
   it('keeps the server-backed archive control invisible to non-admin users', async () => {
     auth.isAdmin = false;
     auth.user = { ...auth.user, role: 'user' };

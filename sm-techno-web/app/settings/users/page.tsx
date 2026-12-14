@@ -5,59 +5,56 @@ import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
-import { SettingsShell } from "@/components/settings/shared/settings-shell";
+import { useAccountDirectory } from "@/components/settings/users/use-account-directory";
 import { UsersSettings } from "@/components/settings/users/users-settings";
 import {
   createAppUser,
   deleteAppUser,
-  fetchUsers,
   revealAppPassword,
   revealOneCPassword,
   updateAppUser,
   type AppUserUpdatePayload,
 } from "@/lib/api";
-import { LEGACY_COMPANY_ID, withCompanyContext } from "@/lib/company-context";
-import { CompanyMembers } from "../companies/company-members";
+import { withCompanyContext } from "@/lib/company-context";
 import { SettingsAccessDenied } from "../settings-access";
 
 export default function UsersSettingsPage() {
   const router = useRouter();
-  const { isAdmin, isObserver, isOwner, refreshUser, user, company, companyId, companies } = useAuth();
+  const { isAdmin, isObserver, isOwner, refreshUser, user, companyId, companies } = useAuth();
+  const { canManageAccounts, directoryId, loadUsers } = useAccountDirectory();
 
   const updateUser = useCallback(
     async (userId: number, payload: AppUserUpdatePayload) => {
-      const updated = await updateAppUser(userId, payload);
+      const updated = await updateAppUser(userId, payload, directoryId);
       if (updated.id === user.id) {
         await refreshUser();
       }
       return updated;
     },
-    [refreshUser, user.id],
+    [directoryId, refreshUser, user.id],
   );
   const settingsHref = withCompanyContext("/settings", companyId ?? null);
   const returnToSettings = useCallback(() => router.push(settingsHref), [router, settingsHref]);
 
   return (
     <AppShell>
-      {isAdmin && company && !company.isLegacy ? (
-        <SettingsShell title="Пользователи" backHref={settingsHref}>
-          <CompanyMembers key={company.id} company={company} isOwner={isOwner} activeCompanyId={companyId}
-            canCreateManager={companies.some((item) => item.id === LEGACY_COMPANY_ID && item.role === 'admin')} />
-        </SettingsShell>
-      ) : isAdmin || isObserver ? (
+      {isAdmin || isObserver ? (
         <UsersSettings
-          loadUsers={fetchUsers}
-          readOnly={isObserver}
+          key={`${user.id}:${companyId}:${directoryId}:${canManageAccounts}`}
+          loadUsers={loadUsers}
+          readOnly={!canManageAccounts}
+          defaultCompanyId={companyId ?? undefined}
+          membershipHref={isAdmin ? withCompanyContext("/settings/companies", companyId) : undefined}
           managedCompanies={companies.filter((item) => isOwner || item.role === 'admin')}
           incomingMailScope={companyId ? {
             activeCompanyId: companyId,
             companies: companies.filter((item) => item.role === 'admin'),
           } : undefined}
-          createUser={createAppUser}
+          createUser={(payload) => createAppUser(payload, directoryId)}
           updateUser={updateUser}
-          deleteUser={deleteAppUser}
-          revealAppPassword={revealAppPassword}
-          revealOnecPassword={revealOneCPassword}
+          deleteUser={(id) => deleteAppUser(id, directoryId)}
+          revealAppPassword={(id) => revealAppPassword(id, directoryId)}
+          revealOnecPassword={(id) => revealOneCPassword(id, directoryId)}
           currentUserId={user.id}
           onBack={returnToSettings}
         />
