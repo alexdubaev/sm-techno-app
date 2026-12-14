@@ -17,6 +17,7 @@ def stub(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             state['requests'].append((self.path, dict(self.headers), self.rfile.read(int(self.headers['Content-Length']))))
+            body = state['responses'].pop(0) if 'responses' in state else state['body']
             if state.get('delay'): time.sleep(state['delay'])
             try:
                 if state.get('header_trickle'):
@@ -25,9 +26,9 @@ def stub(monkeypatch):
                     return
                 self.send_response(state['status']); self.end_headers()
                 if state.get('trickle'):
-                    for byte in state['body']:
+                    for byte in body:
                         self.wfile.write(bytes([byte])); self.wfile.flush(); time.sleep(state['trickle'])
-                else: self.wfile.write(state['body'])
+                else: self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError): pass
         def log_message(self, *args): pass
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -106,6 +107,33 @@ def test_invalid_output_is_rejected(stub, body):
     with pytest.raises(ExtractionError) as error:
         DeepSeekDocumentExtractor(connection_factory=factory).extract(ExtractionRequest('articles', [], [], []))
     assert error.value.code == 'invalid_output'
+
+
+@pytest.mark.parametrize('recovers', [True, False])
+def test_stock_text_retries_invalid_structure_once(stub, monkeypatch, recovers):
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from stock_sync_web.stock_valuation import create_stock_valuation_router
+
+    state, factory = stub
+    invalid = good()
+    invalid['payload']['extra'] = 'PRIVATE_PROVIDER_DIAGNOSTIC'
+    state['responses'] = [response(invalid), response(good() if recovers else invalid)]
+    monkeypatch.setenv('DOCUMENT_ASSISTANT_PROVIDER', 'deepseek')
+    monkeypatch.setattr(DeepSeekDocumentExtractor, '_connection', staticmethod(factory))
+    app = FastAPI()
+    app.include_router(create_stock_valuation_router(
+        lambda: {'id': 1, 'role': 'user'}, lambda: SimpleNamespace(db=None)))
+    result = TestClient(app).post('/api/stock/valuation/intake',
+                                  files={'file': ('stock.txt', b'Filter 00123 - 2 units', 'text/plain')})
+    assert len(state['requests']) == 2
+    if recovers:
+        assert result.status_code == 200
+        assert result.json()['rows'] == [{'article': '00123', 'requestedQty': '2', 'sourceRow': 1}]
+    else:
+        assert result.status_code == 400
+        assert 'PRIVATE_PROVIDER_DIAGNOSTIC' not in result.text
 
 
 def test_timeout_and_output_limit(stub):

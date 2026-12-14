@@ -65,7 +65,7 @@ def test_slow_intake_keeps_idle_client_alive_and_returns_all_rows(slow_intake):
     state = slow_intake
     with httpx.Client(trust_env=False, timeout=httpx.Timeout(5, read=.35)) as client:
         with client.stream('POST', state.url, headers=state.headers,
-                           files={'file': ('synthetic.txt', b'00000001', 'text/plain')}) as response:
+                           files={'file': ('synthetic.txt', b'Filter 00000001', 'text/plain')}) as response:
             assert response.status_code == 200
             assert response.headers['cache-control'] == 'no-store'
             assert response.headers['content-encoding'] == 'identity'
@@ -95,7 +95,7 @@ def test_row_validation_does_not_block_native_client_heartbeat(slow_intake, monk
     state = slow_intake
     with httpx.Client(trust_env=False, timeout=httpx.Timeout(5, read=.35)) as client:
         with client.stream('POST', state.url, headers=state.headers,
-                          files={'file': ('synthetic.txt', b'00000001', 'text/plain')}) as response:
+                          files={'file': ('synthetic.txt', b'Filter 00000001', 'text/plain')}) as response:
             assert response.status_code == 200
             chunks = response.iter_raw()
             first = next(chunks)
@@ -111,7 +111,7 @@ def test_slow_failure_returns_existing_detail_and_never_partial_rows(slow_intake
     state.fail = True
     with httpx.Client(trust_env=False, timeout=httpx.Timeout(5, read=.35)) as client:
         response = client.post(state.url, headers=state.headers,
-                               files={'file': ('synthetic.txt', b'00000001', 'text/plain')})
+                               files={'file': ('synthetic.txt', b'Filter 00000001', 'text/plain')})
     assert response.status_code == 200  # Headers already sent; installed shortcut checks detail.
     result = response.json()
     assert set(result) == {'detail'} and result['detail']
@@ -123,7 +123,7 @@ def test_native_disconnect_does_not_remove_live_extractor_workspace(slow_intake)
     state = slow_intake
     with httpx.Client(trust_env=False, timeout=httpx.Timeout(5, read=.35)) as client:
         with client.stream('POST', state.url, headers=state.headers,
-                           files={'file': ('synthetic.txt', b'00000001', 'text/plain')}) as response:
+                           files={'file': ('synthetic.txt', b'Filter 00000001', 'text/plain')}) as response:
             assert not next(response.iter_raw()).strip()
             assert state.workspace.is_dir() and not state.finished.is_set()
         assert state.finished.wait(2)
@@ -149,6 +149,6 @@ def test_codex_keeps_its_runtime_budget_separate_from_source_preparation(auth_ap
     monkeypatch.setattr(stock_valuation, 'time', SimpleNamespace(time=time.time, monotonic=lambda: next(ticks)))
     headers = auth_api.bearer(auth_api.login('admin', INITIAL_ADMIN_PASSWORD))
     response = auth_api.client.post('/api/stock/valuation/intake', headers=headers,
-                                    files={'file': ('synthetic.txt', b'00001234', 'text/plain')})
+                                    files={'file': ('synthetic.txt', b'Filter 00001234', 'text/plain')})
     assert response.status_code == 200
     assert response.json()['rows'][0]['article'] == '00001234'

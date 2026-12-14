@@ -135,6 +135,32 @@ def _quantity(cell, row_no):
     return text
 
 
+def read_stock_text(text: str) -> ExtractionResult | None:
+    """Read an article column or two columns pasted from a spreadsheet."""
+    rows = []
+    for row_no, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        columns = line.split('\t', 2)
+        if len(columns) > 2:
+            return None
+        article = columns[0].strip()
+        quantity = columns[1].strip() if len(columns) == 2 else ''
+        if not rows and _header(article) in ARTICLE_HEADERS and (not quantity or _header(quantity) in QUANTITY_HEADERS):
+            continue
+        # A word from a description is ambiguous. Use the existing recognition path.
+        if not re.fullmatch(r'[^\W_][\w./-]{0,4999}', article) or not re.search(r'[0-9]', article):
+            return None
+        try:
+            requested_qty = _quantity((quantity, '', ''), row_no)
+        except StockTableError:
+            return None
+        rows.append({'article': article, 'requested_qty': requested_qty, 'source_row': row_no})
+        if len(rows) > 1000:
+            raise StockTableError('В списке больше 1000 позиций. Разделите файл.')
+    return ExtractionResult('articles', {'rows': rows}) if rows else None
+
+
 def _load_table(path, limits):
     if path.stat().st_size > limits.max_bytes:
         raise StockTableError('Превышен допустимый размер файла.')

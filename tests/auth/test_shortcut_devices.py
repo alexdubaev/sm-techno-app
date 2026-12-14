@@ -109,7 +109,7 @@ def test_intake_and_both_workbooks_do_not_persist_business_data(auth_api, monkey
     auth = {'Authorization':'Shortcut '+code}
     with db.connect() as conn:
         before = {table: conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ('commercial_offers','documents')}
-    intake = auth_api.client.post('/api/shortcuts/stock/intake', headers=auth, files={'file':('list.txt',b'00123','text/plain')})
+    intake = auth_api.client.post('/api/shortcuts/stock/intake', headers=auth, files={'file':('list.txt',b'Filter 00123','text/plain')})
     assert intake.status_code == 200
     data = intake.json()
     assert '00123' in data['previewText'] and data['warnings'] == ['Проверьте список']

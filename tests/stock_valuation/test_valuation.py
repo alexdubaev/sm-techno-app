@@ -47,6 +47,31 @@ def test_inactive_actor_cannot_resolve():
     response = TestClient(app).post('/api/stock/valuation/resolve', json={'rows': [{'article': '001', 'requestedQty': None, 'sourceRow': 1}]})
     assert response.status_code == 403
 
+def test_pasted_article_list_works_without_provider(monkeypatch):
+    import stock_sync_web.stock_valuation as module
+
+    def reject_provider(**kwargs):
+        raise AssertionError('The provider received an already structured list.')
+
+    monkeypatch.setattr(module, 'create_document_extractor', reject_provider)
+    app = FastAPI()
+    app.include_router(create_stock_valuation_router(lambda: {'id': 1, 'role': 'user'}, lambda: Service()))
+    client = TestClient(app)
+    articles = '\n'.join(f'00{i:03}' for i in range(117))
+    cases = [
+        (articles, [{'article': f'00{i:03}', 'requestedQty': None, 'sourceRow': i + 1} for i in range(117)]),
+        ('Артикул\tКоличество\r\nR-001\t2,5\r\n\r\n00123\t\r\nR-001\t0',
+         [{'article': 'R-001', 'requestedQty': '2.5', 'sourceRow': 2},
+          {'article': '00123', 'requestedQty': None, 'sourceRow': 4},
+          {'article': 'R-001', 'requestedQty': '0', 'sourceRow': 5}]),
+    ]
+    for source, rows in cases:
+        response = client.post('/api/stock/valuation/intake',
+                               files={'file': ('stock.txt', source.encode('utf-8-sig'), 'text/plain')})
+        assert response.status_code == 200
+        assert response.json() == {'rows': rows, 'warnings': []}
+
+
 def test_intake_cleans_source_after_extractor_error(monkeypatch, tmp_path):
     import tempfile
     import stock_sync_web.stock_valuation as module
@@ -56,7 +81,7 @@ def test_intake_cleans_source_after_extractor_error(monkeypatch, tmp_path):
     monkeypatch.setattr(module, 'CodexDocumentExtractor', BrokenExtractor)
     app = FastAPI()
     app.include_router(create_stock_valuation_router(lambda: {'id': 1, 'role': 'user'}, lambda: Service()))
-    response = TestClient(app).post('/api/stock/valuation/intake', files={'file': ('list.txt', b'001\n', 'text/plain')})
+    response = TestClient(app).post('/api/stock/valuation/intake', files={'file': ('list.txt', b'Filter 001\n', 'text/plain')})
     assert response.status_code == 400
     assert 'sensitive input' not in response.text
     assert list((tmp_path/'sm-techno-stock-valuation-v1').iterdir()) == []
@@ -140,12 +165,12 @@ def test_intake_transient_result_and_owned_runtime(monkeypatch, tmp_path):
     class FakeExtractor:
         def extract(self, request, *, temp_root=None):
             observed['root'] = temp_root
-            assert request.kind == 'articles' and request.texts == ['00123']
-            assert (temp_root/'source.txt').read_text() == '00123'
+            assert request.kind == 'articles' and request.texts == ['Filter 00123']
+            assert (temp_root/'source.txt').read_text() == 'Filter 00123'
             return ExtractionResult('articles', {'rows':[{'article':'00123', 'requested_qty':None, 'source_row':1}]})
     monkeypatch.setattr(module, 'CodexDocumentExtractor', FakeExtractor)
     app = FastAPI(); app.include_router(create_stock_valuation_router(lambda: {'id': 1, 'role': 'user'}, lambda: Service()))
-    response = TestClient(app).post('/api/stock/valuation/intake', files={'file':('list.txt', b'00123', 'text/plain')})
+    response = TestClient(app).post('/api/stock/valuation/intake', files={'file':('list.txt', b'Filter 00123', 'text/plain')})
     assert response.status_code == 200
     assert response.json()['rows'] == [{'article':'00123', 'requestedQty':None, 'sourceRow':1}]
     assert not observed['root'].exists()
@@ -158,11 +183,11 @@ def test_stock_intake_uses_deepseek_when_selected(monkeypatch, tmp_path):
     monkeypatch.setenv('DOCUMENT_ASSISTANT_PROVIDER', 'deepseek')
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
     def extract(self, request, *, temp_root=None):
-        assert request.texts == ['00123'] and temp_root.exists()
+        assert request.texts == ['Filter 00123'] and temp_root.exists()
         return ExtractionResult('articles', {'rows':[{'article':'00123','requested_qty':None,'source_row':1}]})
     monkeypatch.setattr(DeepSeekDocumentExtractor, 'extract', extract)
     app = FastAPI(); app.include_router(create_stock_valuation_router(lambda: {'id': 1, 'role': 'user'}, lambda: Service()))
-    response = TestClient(app).post('/api/stock/valuation/intake', files={'file': ('list.txt', b'00123', 'text/plain')})
+    response = TestClient(app).post('/api/stock/valuation/intake', files={'file': ('list.txt', b'Filter 00123', 'text/plain')})
     assert response.status_code == 200 and response.json()['rows'][0]['article'] == '00123'
 
 def test_offer_export_uses_template_and_excludes_unpriced(tmp_path):
