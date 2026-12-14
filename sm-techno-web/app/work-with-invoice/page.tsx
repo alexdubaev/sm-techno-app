@@ -8,6 +8,7 @@ import Link from "next/link";
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
+import { withCompanyNavigation } from "@/lib/company-context";
 import {
   ResizableTableHeader,
   useResizableColumns,
@@ -65,7 +66,7 @@ export default function WorkWithInvoicePage() {
         <p>{disconnected
           ? "Для создания счета нужно подключение к 1С. В этой компании оно не настроено."
           : "Создание счета доступно сотрудникам с правом редактирования."}</p>
-        <Link className="underline" href="/orders">Открыть историю заказов</Link>
+        <Link className="underline" href={withCompanyNavigation("/orders", company?.id)}>Открыть историю заказов</Link>
       </section>
     </AppShell>
   );

@@ -55,6 +55,10 @@ test('combines allocation status, manager, region and search in the admin client
   renderWorkspace();
 
   await screen.findByRole('table');
+  const desktopSync = screen.getAllByLabelText('Синхронизация').find(
+    (select) => !select.closest('[data-mobile-crm-workspace]'),
+  );
+  expect(desktopSync).toHaveValue('all');
   const status = screen.getByLabelText('Закрепление', { exact: true });
   const manager = await screen.findByLabelText('Менеджер', { exact: true });
   const location = screen.getByRole('combobox', { name: 'Город или регион' });
@@ -108,6 +112,8 @@ test('SIRNICE uses the common mobile sheet while retaining its allocation and up
   await user.click(importForm.getByRole('button', { name: 'Закрыть форму' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await user.click(actions);
+  await user.selectOptions(mobile().getByLabelText('Синхронизация'), 'local');
+  expect(mobile().getByRole('article')).toHaveTextContent('Клиент Ольги в Казани');
   await user.click(mobile().getByRole('button', { name: 'Распределить клиентов' }));
   const distribution = within(await screen.findByRole('dialog', { name: 'Распределить клиентов' }));
   expect(distribution.getByRole('button', { name: 'Проверить очередь' })).toBeDisabled();

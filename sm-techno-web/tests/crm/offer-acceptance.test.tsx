@@ -264,7 +264,7 @@ it('keeps the check block collapsed without ?check=1 and opens it on demand', as
   expect(await screen.findAllByText('Цена изменилась')).not.toHaveLength(0);
 });
 
-it('links СМ ТЕХНО to «Работа со счётом» and tells SIRNICE that there is no invoice route', async () => {
+it('links both companies to the invoice section and explains when 1C is disconnected', async () => {
   nav.search = 'check=1';
   auth.companyId = '00000000000000000000000000000001';
   auth.onec = true;
@@ -280,8 +280,9 @@ it('links СМ ТЕХНО to «Работа со счётом» and tells SIRNIC
   mockOffer({ stage: 'accepted' });
   mockState({ acceptance: acceptance(), check, payment: { ...unverified, source: 'Банковские выписки и номер счёта в сделке — сопоставление не настроено' } });
   render(<CommercialOfferDetailsPage />);
-  expect(await screen.findByText(/маршрута счёта в приложении нет/)).toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Открыть «Работу со счётом»' })).not.toBeInTheDocument();
+  expect(await screen.findByText(/В этой компании 1С не подключена/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Открыть «Работу со счётом»' }))
+    .toHaveAttribute('href', '/work-with-invoice?companyId=company-b');
 });
 
 it('asks to record the acceptance first when the check is requested without one', async () => {

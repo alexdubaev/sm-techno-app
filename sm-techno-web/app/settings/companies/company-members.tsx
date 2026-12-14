@@ -18,7 +18,7 @@ export function CompanyMembers({ company, isOwner, activeCompanyId, canCreateMan
   company: Company; isOwner: boolean; activeCompanyId?: string | null; canCreateManager?: boolean;
 }) {
   const readOnly = company.role === 'observer';
-  const canListCandidates = isOwner && !company.isLegacy && !readOnly;
+  const canListCandidates = isOwner && !readOnly;
   const url = `/api/companies/${company.id}`;
   const [members, setMembers] = useState<Account[] | null>(null);
   const [candidates, setCandidates] = useState<Account[]>([]);

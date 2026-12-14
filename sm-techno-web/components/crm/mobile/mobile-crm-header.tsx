@@ -225,7 +225,7 @@ export function MobileCrmHeader({
 
                 {!archiveMode ? (
                   <div className="mt-3 grid gap-3 border-t border-[var(--border-color)] pt-3">
-                  {!usesAllocation ? <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
+                  <label className="grid gap-1.5 text-[11px] font-bold text-[var(--text-secondary)]">
                     <span>Синхронизация</span>
                     <select
                       value={syncFilter}
@@ -249,7 +249,7 @@ export function MobileCrmHeader({
                       <option value="conflict">Конфликт</option>
                       <option value="sync_error">С ошибкой</option>
                     </select>
-                  </label> : null}
+                  </label>
                   {canEditList ? (
                     <div>
                       <button
@@ -316,9 +316,9 @@ export function MobileCrmHeader({
                     </MobileCrmMenuAction>
                   </div>
                 ) : null}
-                {!archiveMode && onAllocationAction ? (
+                {!archiveMode && isAdmin && !readOnly ? (
                   <div className="mt-3 border-t border-[var(--border-color)] pt-3">
-                    <CrmAllocationMenuActions ready={allocationReady} onOpen={openAllocationAction} />
+                    <CrmAllocationMenuActions supported={usesAllocation} ready={allocationReady} onOpen={openAllocationAction} />
                   </div>
                 ) : null}
 
@@ -445,13 +445,17 @@ export function MobileCrmMenuAction({ children, onClick, disabled }: {
   );
 }
 
-export function CrmAllocationMenuActions({ ready, onOpen }: {
+export function CrmAllocationMenuActions({ supported, ready, onOpen }: {
+  supported: boolean;
   ready?: boolean;
   onOpen: (action: CrmAllocationAction) => void;
 }) {
   return (
     <div className="grid gap-2">
-      <MobileCrmMenuAction disabled={!ready} onClick={() => onOpen('distribution')}>Распределить клиентов</MobileCrmMenuAction>
+      <MobileCrmMenuAction disabled={!supported || !ready} onClick={() => onOpen('distribution')}>Распределить клиентов</MobileCrmMenuAction>
+      {!supported && <p className="text-xs text-[var(--text-secondary)]">
+        Массовое распределение недоступно для базы с синхронизацией 1С.
+      </p>}
     </div>
   );
 }
