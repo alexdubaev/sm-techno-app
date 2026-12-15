@@ -72,6 +72,7 @@ class WebStockSyncService:
         document_template_paths: dict[str, Path | str] | None = None,
         document_storage_dir: Path | str = DOCUMENT_STORAGE_DIR,
         onec_enabled: bool = True,
+        offer_seller_fallback_template: Path | None = None,
     ) -> None:
         self.db = db or WebDatabase()
         self.onec_enabled = onec_enabled
@@ -81,6 +82,7 @@ class WebStockSyncService:
             else COMPANY_TEMPLATE_DIR / "company_commercial_offer_template.xlsx"
         )
         self.commercial_offer_template_path = Path(commercial_offer_template_path or default_offer_template)
+        self.offer_seller_fallback_template = offer_seller_fallback_template
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
         self.commercial_offer_exports_dir = self.commercial_offer_storage_dir / "exports"
@@ -1413,11 +1415,13 @@ class WebStockSyncService:
             "is_linked_to_onec": bool(row.get("linked_counterparty_id")),
         }
 
-    def _document_seller(self) -> dict[str, str] | None:
+    def _document_seller(self, *, for_offer: bool = False) -> dict[str, str] | None:
         from stock_sync_web.company_context import get_seller_requisites
 
         seller = get_seller_requisites(self)
         if not self.onec_enabled and not (seller and seller.get("document_name") and seller.get("inn")):
+            if for_offer and seller is None and self.offer_seller_fallback_template is not None:
+                return None
             raise ValueError("Проверьте наименование и ИНН продавца в настройках компании.")
         return seller
 
@@ -1466,7 +1470,8 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
-                seller=self._document_seller(),
+                seller=self._document_seller(for_offer=True),
+                seller_fallback_template=self.offer_seller_fallback_template,
             )
             with storage_operation_lock(self._storage_operation_root()):
                 offer_id = self.db.create_commercial_offer(
@@ -1553,6 +1558,7 @@ class WebStockSyncService:
         offer_date = date.today()
         offer_id: int | None = None
         try:
+            seller = self._document_seller(for_offer=True)
             generate_commercial_offer_workbook(
                 template_path=self.commercial_offer_template_path,
                 output_path=staged_output,
@@ -1560,7 +1566,8 @@ class WebStockSyncService:
                 offer_number=offer_number,
                 client_name=client["client_name"],
                 offer_date=offer_date,
-                seller=self._document_seller(),
+                seller=seller,
+                seller_fallback_template=self.offer_seller_fallback_template,
             )
             with storage_operation_lock(self._storage_operation_root()):
                 if operation_key is not None:
@@ -1584,7 +1591,8 @@ class WebStockSyncService:
                         offer_number=offer_number,
                         client_name=client["client_name"],
                         offer_date=offer_date,
-                        seller=self._document_seller(),
+                        seller=seller,
+                        seller_fallback_template=self.offer_seller_fallback_template,
                     )
                 offer_id = self.db.create_commercial_offer(
                     number=offer_number,

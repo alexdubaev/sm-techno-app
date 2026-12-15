@@ -134,6 +134,11 @@ class CompanyRegistry:
             commercial_offer_storage_dir=root / "commercial_offers",
             document_storage_dir=root / "documents",
             onec_enabled=False,
+            offer_seller_fallback_template=(
+                self.platform_service.commercial_offer_template_path
+                if company_id == os.environ.get("SM_TECHNO_OFFER_SELLER_FALLBACK_COMPANY_ID", "").strip()
+                else None
+            ),
         )
 
     def _verify_company_files(self, company_id):
