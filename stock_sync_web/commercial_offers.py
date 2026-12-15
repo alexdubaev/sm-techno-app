@@ -293,6 +293,7 @@ def generate_commercial_offer_workbook(
     offer_date: date,
     stateless: bool = False,
     seller: dict[str, str] | None = None,
+    seller_fallback_template: Path | None = None,
 ) -> None:
     if not lines:
         raise ValueError("Нельзя сформировать КП без позиций.")
@@ -315,11 +316,22 @@ def generate_commercial_offer_workbook(
                     (("р/с", "bank_account"), ("к/с", "correspondent_account"), ("БИК", "bank_bik")) if seller.get(key)),
             ) if part),
         )
-        for row, value in enumerate(fields, start=1):
-            cell = ws[f"E{row}"]
-            cell.value = value or None
-            if value:
-                cell.data_type = "s"
+    elif seller_fallback_template is not None:
+        # Copy only the seller's text. The destination keeps its own logo-free layout.
+        fallback = load_workbook(seller_fallback_template, read_only=True, data_only=True)
+        try:
+            fields = tuple(fallback["КП"][f"E{row}"].value for row in range(1, 6))
+        finally:
+            fallback.close()
+        if not fields[0] or not fields[1]:
+            raise ValueError("В резервном шаблоне КП отсутствуют реквизиты продавца.")
+    else:
+        fields = ()
+    for row, value in enumerate(fields, start=1):
+        cell = ws[f"E{row}"]
+        cell.value = value or None
+        if value:
+            cell.data_type = "s"
     first_row = 13
     max_col = 9
     columns = {

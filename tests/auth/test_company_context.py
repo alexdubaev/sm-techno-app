@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
+from openpyxl import Workbook, load_workbook
 
+from stock_sync_web.company_context import CompanyRegistry
 from tests.auth.conftest import INITIAL_ADMIN_PASSWORD
 from tests.support.bank_statement_fixture import SYNTHETIC_OWNER_INN, make_statement
 
@@ -12,6 +17,79 @@ def _owner(auth_api, monkeypatch):
     actor = auth_api.service.db.get_user_by_username("admin")
     monkeypatch.setenv("SM_TECHNO_OWNER_USER_ID", str(actor["id"]))
     return actor, auth_api.bearer(auth_api.login("admin", INITIAL_ADMIN_PASSWORD))
+
+
+def test_temporary_offer_seller_is_text_only_and_scoped_to_one_company(auth_api, monkeypatch):
+    actor, headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(actor, name="SIRNICE", operation_key="fallback-company")
+    other = registry.create_company(actor, name="Other company", operation_key="other-company")
+    monkeypatch.setenv("SM_TECHNO_OFFER_SELLER_FALLBACK_COMPANY_ID", company["id"])
+    # Production reads the option on startup, before the company service is cached.
+    registry = CompanyRegistry(auth_api.service)
+    monkeypatch.setattr(auth_api.service, "company_registry", registry)
+    selected = {**headers, "X-Company-Id": company["id"]}
+    draft = {
+        "clientName": "Синтетический покупатель",
+        "lines": [{"article": "SYN-01", "name": "Позиция SIRNICE", "qty": 2, "priceVat": 138.5}],
+    }
+
+    def download(response):
+        assert response.status_code == 200, response.text
+        offer_id = response.json()["offer"]["id"]
+        result = auth_api.client.get(f"/api/commercial-offers/{offer_id}/download/output", headers=selected)
+        assert result.status_code == 200, result.text
+        return result.content
+
+    legacy = load_workbook(auth_api.service.commercial_offer_template_path, read_only=True, data_only=True)
+    try:
+        expected = tuple(legacy["КП"][f"E{row}"].value for row in range(1, 6))
+    finally:
+        legacy.close()
+    assert expected[0] and expected[1]
+
+    def check_offer(content, seller_name=expected[0], exact_seller=False):
+        book = load_workbook(BytesIO(content), data_only=True)
+        try:
+            sheet = book["КП"]
+            assert sheet["E1"].value == seller_name
+            if exact_seller:
+                assert tuple(sheet[f"E{row}"].value for row in range(1, 6)) == expected
+            assert "Синтетический покупатель" in sheet["A9"].value
+            assert sheet["B13"].value == "SYN-01"
+            assert sheet["F13"].value == 138.5
+        finally:
+            book.close()
+        with ZipFile(BytesIO(content)) as archive:
+            assert not any(name.startswith(("xl/media/", "xl/drawings/")) for name in archive.namelist())
+
+    result = auth_api.client.post("/api/commercial-offers/from-draft", headers=selected, json=draft)
+    check_offer(download(result), exact_seller=True)
+
+    source = Workbook()
+    source.active.append(["Артикул", "Наименование", "Количество", "Цена с НДС"])
+    source.active.append(["SYN-01", "Позиция SIRNICE", 2, 138.5])
+    stream = BytesIO()
+    source.save(stream)
+    source.close()
+    imported = auth_api.client.post(
+        "/api/commercial-offers/from-excel", headers=selected,
+        data={"clientName": draft["clientName"]}, files={"file": ("KP-test.xlsx", stream.getvalue())},
+    )
+    check_offer(download(imported), exact_seller=True)
+
+    rejected = auth_api.client.post(
+        "/api/commercial-offers/from-draft", headers={**headers, "X-Company-Id": other["id"]}, json=draft,
+    )
+    assert rejected.status_code == 400
+    assert "ИНН продавца" in rejected.json()["detail"]
+
+    tenant = registry.resolve(actor, company["id"]).service
+    with pytest.raises(ValueError, match="ИНН продавца"):
+        tenant._document_seller()
+    tenant.db.save_settings({"local_seller_requisites": json.dumps({"document_name": "Свой продавец", "inn": "7712345678"})})
+    configured = auth_api.client.post("/api/commercial-offers/from-draft", headers=selected, json=draft)
+    check_offer(download(configured), seller_name="Свой продавец")
 
 
 def test_unknown_company_cannot_read_or_write_legacy_data(auth_api, monkeypatch):
