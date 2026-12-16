@@ -55,6 +55,19 @@ def get_seller_requisites(service: WebStockSyncService) -> dict[str, str] | None
     return json.loads(stored) if stored else None
 
 
+def _configured_document_seller() -> dict[str, str] | None:
+    raw = os.environ.get("SM_TECHNO_DOCUMENT_SELLER_FALLBACK_JSON", "").strip()
+    if not raw:
+        return None
+    try:
+        seller = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError("Некорректная настройка временных реквизитов продавца.") from None
+    if not isinstance(seller, dict) or not all(isinstance(value, str) for value in seller.values()):
+        raise ValueError("Некорректная настройка временных реквизитов продавца.")
+    return {key: value.strip() for key, value in seller.items()}
+
+
 @dataclass(frozen=True)
 class CompanyCapabilities:
     onec: bool
@@ -129,16 +142,16 @@ class CompanyRegistry:
         from stock_sync_web.service import WebStockSyncService
 
         root = self._storage_path(company_id)
+        use_seller_fallback = company_id == os.environ.get("SM_TECHNO_OFFER_SELLER_FALLBACK_COMPANY_ID", "").strip()
         return WebStockSyncService(
             db=WebDatabase(self._database_path(company_id), initialize=initialize),
             commercial_offer_storage_dir=root / "commercial_offers",
             document_storage_dir=root / "documents",
             onec_enabled=False,
             offer_seller_fallback_template=(
-                self.platform_service.commercial_offer_template_path
-                if company_id == os.environ.get("SM_TECHNO_OFFER_SELLER_FALLBACK_COMPANY_ID", "").strip()
-                else None
+                self.platform_service.commercial_offer_template_path if use_seller_fallback else None
             ),
+            document_seller_fallback=_configured_document_seller() if use_seller_fallback else None,
         )
 
     def _verify_company_files(self, company_id):

@@ -73,6 +73,7 @@ class WebStockSyncService:
         document_storage_dir: Path | str = DOCUMENT_STORAGE_DIR,
         onec_enabled: bool = True,
         offer_seller_fallback_template: Path | None = None,
+        document_seller_fallback: dict[str, str] | None = None,
     ) -> None:
         self.db = db or WebDatabase()
         self.onec_enabled = onec_enabled
@@ -83,6 +84,7 @@ class WebStockSyncService:
         )
         self.commercial_offer_template_path = Path(commercial_offer_template_path or default_offer_template)
         self.offer_seller_fallback_template = offer_seller_fallback_template
+        self.document_seller_fallback = document_seller_fallback
         self.commercial_offer_storage_dir = Path(commercial_offer_storage_dir)
         self.commercial_offer_uploads_dir = self.commercial_offer_storage_dir / "uploads"
         self.commercial_offer_exports_dir = self.commercial_offer_storage_dir / "exports"
@@ -1419,6 +1421,8 @@ class WebStockSyncService:
         from stock_sync_web.company_context import get_seller_requisites
 
         seller = get_seller_requisites(self)
+        if seller is None and not for_offer:
+            seller = self.document_seller_fallback
         if not self.onec_enabled and not (seller and seller.get("document_name") and seller.get("inn")):
             if for_offer and seller is None and self.offer_seller_fallback_template is not None:
                 return None
