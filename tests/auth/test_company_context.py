@@ -6,6 +6,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
+from docx import Document
 from openpyxl import Workbook, load_workbook
 
 from stock_sync_web.company_context import CompanyRegistry
@@ -90,6 +91,79 @@ def test_temporary_offer_seller_is_text_only_and_scoped_to_one_company(auth_api,
     tenant.db.save_settings({"local_seller_requisites": json.dumps({"document_name": "Свой продавец", "inn": "7712345678"})})
     configured = auth_api.client.post("/api/commercial-offers/from-draft", headers=selected, json=draft)
     check_offer(download(configured), seller_name="Свой продавец")
+
+
+def test_doc_seller(auth_api, monkeypatch):
+    from tests.document_assistant.test_clients_contracts import FIELDS
+    from tests.document_assistant.test_specifications import generate, setup_invoice
+
+    seller = {
+        "document_name": "ООО Вектор",
+        "inn": "7712345678",
+        "bank_account": "40702810000000000001",
+        "signer_name": "Петров Петр Петрович",
+        "signer_position": "Директор",
+    }
+    actor, legacy_headers = _owner(auth_api, monkeypatch)
+    registry = auth_api.api.get_company_registry()
+    company = registry.create_company(actor, name="SIRNICE", operation_key="document-fallback")
+    other = registry.create_company(actor, name="Other company", operation_key="document-no-fallback")
+    monkeypatch.setenv("SM_TECHNO_OFFER_SELLER_FALLBACK_COMPANY_ID", company["id"])
+    monkeypatch.setenv("SM_TECHNO_DOCUMENT_SELLER_FALLBACK_JSON", json.dumps(seller))
+    registry = CompanyRegistry(auth_api.service)
+    monkeypatch.setattr(auth_api.service, "company_registry", registry)
+    tenant = registry.resolve(actor, company["id"]).service
+    headers = {**legacy_headers, "X-Company-Id": company["id"]}
+    http = auth_api.client
+
+    def succeeded(response):
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def check_document(document_id, seller_name, expected_text):
+        response = http.get(f"/api/documents/{document_id}/download", headers=headers)
+        assert response.status_code == 200, response.text
+        docx = Document(BytesIO(response.content))
+        text = "\n".join([
+            *(paragraph.text for paragraph in docx.paragraphs),
+            *(cell.text for table in docx.tables for row in table.rows for cell in row.cells),
+        ])
+        assert seller_name in text and expected_text in text
+        with ZipFile(BytesIO(response.content)) as archive:
+            assert not any(name.startswith("word/media/") for name in archive.namelist())
+
+    created = succeeded(http.post("/api/clients", headers=headers, json={
+        "documentName": "ООО Маяк", "inn": "7701234509", "kpp": FIELDS["kpp"],
+    }))
+    client = {"clientSource": "local", "clientId": created["client"]["id"], "documentDate": "2026-12-16"}
+    contract = succeeded(http.post("/api/documents", headers=headers, json={
+        **client, "documentType": "contract", "number": "Д-16",
+    }))["document"]
+    check_document(contract["id"], seller["document_name"], seller["bank_account"])
+
+    offer = succeeded(http.post("/api/commercial-offers/from-draft", headers=headers, json={
+        **client, "lines": [{"article": "SYN-01", "name": "Позиция из КП", "qty": 2, "priceVat": 138.5}],
+    }))["offer"]
+    specification = {**client, "documentType": "specification", "commercialOfferId": offer["id"], "number": "СП-16"}
+    from_offer = succeeded(http.post("/api/documents", headers=headers, json=specification))["document"]
+    check_document(from_offer["id"], seller["document_name"], "Позиция из КП")
+
+    created = succeeded(http.post("/api/clients", headers=headers, json={
+        "documentName": FIELDS["document_name"], "inn": FIELDS["inn"], "kpp": FIELDS["kpp"],
+    }))
+    users = {user: {"headers": headers, "id": actor["id"]} for user in ("alice", "boris")}
+    invoice = (http, tenant, users, created["client"]["id"])
+    job, _ = setup_invoice(invoice, monkeypatch)
+    from_invoice = succeeded(generate(invoice, job, documentDate="2026-12-16"))
+    check_document(from_invoice["id"], seller["document_name"], "SYN-795")
+
+    with pytest.raises(ValueError, match="ИНН продавца"):
+        registry.resolve(actor, other["id"]).service._document_seller()
+    tenant.db.save_settings({"local_seller_requisites": json.dumps({"document_name": "Свой продавец", "inn": "7711111111"})})
+    own_seller = succeeded(http.post("/api/documents", headers=headers, json={
+        **specification, "number": "СП-17",
+    }))["document"]
+    check_document(own_seller["id"], "Свой продавец", "Позиция из КП")
 
 
 def test_unknown_company_cannot_read_or_write_legacy_data(auth_api, monkeypatch):
