@@ -4,6 +4,14 @@ This procedure covers the personal mailbox overlay only. Push notifications are 
 
 The backend variable `SM_TECHNO_INCOMING_MAIL_FILE_COMPANIES` lists the comma-separated company IDs whose owner has authorized sending original inbound attachments to DeepSeek. The approved production companies are СМ ТЕХНО and SIRNICE. The mailbox must also have processing enabled. Images go directly in the vision request. Documents uploaded through the Files API are deleted after classification and have a one-hour expiry as a fallback. Other companies retain their existing excerpt-processing policy.
 
+## Numbered requests from incoming mail
+
+The existing per-company, per-user mailbox activation remains mandatory. The additional protected backend settings are empty by default. Set `SM_TECHNO_MAIL_REQUEST_TARGETS` to the exact comma-separated tuples `company_id:owner_user_id:mailbox_id:lowercase_address` for the two approved accounts. Do not commit the values. Set `SM_TECHNO_MAIL_REQUEST_FROM` to the activation instant in ISO 8601 with an explicit UTC offset such as `+00:00`. Only later IMAP delivery dates qualify. Replacing a mailbox, removing the admin role or disabling processing stops intake. Clearing the targets and recreating the backend disables new cards without losing existing work. Do not rewind the mail cursor.
+
+DeepSeek must explicitly identify a new buyer inquiry. An incomplete list is editable. Ambiguous messages remain subject to the existing draft review rules. A new numbered request uses its company's first stage. The request, title and contact follow ordinary board permissions. Only its owner gets the optional `mail_draft` object with `id` and `status` in the request detail. Source messages and files remain behind the existing owner check. A unique email or verified business identity can link an active client. Conflicts require review. Unknown senders get local buyer cards marked for verification. No 1C write is performed.
+
+Handoff from the linked draft validates and copies the approved positions into the same request and sends it once in the same transaction. Rejecting archives the linked request. Check both companies with synthetic inboxes in `tests/auth/test_incoming_mail_requests.py` and the card flow in `tests/e2e/mail-request.spec.ts`. After activation, prefer disabling intake on the compatible backend to downgrading with pending linked drafts. Older handlers do not transfer their items into an existing request.
+
 ## Isolated acceptance
 
 From the repository root, use the project's Python environment to validate and start the synthetic stack:

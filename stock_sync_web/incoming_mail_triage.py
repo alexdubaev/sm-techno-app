@@ -43,6 +43,8 @@ def _merge_positions(local, proposed, source):
 def _apply_decision(extraction, decision):
     unclear = set(decision["unclear_files"])
     kind = decision["kind"]
+    if extraction.auto_intake and kind == "request":
+        extraction = replace(extraction, confirmed_request=True)
     checks = [line for line in extraction.checks if line not in _LOCAL_UNCERTAINTY]
     for attachment in extraction.attachments:
         if attachment.filename not in unclear:

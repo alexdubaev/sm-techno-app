@@ -14,7 +14,7 @@ from io import BytesIO
 from pathlib import PurePath
 from uuid import uuid4
 
-from stock_sync_web.incoming_mail_deepseek import _connection, _snippets, _unique_json_fields
+from stock_sync_web.incoming_mail_deepseek import _BUYER_PROMPT, _connection, _intake_evidence, _snippets, _unique_json_fields
 from stock_sync_web import incoming_mail_excel as draft_excel
 
 
@@ -183,7 +183,9 @@ def classify_mail_files(extraction, api_key, *, connection_factory=None, still_c
     factory = connection_factory or _connection
     if not extraction.attachments or not api_key or not api_key.isascii() or not api_key.isprintable():
         return None
-    body = _snippets(tuple((source, text) for source, text in extraction.evidence if source == "body"))
+    sources = _intake_evidence(extraction) if extraction.auto_intake else extraction.evidence
+    evidence = tuple((source, text) for source, text in sources if source in {"body", "subject"})
+    body = _snippets(evidence, intake=extraction.auto_intake)
     content = [{"type": "text", "text": json.dumps({"mail_excerpts": [s.text for s in body]}, ensure_ascii=False)}]
     filenames = {}
     name_counts = Counter(file.filename for file in extraction.attachments)
@@ -224,7 +226,7 @@ def classify_mail_files(extraction, api_key, *, connection_factory=None, still_c
             if not fragments or file.parse_status != "parsed":
                 missing.append(file_key)
         payload = {"model": "deepseek-flash", "messages": [
-            {"role": "system", "content": _PROMPT}, {"role": "user", "content": content},
+            {"role": "system", "content": _PROMPT + (_BUYER_PROMPT if extraction.auto_intake else "")}, {"role": "user", "content": content},
         ], "thinking": {"type": "disabled"}, "response_format": {"type": "json_object"}, "stream": False}
         body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         if not still_current():

@@ -154,6 +154,7 @@ def _handoff(store, context, draft_id, payload, queue_notification):
     client_id = _picked_client(payload)
     draft = store.reserve_handoff(
         context, draft_id, version=payload.version, confirmed=True, client_id=client_id, due_at=due_at,
+        supply=RequestSupply(context, queue_notification),
     )
     if draft["status"] == "sent":
         return draft

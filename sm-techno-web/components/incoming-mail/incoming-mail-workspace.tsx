@@ -124,7 +124,7 @@ function CompanyDrafts({ companyId }: { companyId: string }) {
                       </span>
                       <span className="text-xs tabular-nums text-muted-foreground">{displayDate(draft.receivedAt)}</span>
                     </button>
-                    {draft.status === 'review' || draft.status === 'rejected' ? (
+                    {!draft.requestId && (draft.status === 'review' || draft.status === 'rejected') ? (
                       <DropdownMenu>
                         <DropdownMenuTrigger render={<Button type="button" variant="ghost" className="size-11 md:size-9" />}
                           aria-label={'Действия черновика ' + draft.subject} disabled={mutating}>
@@ -174,7 +174,9 @@ function DraftStats({ stats }: { stats: PilotDraftList['stats'] }) {
   );
 }
 
-function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: string; refreshList: () => void }) {
+export function DraftDetails({ companyId, id, refreshList, embedded = false, archived = false }: {
+  companyId: string; id: string; refreshList: () => void; embedded?: boolean; archived?: boolean;
+}) {
   const read = useCallback((scope: string, signal: AbortSignal) => incomingMailApi.draft(scope, id, signal), [id]);
   const resource = usePilotRead(companyId, read);
   const { mutate, mutating } = usePilotMutation(companyId);
@@ -260,7 +262,7 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
     <div className="grid min-w-0 gap-3" aria-busy={mutating}>
       {error || resource.error ? <p role="alert" className="text-sm text-destructive">{error || resource.error}</p> : null}
       {draft.newClient ? <p className="text-sm font-semibold">Новый, проверить</p> : null}
-      {draft.requestId && draft.status === 'sent' ? (
+      {draft.requestId && !embedded ? (
         <Link className="justify-self-start text-sm underline" href={withCompanyContext('/requests?request=' + draft.requestId, companyId)}>
           Открыть заявку
         </Link>
@@ -280,7 +282,7 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
             applied={appliedWorkbookVersion === draft.version}
             editing={editing}
             busy={mutating}
-            readOnly={draft.status !== 'review'}
+            readOnly={archived || draft.status !== 'review'}
             onDownload={downloadExcel}
             onPreview={previewExcel}
             onApply={applyExcel}
@@ -291,7 +293,7 @@ function DraftDetails({ companyId, id, refreshList }: { companyId: string; id: s
         onHandoff={(clientId) => { void run((signal) => incomingMailApi.handoff(companyId, id, draft.version, clientId, signal)); }}
         onDownloadAttachment={download}
         busy={mutating}
-        readOnly={draft.status === 'sent' || draft.status === 'rejected'}
+        readOnly={archived || draft.status === 'sent' || draft.status === 'rejected'}
         transferPending={draft.status === 'transferring'}
       />
       {draft.sources?.slice(1).map((source) => (

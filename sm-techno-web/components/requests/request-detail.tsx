@@ -22,6 +22,7 @@ import { MobileRequestHeader, mobileRequestPanel, useMobileRequestViewport, type
 import { requestErrorMessage, requestsApi, requestUi } from './request-api';
 import type { BoardProps, Client, Detail, RequestRecord, Stage } from './request-board';
 import { ClientPicker } from './request-create-sheet';
+import { DraftDetails } from '@/components/incoming-mail/incoming-mail-workspace';
 import { RequestLinesPanel } from './request-lines';
 import { RequestOffersPanel } from './request-offers';
 import { dueView, managerStatus, parseServerDate, type SupplyKey } from './request-status';
@@ -156,6 +157,8 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const thread = threadState?.thread;
   const status: SupplyKey = thread ? supplyKeyOf(thread) : listed?.supply_status ?? 'none';
   const archived = Boolean(request.archived_at);
+  const mailDraft = request.creator_user_id === user?.id ? request.mail_draft : undefined;
+  const reviewingMail = mailDraft?.status === 'review';
   const hasDeal = events.some((event) => event.kind === 'deal_created');
   const unreadCount = unread ?? listed?.unread_count ?? 0;
   const answerUnread = status === 'answered' && (listed ? Boolean(listed.answer_unread) : unreadCount > 0);
@@ -176,7 +179,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
   const role = company?.role;
   const menu = {
     move: request.can_write && !archived && stages.length > 1,
-    client: request.can_write && !archived && !request.client_id,
+    client: request.can_write && !archived && !request.client_id && !reviewingMail,
     due: Boolean(thread?.can_change_due),
     reopen: Boolean(thread?.can_reopen) && latestAnswerId !== null,
     archive: request.can_write && !archived,
@@ -340,7 +343,7 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
     <MobileRequestHeader companyId={companyId} route="/requests" requestId={request.id} requestNumber={request.request_number} title={title}
       client={request.client_name} phone={request.contact_phone} backPath={backPath} backLabel={backLabel}
       tab={tab} query={query} unread={unread} actions={mobile ? menuButton : undefined} />
-    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+    <div className={`grid min-w-0 items-start gap-4 ${reviewingMail ? '' : 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]'}`}>
     <section aria-label="Карточка заявки" className={`${cardOnly} min-w-0 gap-3`}>
       {mobile && <div className={`${mobileRequestPanel} grid gap-3 p-3`}>
         {chips}
@@ -360,8 +363,12 @@ export function RequestDetail({ detail, listed, stages, companyId, reload, reloa
         <div><dt className="font-semibold">Дата заявки</dt><dd><time dateTime={request.created_at}>{supplyDate(request.created_at)}</time></dd></div>
         {request.archive_reason && <div><dt className="font-semibold">Причина архивации</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{request.archive_reason}</dd></div>}
       </dl>
-      <RequestLinesPanel requestId={request.id} companyId={companyId} canEdit={request.can_write && !archived}
-        viewerRole={role} refreshKey={request.updated_at} onChanged={reload} />
+      {mailDraft && <details key={mailDraft.id + mailDraft.status} open={reviewingMail} className="min-w-0">
+        <summary className="mb-2 cursor-pointer text-sm font-semibold">Почтовый черновик и оригинал письма</summary>
+        <DraftDetails id={mailDraft.id} companyId={companyId} refreshList={reload} embedded archived={archived} />
+      </details>}
+      {(!reviewingMail || lineCount) ? <RequestLinesPanel requestId={request.id} companyId={companyId}
+        canEdit={request.can_write && !archived} viewerRole={role} refreshKey={request.updated_at} onChanged={reload} /> : null}
       {role !== 'supplier' && <RequestOffersPanel requestId={request.id} companyId={companyId} refreshKey={request.updated_at} onOfferSent={reload}
         onBindClient={menu.client ? () => openSheet('client') : undefined} />}
       {mobile === false && <div ref={setSummaryTarget} />}
