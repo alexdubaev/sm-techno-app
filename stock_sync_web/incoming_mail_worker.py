@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from stock_sync_web.incoming_mail_extraction import IncomingMailLimitError, extract_incoming_mail, unreadable_mail
 from stock_sync_web.incoming_mail_reader import MailReadError, establish_boundary, read_new_messages
-from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, _utcnow
+from stock_sync_web.incoming_mail_store import Activation, IncomingMailInvalid, _utcnow, auto_intake_enabled
 
 
 LOGGER = logging.getLogger(__name__)
@@ -87,6 +87,9 @@ class IncomingMailWorker:
                 return 0
             try:
                 extraction = self.extract(received.raw)
+                if (auto_intake_enabled(target, received.internal_date) and not extraction.bulk
+                        and extraction.sender and extraction.sender.casefold() != target.account.address.casefold()):
+                    extraction = replace(extraction, auto_intake=True)
                 if self.enrich is not None:
                     def still_current():
                         return self.store.poll_is_current(target)

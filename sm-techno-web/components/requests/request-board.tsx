@@ -30,6 +30,7 @@ export type BoardEvent = { id: number; kind: string; body: string; actor_name: s
 export type RequestRecord = {
   id: number;
   request_number?: string | null;
+  mail_draft?: { id: string; status: 'review' | 'transferring' | 'sent' | 'rejected' };
   creator_user_id: number;
   creator_name: string;
   stage_id: number;

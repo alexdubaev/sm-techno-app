@@ -164,7 +164,7 @@ function IncomingMailDraftReviewContent({
   return (
     <article
       aria-labelledby="incoming-mail-draft-title"
-      className="crm-incoming-mail-draft grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] p-3 text-[var(--text-primary)] sm:px-4"
+      className="crm-incoming-mail-draft @container/draft grid min-w-0 gap-4 rounded-xl border border-[var(--border-color)] bg-[var(--surface-color)] p-3 text-[var(--text-primary)] sm:px-4"
     >
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -367,7 +367,7 @@ export const draftItemFields = [
 
 type DraftItemField = typeof draftItemFields[number]['key'];
 
-const itemGrid = 'grid min-w-0 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,0.9fr)] items-start gap-x-2 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,0.65fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_2.25rem] lg:items-center';
+const itemGrid = 'grid min-w-0 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,0.9fr)] items-start gap-x-2 gap-y-2 @min-[720px]/draft:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(6rem,0.9fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_2.25rem] @min-[720px]/draft:items-center';
 
 function DraftItems({
   items,
@@ -385,23 +385,23 @@ function DraftItems({
   if (!items.length) return <p className="text-sm text-muted-foreground">В черновике нет позиций.</p>;
   return (
     <div className="min-w-0 rounded-lg border border-[var(--border-color)]">
-      <div aria-hidden="true" className={itemGrid + ' hidden rounded-t-lg bg-muted/50 px-2 py-2 text-xs font-medium text-muted-foreground lg:grid'}>
+      <div aria-hidden="true" className={itemGrid + ' hidden rounded-t-lg bg-muted/50 px-2 py-2 text-xs font-medium text-muted-foreground @min-[720px]/draft:grid'}>
         {draftItemFields.map(({ key, label }) => <span key={key}>{label}</span>)}
       </div>
-      <ul aria-label="Позиции черновика" className="min-w-0 divide-y divide-[var(--border-color)] lg:border-t lg:border-[var(--border-color)]">
+      <ul aria-label="Позиции черновика" className="min-w-0 divide-y divide-[var(--border-color)] @min-[720px]/draft:border-t @min-[720px]/draft:border-[var(--border-color)]">
         {items.map((item, index) => (
-          <li key={item.id ?? index} className="min-w-0 px-2 py-2 lg:py-1.5">
+          <li key={item.id ?? index} className="min-w-0 px-2 py-2 @min-[720px]/draft:py-1.5">
             <fieldset aria-label={`Позиция ${index + 1}`} disabled={editing && disabled} className={itemGrid}>
               {draftItemFields.map((field) => {
                 const { key, label, limit } = field;
                 const numeric = 'numeric' in field;
-                const span = key === 'name' || (key === 'comment' && editing) ? ' col-span-2 lg:col-span-1'
-                  : key === 'comment' ? ' col-span-3 lg:col-span-1' : '';
-                const labelStyle = 'block text-xs text-muted-foreground lg:sr-only';
+                const span = key === 'name' || (key === 'comment' && editing) ? ' col-span-2 @min-[720px]/draft:col-span-1'
+                  : key === 'comment' ? ' col-span-3 @min-[720px]/draft:col-span-1' : '';
+                const labelStyle = 'block text-xs text-muted-foreground @min-[720px]/draft:sr-only';
                 return editing ? (
                   <label key={key} className={'grid min-w-0 gap-1' + span}>
                     <span className={labelStyle}>{label}</span>
-                    <Input className="h-11 lg:h-8" maxLength={limit} value={item[key] ?? ''}
+                    <Input className="h-11 @min-[720px]/draft:h-8" maxLength={limit} value={item[key] ?? ''}
                       inputMode={numeric ? 'decimal' : undefined}
                       onChange={(event) => onChange(index, key, event.target.value)} />
                   </label>
@@ -413,7 +413,7 @@ function DraftItems({
                 );
               })}
               {editing ? (
-                <Button type="button" variant="ghost" className="size-11 self-end justify-self-end text-muted-foreground lg:size-8 lg:self-center"
+                <Button type="button" variant="ghost" className="size-11 self-end justify-self-end text-muted-foreground @min-[720px]/draft:size-8 @min-[720px]/draft:self-center"
                   aria-label={`Убрать позицию ${index + 1}`} onClick={() => onRemove(index)}>
                   <Trash2 aria-hidden="true" />
                 </Button>

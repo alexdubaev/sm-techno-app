@@ -15,14 +15,15 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import ValidationError
 
+from stock_sync_desktop.database import utc_now
 from stock_sync_web.bank_parser import normalize_inn
 from stock_sync_web.company_context import CompanyAccessDenied, CompanyRegistry
 from stock_sync_web import incoming_mail_excel as draft_excel
 from stock_sync_web.incoming_mail_extraction import unreadable_mail
 from stock_sync_web.incoming_mail_matching import ClientMatch, resolve_incoming_client
 from stock_sync_web.mail_accounts import MailAccount, get_owned_account
-from stock_sync_web.request_board import RequestBoard
-from stock_sync_web.request_lines import RequestLineInput
+from stock_sync_web.request_board import CreateRequest, RequestBoard
+from stock_sync_web.request_lines import MAX_BATCH, RequestLineInput, RequestLines
 
 
 PILOT_USER_ENV = "SM_TECHNO_INCOMING_MAIL_PILOT_USER_ID"
@@ -206,6 +207,30 @@ class MailboxPoll:
     account: MailAccount
     activation: Activation
     next_uid: int
+
+
+def auto_intake_enabled(target, received_at):
+    """Pin new mail to the configured admin, company, account and address, independently of polling."""
+    account = target.account
+    if target.context.actor["role"] != "admin" or target.context.actor["id"] != account.owner_user_id:
+        return False
+    key = f"{account.company_id}:{account.owner_user_id}:{account.id}:{account.address.casefold()}"
+    if key not in os.getenv("SM_TECHNO_MAIL_REQUEST_TARGETS", "").split(","):
+        return False
+    try:
+        start = datetime.fromisoformat(os.getenv("SM_TECHNO_MAIL_REQUEST_FROM", ""))
+        return start.tzinfo is not None and received_at > start
+    except (ValueError, TypeError):
+        return False
+
+
+def _contact_phone(extraction):
+    text = next((value for source, value in extraction.evidence if source == "body"), "")
+    current = re.split(r"(?im)^(?:от:|from:|[- ]*(?:original message|исходное сообщение))", text, maxsplit=1)[0]
+    found = re.findall(r"(?<!\d)(?:\+7|8)(?:[ \t().-]*\d){10}(?!\d)", current)
+    phones = {re.sub(r"\D", "", number)[-10:] for number in found
+              if "+" in number or re.search(r"[ ()-]", number)}
+    return "+7" + phones.pop() if len(phones) == 1 else None
 
 
 def _utcnow():
@@ -526,8 +551,12 @@ class IncomingMailStore:
 
     def _still_current(self, platform, conn, target):
         account = self._poll_account(platform, conn, target.account.owner_user_id, target.activation)
+        if target.context.actor["role"] == "admin" and self._role(
+            platform, target.account.owner_user_id, target.activation.company_id
+        ) != "admin":
+            return False
         return (
-            account is not None and account.revision == target.account.revision
+            account is not None and account == target.account
             and self._cursor(conn, account, target.activation) == (target.next_uid, "active")
         )
 
@@ -609,7 +638,20 @@ class IncomingMailStore:
             self._record_message(conn, target, uid, received_at, None, None, False, "extraction_limit")
             return 0
 
-        thread_id = self._thread_draft_id(conn, target, extraction) or self._deleted_original_id(conn, target, extraction)
+        pilot = auto_intake_enabled(target, received.internal_date)
+        create = (pilot and extraction.auto_intake and extraction.confirmed_request
+                  and not extraction.bulk and bool(extraction.sender))
+        message_id = _mail_message_id(extraction.message_id)
+        if pilot and message_id and conn.execute(
+            """SELECT 1 FROM incoming_mail_messages WHERE company_id=? AND owner_user_id=? AND mailbox_id=?
+               AND message_id=? AND casefold(sender)=? AND draft_id IS NOT NULL""",
+            (*self._mail_scope(target), message_id, (extraction.sender or "").casefold()),
+        ).fetchone():
+            self._record_message(conn, target, uid, received_at, extraction, None, False, "duplicate")
+            return 0
+        thread_id = None if create else (
+            self._thread_draft_id(conn, target, extraction) or self._deleted_original_id(conn, target, extraction)
+        )
         if thread_id:
             draft = conn.execute(
                 "SELECT status,review_fields,deleted_at,client_id FROM incoming_mail_drafts WHERE id=?", (thread_id,),
@@ -636,11 +678,11 @@ class IncomingMailStore:
                    WHERE id=?""", (_utcnow(), _json(list(dict.fromkeys(fields))), thread_id)
             )
             return 0
-        if extraction.classification not in ("request", "review"):
+        if not create and extraction.classification not in ("request", "review"):
             self._record_message(conn, target, uid, received_at, extraction, None, False, "ignored")
             return 0
 
-        draft_id = self._create_draft(conn, target, extraction)
+        draft_id = self._create_draft(conn, target, extraction, pilot=pilot, create=create)
         self._record_message(conn, target, uid, received_at, extraction, draft_id, True, "draft")
         return 1
 
@@ -681,7 +723,7 @@ class IncomingMailStore:
                   COALESCE(NULLIF(full_name,''),NULLIF(document_name,''),name) AS legal_name
                   FROM crm_clients WHERE is_inactive=0 AND crm_archived_at IS NULL"""
 
-    def _match(self, conn, target, extraction, requisites):
+    def _match(self, conn, target, extraction, requisites, *, suggest_domain=True):
         raw_inn = requisites["inn"]
         if raw_inn:
             # Include every active candidate with the same normalized INN, even if the
@@ -712,23 +754,55 @@ class IncomingMailStore:
             client = rows.get(row["crm_client_id"])
             if client:
                 client.setdefault("emails", []).append(row["email"])
-        return resolve_incoming_client(extraction.sender, requisites, rows.values())
+        return resolve_incoming_client(extraction.sender, requisites, rows.values(), suggest_domain=suggest_domain)
 
-    def _create_draft(self, conn, target, extraction):
+    def _intake_match(self, conn, target, extraction, match):
+        # A domain alone is never sufficient to attach a request to a customer.
+        by_address = match
+        if extraction.requisites.inn:
+            by_address = self._match(conn, target, extraction, {"inn": None}, suggest_domain=False)
+        if by_address.mode == "multiple":
+            return by_address
+        if by_address.mode == "suggested_address":
+            if match.mode == "review" or match.create_local or (
+                match.mode == "existing_tax_id" and match.client_id != by_address.client_id
+            ):
+                return ClientMatch("multiple", candidate_ids=tuple(dict.fromkeys(
+                    value for value in (match.client_id, by_address.client_id) if value
+                )))
+            return by_address
+        if match.mode != "none" and not match.create_local:
+            return match
+        if conn.execute(
+            """SELECT 1 FROM crm_clients WHERE casefold(trim(email))=?
+               AND (is_inactive<>0 OR crm_archived_at IS NOT NULL)""", (extraction.sender.casefold(),),
+        ).fetchone():
+            return ClientMatch("review")
+        return ClientMatch("create_local", create_local=True)
+
+    def _create_draft(self, conn, target, extraction, *, pilot=False, create=False):
         requisites = asdict(extraction.requisites)
         tax_name = requisites["legal_name"]
         if tax_name and re.match(r"^(ИП\b|Индивидуальный предприниматель\b)", tax_name, re.IGNORECASE):
             requisites["legal_type"] = "individual_entrepreneur"
 
-        match = self._match(conn, target, extraction, requisites)
+        match = self._match(conn, target, extraction, requisites, suggest_domain=not create)
+        if create:
+            match = self._intake_match(conn, target, extraction, match)
+        elif pilot and match.create_local:
+            match = ClientMatch("review")
         owner_id = target.account.owner_user_id
+        phone = _contact_phone(extraction) if create else None
+        name = " ".join(extraction.sender_name.split())[:120] if create else ""
         now = _utcnow()
         if match.create_local:
             client = target.context.service.db.create_crm_client_card_in_tx(conn, {
-                "document_name": tax_name,
+                "document_name": tax_name if tax_name and extraction.allow_client_creation else extraction.sender,
+                "email": extraction.sender if create else None,
+                "phone": phone, "contact_person": name or None,
                 "legal_type": requisites.get("legal_type") or "legal_entity",
-                "inn": normalize_inn(requisites["inn"]),
-                "kpp": normalize_inn(requisites["kpp"]) or None,
+                "inn": normalize_inn(requisites["inn"]) or None,
+                "kpp": (normalize_inn(requisites["kpp"]) or None) if requisites["inn"] else None,
                 "is_buyer": True,
                 "notes": "Новый, проверить",
             }, owner_user_id=owner_id)
@@ -738,7 +812,9 @@ class IncomingMailStore:
                    VALUES (?,?,?,?,?,?)""", (owner_id, linked, "Новый, проверить", owner_id, now, now),
             )
         else:
-            linked = match.client_id if match.mode == "existing_tax_id" else None
+            linked = match.client_id if match.mode == "existing_tax_id" or (
+                create and match.mode == "suggested_address"
+            ) else None
         suggestion = match.client_id if match.mode in {"suggested_address", "suggested_domain"} else None
         fields = list(extraction.checks)
         if extraction.classification == "review" and not fields:
@@ -763,6 +839,16 @@ class IncomingMailStore:
              ]),
              _json(fields), int(match.create_local), now, now),
         )
+        if create:
+            contact = f"{name} · {extraction.sender}" if name else extraction.sender
+            payload = CreateRequest(
+                contact_name=contact if len(contact) <= 160 else extraction.sender[:160],
+                **({"contact_phone": phone} if phone else {}),
+                client_id=linked, title=("Из почты · " + (extraction.subject.strip() or "Запрос клиента"))[:200],
+                operation_key=f"mail-{draft_id}-request",
+            )
+            request = RequestBoard(target.context).create_in_tx(conn, payload, [])["request"]
+            conn.execute("UPDATE incoming_mail_drafts SET request_id=? WHERE id=?", (request["id"], draft_id))
         return draft_id
 
     @staticmethod
@@ -918,6 +1004,25 @@ class IncomingMailStore:
             raise IncomingMailInvalid("Клиент недоступен в текущей компании.")
         return client_id
 
+    @staticmethod
+    def _linked_request(conn, context, row):
+        board = RequestBoard(context)
+        request = board.require_request(conn, row["request_id"], write=True)
+        if request["creator_user_id"] != board.actor_id or request["archived_at"]:
+            raise IncomingMailConflict("Проверьте доступ и состояние заявки.")
+        return board, request
+
+    def _sync_client(self, conn, context, row, chosen):
+        board, request = self._linked_request(conn, context, row)
+        if request["client_id"] != chosen:
+            name = board.require_client(conn, chosen)["name"] if chosen else None
+            conn.execute(
+                "UPDATE customer_requests SET client_id=?,client_name=?,updated_at=? WHERE id=?",
+                (chosen, name, utc_now(), request["id"]),
+            )
+            board.add_event(conn, request["id"], "client_linked", name or "")
+        return board
+
     def edit_draft(self, context, draft_id, *, version, items, requisites=None, client_id=UNSET):
         with self._company_transaction(context, write=True) as (_, conn):
             row = self._draft(conn, context, draft_id)
@@ -943,6 +1048,8 @@ class IncomingMailStore:
                     values = new_values
                     changed = True
             new_client = row["client_id"] if client_id is UNSET else self._validated_client(conn, client_id)
+            if row["request_id"]:
+                self._sync_client(conn, context, row, new_client)
             changed |= client_id is not UNSET and new_client != (row["client_id"] or row["suggested_client_id"])
             if not changed and new_client == row["client_id"]:
                 return self._detail(conn, row)
@@ -996,6 +1103,8 @@ class IncomingMailStore:
             row = self._draft(conn, context, draft_id)
             self._version(row, version)
             self._editable(row)
+            if row["request_id"]:
+                self._linked_request(conn, context, row)
             if row["excel_preview"] != marker:
                 raise IncomingMailConflict("Файл Excel или предпросмотр изменился. Проверьте файл ещё раз.")
             updates = {item["after"]["id"]: item["after"] for item in preview["changes"]}
@@ -1024,6 +1133,15 @@ class IncomingMailStore:
             row = self._draft(conn, context, draft_id)
             self._version(row, version)
             self._editable(row)
+            if row["request_id"]:
+                board, request = self._linked_request(conn, context, row)
+                now = utc_now()
+                reason = "Почтовая заявка отклонена"
+                conn.execute(
+                    "UPDATE customer_requests SET archived_at=?,archive_reason=?,updated_at=? WHERE id=?",
+                    (now, reason, now, request["id"]),
+                )
+                board.add_event(conn, request["id"], "archived", reason)
             changed = conn.execute(
                 """UPDATE incoming_mail_drafts SET status='rejected',version=version+1,updated_at=?,
                    reply_suggestion=?,excel_preview=NULL WHERE id=? RETURNING *""",
@@ -1032,7 +1150,7 @@ class IncomingMailStore:
             ).fetchone()
             return self._detail(conn, changed)
 
-    def reserve_handoff(self, context, draft_id, *, version, client_id=UNSET, confirmed=False, due_at=None):
+    def reserve_handoff(self, context, draft_id, *, version, client_id=UNSET, confirmed=False, due_at=None, supply=None):
         if confirmed is not True:
             raise IncomingMailInvalid("Подтвердите передачу в снабжение.")
         with self._company_transaction(context, write=True) as (_, conn):
@@ -1051,7 +1169,7 @@ class IncomingMailStore:
                 raise IncomingMailInvalid("Подтвердите или замените клиента.")
             chosen = row["client_id"] if client_id is UNSET else client_id
             chosen = self._validated_client(conn, chosen)
-            request_line_inputs(_stored_items(row))
+            lines = request_line_inputs(_stored_items(row))
             if chosen is None and not conn.execute(
                 """SELECT 1 FROM incoming_mail_messages WHERE draft_id=? AND is_source=1
                    AND NULLIF(sender,'') IS NOT NULL LIMIT 1""", (row["id"],),
@@ -1063,6 +1181,24 @@ class IncomingMailStore:
                    edited=?,updated_at=?,excel_preview=NULL WHERE id=? RETURNING *""",
                 (chosen, due_at, int(edited), _utcnow(), row["id"]),
             ).fetchone()
+            if row["request_id"]:
+                if supply is None:
+                    raise IncomingMailConflict("Передача связанной заявки недоступна.")
+                # Commit the approved positions and the one handoff with the draft.
+                board = self._sync_client(conn, context, row, chosen)
+                repo = RequestLines(board.db, board)
+                for offset in range(0, len(lines), MAX_BATCH):
+                    repo.add_in_tx(conn, row["request_id"], lines[offset:offset + MAX_BATCH],
+                                   f"mail-{draft_id}-lines-{offset}")
+                supply.send(
+                    row["request_id"], "requests", "handoff",
+                    (f"mail-{draft_id}-handoff", "Позиции из подготовленной заявки.", due_at, [], None, []),
+                    connection=conn,
+                )
+                changed = conn.execute(
+                    """UPDATE incoming_mail_drafts SET status='sent',version=version+1,updated_at=?
+                       WHERE id=? RETURNING *""", (_utcnow(), draft_id),
+                ).fetchone()
             return self._detail(conn, changed)
 
     def finish_handoff(self, context, draft_id, *, request_id):

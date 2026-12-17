@@ -121,6 +121,10 @@ class MailExtraction:
     model_eligible: bool = False
     reply_address: str | None = None
     allow_client_creation: bool = True
+    bulk: bool = False
+    sender_name: str = ""
+    auto_intake: bool = False
+    confirmed_request: bool = False
 
 
 class IncomingMailLimitError(ValueError):
@@ -787,5 +791,7 @@ def extract_incoming_mail(raw: bytes) -> MailExtraction:
         checks=tuple(checks),
         evidence=tuple(evidence),
         model_eligible=model_eligible,
+        bulk=_bulk_mail(message),
+        sender_name=message["From"].addresses[0].display_name if sender else "",
         reply_address=_reply_address(message) if message is not None else None,
     )

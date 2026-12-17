@@ -171,6 +171,7 @@ def resolve_incoming_client(
     sender: str,
     requisites: Mapping[str, Any] | None,
     candidates: Iterable[Mapping[str, Any]],
+    *, suggest_domain: bool = True,
 ) -> ClientMatch:
     """Resolve only among CRM-provided candidates from the active company.
 
@@ -213,7 +214,7 @@ def resolve_incoming_client(
 
     local, domain = sender_address
     del local
-    if domain in _PUBLIC_EMAIL_DOMAINS:
+    if not suggest_domain or domain in _PUBLIC_EMAIL_DOMAINS:
         return ClientMatch("none")
     matches = [
         client_id for client_id, candidate in candidate_rows

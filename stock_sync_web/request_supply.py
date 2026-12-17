@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import hashlib
 import io
 import json
@@ -356,7 +358,7 @@ class RequestSupply(RequestBoard):
             raise HTTPException(404, "Заявка не передана в снабжение.")
         return row, state
 
-    def _options(self, row, state, scope):
+    def _options(self, conn, row, state, scope):
         active = row["archived_at"] is None
         assigned_here = state is not None and state["assignee_user_id"] == self.actor_id
         owns_request = self.role == "admin" or (self.role == "user" and row["creator_user_id"] == self.actor_id)
@@ -364,8 +366,11 @@ class RequestSupply(RequestBoard):
         assigned = state is not None and state["assignee_user_id"] is not None
         answered = state is not None and state["answered_at"] is not None
         manage = active and scope == "requests" and owns_request and state is not None
+        can_handoff = active and scope == "requests" and owns_request and state is None
+        if can_handoff and self.pending_mail(conn, row["id"]):
+            can_handoff = False
         return {
-            "can_handoff": active and scope == "requests" and owns_request and state is None,
+            "can_handoff": can_handoff,
             "can_chat": active and state is not None and can_chat,
             "can_claim": active and scope == "supply" and not assigned,
             "can_answer": (
@@ -445,7 +450,7 @@ class RequestSupply(RequestBoard):
                 "supply": supply_state(state) if state else None,
                 "last_answer_id": latest_answer_id(conn, request_id) if state else None,
                 "claim_event_id": self._claim_event_id(conn, state) if scope == "supply" else None,
-                **self._options(row, state, scope),
+                **self._options(conn, row, state, scope),
             }
 
     def file(self, request_id, file_id, scope):
@@ -502,7 +507,7 @@ class RequestSupply(RequestBoard):
     def mark_read(self, request_id, scope, cursor):
         with self.db.transaction(immediate=True) as conn:
             row, state = self._thread_access(conn, request_id, scope)
-            if not self._options(row, state, scope)["can_read_mark"]:
+            if not self._options(conn, row, state, scope)["can_read_mark"]:
                 raise HTTPException(403, "Наблюдателю доступен только просмотр.")
             message = conn.execute(
                 "SELECT id FROM request_messages WHERE id = ? AND request_id = ?", (cursor, request_id),
@@ -523,7 +528,7 @@ class RequestSupply(RequestBoard):
                 raise HTTPException(409, "Заявка в архиве.")
             if state["assignee_user_id"] == self.actor_id:
                 return {"ok": True}
-            if not self._options(row, state, "supply")["can_claim"]:
+            if not self._options(conn, row, state, "supply")["can_claim"]:
                 raise HTTPException(409, "Заявку уже взяли в работу.")
             now = utc_now()
             conn.execute("""
@@ -646,7 +651,7 @@ class RequestSupply(RequestBoard):
             prior = self._find_operation(conn, request_id, scope, kind, operation_key)
             return {"message_id": prior["id"] if prior is not None else None}
 
-    def send(self, request_id, scope, kind, form):
+    def send(self, request_id, scope, kind, form, *, connection=None):
         operation_key, body, due_at, attachments, expected_answer_id, quotes = form
         if (expected_answer_id is not None or quotes) and kind != "answer":
             raise HTTPException(422, "Проверьте данные отправки.")
@@ -655,7 +660,7 @@ class RequestSupply(RequestBoard):
         # Цены по позициям сами по себе — содержательный ответ; лента получает короткую подпись.
         if not body and quotes:
             body = QUOTES_BODY
-        with self.db.transaction(immediate=True) as conn:
+        with (nullcontext(connection) if connection is not None else self.db.transaction(immediate=True)) as conn:
             row, state = self._thread_access(conn, request_id, scope, write=kind == "handoff")
             prior = self._find_operation(conn, request_id, scope, kind, operation_key)
             if prior is not None:
@@ -676,11 +681,13 @@ class RequestSupply(RequestBoard):
                 return {"message_id": prior["id"]}
             if row["archived_at"] is not None:
                 raise HTTPException(409, "Заявка в архиве.")
-            choices = self._options(row, state, scope)
+            choices = self._options(conn, row, state, scope)
             now = utc_now()
             event = None
             if kind == "handoff":
                 if not choices["can_handoff"]:
+                    if self.pending_mail(conn, request_id):
+                        raise HTTPException(409, "Подтвердите позиции в почтовом черновике заявки.")
                     raise HTTPException(409, "Заявку уже передали в снабжение.")
                 _future_due(due_at)
                 conn.execute("INSERT INTO request_supply(request_id, sent_at, due_at) VALUES (?, ?, ?)", (request_id, now, due_at))
