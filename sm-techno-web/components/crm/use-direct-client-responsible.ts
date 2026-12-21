@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { fetchCrmAllocationQueue, type ClientResponsible, type CrmAllocationQueue } from "@/components/crm/crm-allocation-actions";
-import { fetchPrimaryCrmClients } from "@/lib/api";
+import { fetchPrimaryCrmClients, fetchUsers } from "@/lib/api";
 import type { CrmWorkspaceClient } from "@/lib/types";
 
 type Options = {
@@ -24,6 +24,7 @@ type Options = {
  */
 export function useDirectClientResponsible({ client, userId, userName, usesAllocation, canViewAdminData, isAdmin }: Options): ClientResponsible | undefined {
   const [queue, setQueue] = useState<CrmAllocationQueue>();
+  const [names, setNames] = useState<Map<number, string>>(new Map());
   const [legacyOwners, setLegacyOwners] = useState<{ name: string; userId?: number }>();
   const viewsAllocation = usesAllocation && canViewAdminData;
   const viewsLegacyOwners = !usesAllocation && canViewAdminData;
@@ -36,6 +37,7 @@ export function useDirectClientResponsible({ client, userId, userName, usesAlloc
     if (!viewsAllocation) return;
     let active = true;
     void fetchCrmAllocationQueue().then((next) => { if (active) setQueue(next); }, () => {});
+    void fetchUsers().then((users) => { if (active) setNames(new Map(users.map((owner) => [owner.id, owner.fullName || owner.username]))); }, () => {});
     return () => { active = false; };
   }, [viewsAllocation, client.id]);
 
@@ -56,7 +58,7 @@ export function useDirectClientResponsible({ client, userId, userName, usesAlloc
     if (!queue || !item) return undefined;
     const manager = item.managerId === null ? undefined : queue.managers.find(({ id }) => id === item.managerId);
     return {
-      name: item.managerId === null ? (item.released ? "Откреплён" : "Не назначен") : manager?.name ?? `Сотрудник №${item.managerId}`,
+      name: item.managerId === null ? (item.released ? "Откреплён" : "Не назначен") : names.get(item.managerId) ?? manager?.name ?? `Сотрудник №${item.managerId}`,
       reminderOwnerId: item.managerId ?? undefined,
       transfer: isAdmin ? { managerId: item.managerId, managers: queue.managers, onChanged: loadQueue } : undefined,
     };

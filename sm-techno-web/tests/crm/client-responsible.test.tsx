@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClientResponsibleLine } from '@/components/crm/crm-allocation-actions';
+import { ClientResponsibleLine, QueueClient } from '@/components/crm/crm-allocation-actions';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -15,6 +15,18 @@ describe('ответственный в карточке клиента', () => 
   afterEach(() => {
     cleanup();
     request.mockReset();
+  });
+
+  it('показывает имя администратора и не добавляет его в список назначения', async () => {
+    request.mockResolvedValue({ items: [{ managerId: 1, actorId: 1, assignedAt: '2026-12-19T10:00:00Z', endedAt: null }] });
+    render(<QueueClient client={{ id: 5, name: 'ООО Север', city: null, region: null, managerId: 3, released: 0 }}
+      managers={managers} names={new Map([[1, 'Александр Дыбаев'], [3, 'Максим Сомов']])} onChanged={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByText('Закрепление'));
+    expect(screen.getByRole('option', { name: 'Максим Сомов' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Александр Дыбаев' })).not.toBeInTheDocument();
+    await user.click(screen.getByText('История закреплений'));
+    expect(await screen.findByText(/Александр Дыбаев/)).toBeInTheDocument();
   });
 
   it('менеджеру показывает имя без кнопки передачи', () => {
