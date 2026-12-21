@@ -591,11 +591,12 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const allocationById = useMemo(() => new Map(allocationQueue?.items.map((item) => [item.id, item])), [allocationQueue]);
   const allocationManagers = useMemo(() => {
     const managers = new Map(allocationQueue?.managers.map(({ id, name }) => [id, name]));
+    for (const owner of owners) managers.set(owner.id, owner.fullName || owner.username);
     for (const { managerId } of allocationQueue?.items ?? []) {
       if (managerId !== null && !managers.has(managerId)) managers.set(managerId, `Сотрудник №${managerId}`);
     }
     return managers;
-  }, [allocationQueue]);
+  }, [allocationQueue, owners]);
   const getAllocationManagers = useCallback(({ id }: CrmWorkspaceClient) => {
     const managerId = allocationById.get(id)?.managerId;
     return managerId == null ? [] : [managerId];
@@ -1142,7 +1143,7 @@ function CrmWorkspaceFull({ usesAllocation }: { usesAllocation: boolean }) {
   const renderAllocation = (client: CrmWorkspaceClient) => {
     const item = allocationById.get(client.id);
     if (!item || !allocationQueue) return null;
-    return <QueueClient key={`${item.id}:${item.managerId}`} client={item} managers={allocationQueue.managers} onChanged={refreshAfterAllocation} readOnly={isObserver} />;
+    return <QueueClient key={`${item.id}:${item.managerId}`} client={item} managers={allocationQueue.managers} names={allocationManagers} onChanged={refreshAfterAllocation} readOnly={isObserver} />;
   };
   const applyOwnershipFilters = (values: typeof ownershipFilters) => {
     setOwnershipFilters(values);

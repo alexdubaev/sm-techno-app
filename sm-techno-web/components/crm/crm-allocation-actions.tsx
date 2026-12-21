@@ -198,9 +198,10 @@ function QueueImport({ onImported }: { onImported: () => Promise<void> }) {
   );
 }
 
-export function QueueClient({ client, managers, onChanged, readOnly = false }: {
+export function QueueClient({ client, managers, names, onChanged, readOnly = false }: {
   client: Client;
   managers: Manager[];
+  names?: ReadonlyMap<number, string>;
   onChanged: () => Promise<void>;
   readOnly?: boolean;
 }) {
@@ -208,7 +209,7 @@ export function QueueClient({ client, managers, onChanged, readOnly = false }: {
   const [history, setHistory] = useState<History[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const managerName = (id: number) => managers.find((manager) => manager.id === id)?.name ?? `Сотрудник №${id}`;
+  const managerName = (id: number) => names?.get(id) ?? managers.find((manager) => manager.id === id)?.name ?? `Сотрудник №${id}`;
   async function showHistory() {
     try {
       const result = await requestJsonWithInit<{ items: History[] }>(`/api/crm/clients/${client.id}/allocation`, {}, "Не удалось загрузить историю.");
