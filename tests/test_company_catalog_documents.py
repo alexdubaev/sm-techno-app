@@ -93,6 +93,10 @@ def test_company_contract_uses_seller_in_document_and_download_filename(tmp_path
         *(cell.text for table in opened.tables for row in table.rows for cell in row.cells),
     ])
     assert text.count(SELLER["document_name"]) == 2
+    assert "6.6." in text
+    assert "7. Ответственность сторон" in text
+    assert "6.7." not in text
+    assert "Госарбитража" not in text
     assert SELLER["inn"] in text
     assert SELLER["bank_name"] in text
     with ZipFile(path) as archive:
