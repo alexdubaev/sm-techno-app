@@ -104,6 +104,10 @@ class DocumentGenerationTest(unittest.TestCase):
         self.assertIn("ДОГОВОР ПОСТАВКИ № D-17", text)
         self.assertIn('ООО "СМ ТЕХНО"', text)
         self.assertIn("OOO Romashka", text)
+        self.assertIn("6.6.", text)
+        self.assertIn("7. Ответственность сторон", text)
+        self.assertNotIn("6.7.", text)
+        self.assertNotIn("Госарбитража", text)
         self.assertIn("Director Ivan Ivanov", text)
         self.assertNotIn("Director Obschestvo", text)
 
